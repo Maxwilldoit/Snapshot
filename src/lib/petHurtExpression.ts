@@ -40,8 +40,8 @@ const BUILTIN_SPECS: Readonly<Record<BuiltinHitId, BuiltinHurtSpriteSpec>> = {
     anchorY: 329,
     baseWidth: 640,
     baseHeight: 360,
-    durationMs: 7750,
-    bounds: { left: 0.315625, top: 0.111111, width: 0.364063, height: 0.805556 },
+    durationMs: 7875,
+    bounds: { left: 0.310937, top: 0.061111, width: 0.371875, height: 0.858333 },
   },
 };
 
