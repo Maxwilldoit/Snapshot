@@ -6,9 +6,6 @@ import {
   augmentAssetWithAdoptedHit,
   augmentAssetWithBuiltinHurt,
   builtinHurtDurationMs,
-  DSH_CHEEK_HIT_ENTRY,
-  DSH_FOREHEAD_HIT_ENTRY,
-  DSH_HEADTOP_HIT_ENTRY,
   DSH_OUCH_ACTION_FILE,
   DSH_OUCH_HIT_ENTRY,
   identifyCatalogSprite,
@@ -17,7 +14,7 @@ import {
 } from "./petHurtExpression";
 
 describe("petHurtExpression", () => {
-  it("仅对大肥鱼（dsh-pet）注入 4 段站立抚头碰撞视频，且全部走 media:// 协议而非前端静态资源", () => {
+  it("仅对大肥鱼（dsh-pet）注入内置吃痛摸包碰撞视频，且走 media:// 协议而非前端静态资源", () => {
     const originalUa = navigator.userAgent;
     Object.defineProperty(navigator, "userAgent", {
       configurable: true,
@@ -34,20 +31,13 @@ describe("petHurtExpression", () => {
         animations: ["待机呼吸休闲.webm"],
       };
       const augmented = augmentAssetWithBuiltinHurt(whale, "dsh-pet")!;
-      for (const entry of [
-        DSH_OUCH_HIT_ENTRY,
-        DSH_FOREHEAD_HIT_ENTRY,
-        DSH_CHEEK_HIT_ENTRY,
-        DSH_HEADTOP_HIT_ENTRY,
-      ]) {
-        expect(isBuiltinHurtEntry(entry)).toBe(true);
-        const src = petUrl(whale.id, entry);
-        expect(src.startsWith("media:") || src.includes("media.localhost")).toBe(true);
-        expect(src).not.toContain("/assets/");
-        expect(petAlphaUrl(src)).toContain("pet-alpha");
-        expect(builtinHurtDurationMs(entry)).toBeGreaterThan(7000);
-        expect(augmented.layout?.frames.some((f) => f.entry === entry)).toBe(true);
-      }
+      expect(isBuiltinHurtEntry(DSH_OUCH_HIT_ENTRY)).toBe(true);
+      const src = petUrl(whale.id, DSH_OUCH_HIT_ENTRY);
+      expect(src.startsWith("media:") || src.includes("media.localhost")).toBe(true);
+      expect(src).not.toContain("/assets/");
+      expect(petAlphaUrl(src)).toContain("pet-alpha");
+      expect(builtinHurtDurationMs(DSH_OUCH_HIT_ENTRY)).toBeGreaterThan(7000);
+      expect(augmented.layout?.frames.some((f) => f.entry === DSH_OUCH_HIT_ENTRY)).toBe(true);
 
       const forActionList = augmentAssetWithAdoptedHit(whale, "dsh-pet")!;
       expect(forActionList.animations).toEqual(["待机呼吸休闲.webm", DSH_OUCH_HIT_ENTRY]);
@@ -57,7 +47,7 @@ describe("petHurtExpression", () => {
         animations: ["待机呼吸休闲.webm", DSH_OUCH_ACTION_FILE],
       };
       expect(augmentAssetWithAdoptedHit(withZipOuch, "dsh-pet")).toBe(withZipOuch);
-      expect(augmentAssetWithBuiltinHurt(withZipOuch, "dsh-pet")!.animations).not.toContain(DSH_OUCH_HIT_ENTRY);
+      expect(augmentAssetWithBuiltinHurt(withZipOuch, "dsh-pet")).toBe(withZipOuch);
 
       const makima: PetAsset = {
         id: "pet-makima",

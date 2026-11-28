@@ -4,16 +4,13 @@ import type { ContactEdge } from "./petThrowPhysics";
 
 export type CatalogSpriteId = never;
 
-type BuiltinHitId = "dsh-ouch" | "dsh-forehead" | "dsh-cheek" | "dsh-headtop";
+type BuiltinHitId = "dsh-ouch";
 
 export type PetHurtMode = "wince" | "dizzy";
 
 const BUILTIN_HIT_PREFIX = "__builtin_hit__:";
 export const DSH_OUCH_ACTION_FILE = "碰撞回应-吃痛抚头.webm";
 export const DSH_OUCH_HIT_ENTRY = `${BUILTIN_HIT_PREFIX}${DSH_OUCH_ACTION_FILE}`;
-export const DSH_FOREHEAD_HIT_ENTRY = `${BUILTIN_HIT_PREFIX}dsh-forehead.webm`;
-export const DSH_CHEEK_HIT_ENTRY = `${BUILTIN_HIT_PREFIX}dsh-cheek.webm`;
-export const DSH_HEADTOP_HIT_ENTRY = `${BUILTIN_HIT_PREFIX}dsh-headtop.webm`;
 
 /** 应用图标碰撞受击表情持续停留毫秒数。 */
 export const HURT_EXPRESSION_MS = 1650;
@@ -44,43 +41,7 @@ const BUILTIN_SPECS: Readonly<Record<BuiltinHitId, BuiltinHurtSpriteSpec>> = {
     baseWidth: 640,
     baseHeight: 360,
     durationMs: 7833,
-    bounds: { left: 0.307812, top: 0.163889, width: 0.390625, height: 0.755556 },
-  },
-  "dsh-forehead": {
-    id: "dsh-forehead",
-    entry: DSH_FOREHEAD_HIT_ENTRY,
-    width: 640,
-    height: 360,
-    anchorX: 319,
-    anchorY: 329,
-    baseWidth: 640,
-    baseHeight: 360,
-    durationMs: 7708,
-    bounds: { left: 0.321875, top: 0.155556, width: 0.365625, height: 0.761111 },
-  },
-  "dsh-cheek": {
-    id: "dsh-cheek",
-    entry: DSH_CHEEK_HIT_ENTRY,
-    width: 640,
-    height: 360,
-    anchorX: 319,
-    anchorY: 329,
-    baseWidth: 640,
-    baseHeight: 360,
-    durationMs: 7833,
-    bounds: { left: 0.315625, top: 0.169444, width: 0.35625, height: 0.747222 },
-  },
-  "dsh-headtop": {
-    id: "dsh-headtop",
-    entry: DSH_HEADTOP_HIT_ENTRY,
-    width: 640,
-    height: 360,
-    anchorX: 319,
-    anchorY: 329,
-    baseWidth: 640,
-    baseHeight: 360,
-    durationMs: 7833,
-    bounds: { left: 0.3, top: 0.133333, width: 0.376563, height: 0.783333 },
+    bounds: { left: 0.326562, top: 0.169444, width: 0.346875, height: 0.75 },
   },
 };
 
@@ -88,7 +49,7 @@ function resolveSpec(entry: string | null | undefined): BuiltinHurtSpriteSpec | 
   if (!entry || !entry.startsWith(BUILTIN_HIT_PREFIX)) return null;
   const stem = entry.slice(BUILTIN_HIT_PREFIX.length).replace(/\.webm$/i, "");
   if (stem === "碰撞回应-吃痛抚头" || stem === "dsh-ouch") return BUILTIN_SPECS["dsh-ouch"];
-  return BUILTIN_SPECS[stem as BuiltinHitId] ?? null;
+  return null;
 }
 
 /** 当前仅对大肥鱼启用内置受击视频；素材库普通 GIF 角色暂不启用内置受击覆盖。 */
@@ -174,17 +135,11 @@ export function augmentAssetWithAdoptedHit(
   return appendSpecLayout(asset, [BUILTIN_SPECS["dsh-ouch"]]);
 }
 
-/** 为大肥鱼（dsh-pet）注入随应用打包的 4 段站立抚头碰撞透明视频、脚底锚点与透明包围盒。 */
+/** 为大肥鱼（dsh-pet）注入随应用打包的「撞出可爱小包并摸头」透明碰撞视频、脚底锚点与透明包围盒。 */
 export function augmentAssetWithBuiltinHurt(
   asset: PetAsset | undefined,
   behaviorId?: string | null,
 ): PetAsset | undefined {
-  if (!asset || behaviorId !== "dsh-pet") return asset;
-  const specs: BuiltinHurtSpriteSpec[] = [
-    ...(hasZipOuchEntry(asset.animations) ? [] : [BUILTIN_SPECS["dsh-ouch"]]),
-    BUILTIN_SPECS["dsh-forehead"],
-    BUILTIN_SPECS["dsh-cheek"],
-    BUILTIN_SPECS["dsh-headtop"],
-  ];
-  return appendSpecLayout(asset, specs);
+  if (!asset || behaviorId !== "dsh-pet" || hasZipOuchEntry(asset.animations)) return asset;
+  return appendSpecLayout(asset, [BUILTIN_SPECS["dsh-ouch"]]);
 }
