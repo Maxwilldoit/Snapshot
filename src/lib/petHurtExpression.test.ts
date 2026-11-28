@@ -14,7 +14,7 @@ import {
 } from "./petHurtExpression";
 
 describe("petHurtExpression", () => {
-  it("仅对大肥鱼（dsh-pet）注入内置吃痛摸包碰撞视频，且走 media:// 协议而非前端静态资源", () => {
+  it("仅对大肥鱼（dsh-pet）注入内置晕乎乎摇晃恢复碰撞视频，且走 media:// 协议而非前端静态资源", () => {
     const originalUa = navigator.userAgent;
     Object.defineProperty(navigator, "userAgent", {
       configurable: true,
@@ -36,7 +36,7 @@ describe("petHurtExpression", () => {
       expect(src.startsWith("media:") || src.includes("media.localhost")).toBe(true);
       expect(src).not.toContain("/assets/");
       expect(petAlphaUrl(src)).toContain("pet-alpha");
-      expect(builtinHurtDurationMs(DSH_OUCH_HIT_ENTRY)).toBeGreaterThan(7000);
+      expect(builtinHurtDurationMs(DSH_OUCH_HIT_ENTRY)).toBeGreaterThan(14000);
       expect(augmented.layout?.frames.some((f) => f.entry === DSH_OUCH_HIT_ENTRY)).toBe(true);
 
       const forActionList = augmentAssetWithAdoptedHit(whale, "dsh-pet")!;
