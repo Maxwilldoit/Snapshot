@@ -444,20 +444,21 @@ describe("pickPetBehaviorAction", () => {
     expect(pickPetBehaviorAction(behavior, "left", null, () => 0.999999)).toBe("valid");
   });
 
-  it("大肥鱼解析专属碰撞受击动作池（含旧版与 1.2.0 pet.json 去重合并），各方向碰撞均选用吃痛摸包抚头动作", () => {
+  it("大肥鱼解析专属碰撞受击动作池（含旧版与随包去重合并），碰撞时在「摔倒拍拍灰」与「摔倒摸摸头」之间随机等概率触发", () => {
     const behavior = resolved();
     const expectedHits = [
-      "__builtin_hit__:碰撞回应-吃痛抚头.webm",
+      "__builtin_hit__:碰撞回应-摔倒拍拍灰.webm",
+      "__builtin_hit__:碰撞回应-摔倒摸摸头.webm",
       "被吓一跳.webm",
       "原地重力下蹲压缩.webm",
       "玩游戏气急败坏.webm",
       "偷吃零食被抓住.webm",
     ];
     expect(behavior.hit).toEqual(expectedHits);
-    expect(pickPetHitEntry(behavior, "floor", null, () => 0)).toBe("__builtin_hit__:碰撞回应-吃痛抚头.webm");
-    expect(pickPetHitEntry(behavior, "ceiling", null, () => 0.9)).toBe("__builtin_hit__:碰撞回应-吃痛抚头.webm");
-    expect(pickPetHitEntry(behavior, "left", null, () => 0)).toBe("__builtin_hit__:碰撞回应-吃痛抚头.webm");
-    expect(pickPetHitEntry(behavior, "right", "__builtin_hit__:碰撞回应-吃痛抚头.webm", () => 0)).toBe("__builtin_hit__:碰撞回应-吃痛抚头.webm");
+    expect(pickPetHitEntry(behavior, "floor", null, () => 0.1)).toBe("__builtin_hit__:碰撞回应-摔倒拍拍灰.webm");
+    expect(pickPetHitEntry(behavior, "ceiling", null, () => 0.8)).toBe("__builtin_hit__:碰撞回应-摔倒摸摸头.webm");
+    expect(pickPetHitEntry(behavior, "left", "__builtin_hit__:碰撞回应-摔倒拍拍灰.webm", () => 0)).toBe("__builtin_hit__:碰撞回应-摔倒摸摸头.webm");
+    expect(pickPetHitEntry(behavior, "right", "__builtin_hit__:碰撞回应-摔倒摸摸头.webm", () => 0.9)).toBe("__builtin_hit__:碰撞回应-摔倒拍拍灰.webm");
 
     // 随包 pet.json 未写 hit 时，仍自动回填已知 DSH 受击表情视频
     const manifestAsset: PetAsset = {
@@ -471,16 +472,17 @@ describe("pickPetBehaviorAction", () => {
     };
     expect(resolved(manifestAsset).hit).toEqual(expectedHits);
 
-    // 1.2.0 素材库包内置 碰撞回应-吃痛抚头.webm 时自动去重，不重复塞入 __builtin_hit__ 副本
+    // 素材包内置同名碰撞动作时自动去重，不重复塞入 __builtin_hit__ 副本
     const v12Asset: PetAsset = {
       ...manifestAsset,
-      animations: [...imported.animations, "碰撞回应-吃痛抚头.webm"],
+      animations: [...imported.animations, "碰撞回应-摔倒拍拍灰.webm", "碰撞回应-摔倒摸摸头.webm"],
       behavior: {
         ...manifestAsset.behavior!,
-        hit: ["碰撞回应-吃痛抚头.webm"],
+        hit: ["碰撞回应-摔倒拍拍灰.webm", "碰撞回应-摔倒摸摸头.webm"],
       },
     };
-    expect(resolved(v12Asset).hit[0]).toBe("碰撞回应-吃痛抚头.webm");
-    expect(resolved(v12Asset).hit).not.toContain("__builtin_hit__:碰撞回应-吃痛抚头.webm");
+    expect(resolved(v12Asset).hit.slice(0, 2)).toEqual(["碰撞回应-摔倒拍拍灰.webm", "碰撞回应-摔倒摸摸头.webm"]);
+    expect(resolved(v12Asset).hit).not.toContain("__builtin_hit__:碰撞回应-摔倒拍拍灰.webm");
+    expect(resolved(v12Asset).hit).not.toContain("__builtin_hit__:碰撞回应-摔倒摸摸头.webm");
   });
 });

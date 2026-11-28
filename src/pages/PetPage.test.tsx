@@ -304,7 +304,7 @@ describe("桌面伴侣页面滚动", () => {
     expect(grid?.querySelector(".pet-actions-pane")).toBeNull();
   });
 
-  it("大肥鱼动作列表自动展示已采纳的「碰撞回应-吃痛抚头」并支持点击预览，新包自带时绝不重复", async () => {
+  it("大肥鱼动作列表自动展示内置的「碰撞回应-摔倒拍拍灰 / 摔倒摸摸头」并支持点击预览，新包自带时绝不重复", async () => {
     await renderPetPage(undefined, {
       ...base,
       selectedAppearanceId: "whale",
@@ -323,12 +323,14 @@ describe("桌面伴侣页面滚动", () => {
     });
 
     const group = screen.getByRole("radiogroup", { name: "预览动作" });
-    const ouchRadio = within(group).getByRole("radio", { name: "碰撞回应-吃痛抚头" });
-    expect(ouchRadio.getAttribute("aria-checked")).toBe("false");
+    const dustRadio = within(group).getByRole("radio", { name: "碰撞回应-摔倒拍拍灰" });
+    const rubRadio = within(group).getByRole("radio", { name: "碰撞回应-摔倒摸摸头" });
+    expect(dustRadio.getAttribute("aria-checked")).toBe("false");
+    expect(rubRadio.getAttribute("aria-checked")).toBe("false");
     await act(async () => {
-      ouchRadio.click();
+      dustRadio.click();
     });
-    expect(ouchRadio.getAttribute("aria-checked")).toBe("true");
+    expect(dustRadio.getAttribute("aria-checked")).toBe("true");
   });
 });
 

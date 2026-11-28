@@ -800,8 +800,11 @@ fn find_asset(state: &AppState, id: &str) -> Result<PetAsset, String> {
 
 fn builtin_hit_webm(entry: &str) -> Option<&'static [u8]> {
     match entry {
-        "__builtin_hit__:碰撞回应-吃痛抚头.webm" | "__builtin_hit__:dsh-ouch.webm" => {
-            Some(include_bytes!("../assets/pet-hit/dsh-ouch.webm"))
+        "__builtin_hit__:碰撞回应-摔倒拍拍灰.webm" | "__builtin_hit__:dsh-dust.webm" => {
+            Some(include_bytes!("../assets/pet-hit/dsh-dust.webm"))
+        }
+        "__builtin_hit__:碰撞回应-摔倒摸摸头.webm" | "__builtin_hit__:dsh-rub.webm" => {
+            Some(include_bytes!("../assets/pet-hit/dsh-rub.webm"))
         }
         _ => None,
     }
@@ -1585,8 +1588,10 @@ mod tests {
     #[test]
     fn builtin_hit_clips_are_valid_alpha_webms_for_media_protocol() {
         for entry in [
-            "__builtin_hit__:碰撞回应-吃痛抚头.webm",
-            "__builtin_hit__:dsh-ouch.webm",
+            "__builtin_hit__:碰撞回应-摔倒拍拍灰.webm",
+            "__builtin_hit__:dsh-dust.webm",
+            "__builtin_hit__:碰撞回应-摔倒摸摸头.webm",
+            "__builtin_hit__:dsh-rub.webm",
         ] {
             let bytes = builtin_hit_webm(entry).expect(entry);
             assert_eq!(animation_mime(bytes), "video/webm");
