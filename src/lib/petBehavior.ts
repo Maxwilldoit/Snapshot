@@ -6,8 +6,12 @@ import type {
   PetPersistentState,
 } from "../types";
 import {
-  DSH_OUCH_ACTION_FILE,
-  DSH_OUCH_HIT_ENTRY,
+  DSH_BUILTIN_HIT_ENTRIES,
+  DSH_BUILTIN_HIT_FILES,
+  DSH_DUST_ACTION_FILE,
+  DSH_DUST_HIT_ENTRY,
+  DSH_RUB_ACTION_FILE,
+  DSH_RUB_HIT_ENTRY,
   isBuiltinHurtEntry,
 } from "./petHurtExpression";
 
@@ -54,8 +58,8 @@ export interface PetBehavior {
 // See THIRD_PARTY_NOTICES.md for source and license.
 const DSH_IDLE = ["待机呼吸休闲"];
 const DSH_DRAG = ["被鼠标拖拽悬空反馈"];
-const DSH_BUILTIN_HITS = [DSH_OUCH_HIT_ENTRY] as const;
-const DSH_HIT = ["碰撞回应-吃痛抚头", "被吓一跳", "原地重力下蹲压缩", "玩游戏气急败坏", "偷吃零食被抓住"];
+const DSH_BUILTIN_HITS = DSH_BUILTIN_HIT_ENTRIES;
+const DSH_HIT = ["碰撞回应-摔倒拍拍灰", "碰撞回应-摔倒摸摸头", "被吓一跳", "原地重力下蹲压缩", "玩游戏气急败坏", "偷吃零食被抓住"];
 const DSH_TURN = ["东张西望"];
 const DSH_PRIMARY_CLICKS = [
   "点击回应-开心跃动",
@@ -206,12 +210,14 @@ function resolveManifestBehavior(
   });
   let hit: string[];
   if (manifest.id === "dsh-pet") {
-    const hasZipOuch = [...explicitHit, ...fallbackDshHits].some((entry) =>
-      entry.endsWith(DSH_OUCH_ACTION_FILE),
+    const combined = [...explicitHit, ...fallbackDshHits];
+    const hasDust = combined.some((entry) => entry.endsWith(DSH_DUST_ACTION_FILE));
+    const hasRub = combined.some((entry) => entry.endsWith(DSH_RUB_ACTION_FILE));
+    const builtins = DSH_BUILTIN_HITS.filter(
+      (entry) =>
+        (entry !== DSH_DUST_HIT_ENTRY || !hasDust) &&
+        (entry !== DSH_RUB_HIT_ENTRY || !hasRub),
     );
-    const builtins = hasZipOuch
-      ? DSH_BUILTIN_HITS.filter((entry) => entry !== DSH_OUCH_HIT_ENTRY)
-      : [...DSH_BUILTIN_HITS];
     hit = Array.from(new Set([...explicitHit, ...builtins, ...fallbackDshHits]));
   } else {
     hit = explicitHit.length ? explicitHit : fallbackDshHits;
@@ -295,17 +301,23 @@ export function resolvePetBehavior(
   };
 
   const fallbackHits = available(DSH_HIT);
-  const hasZipOuch = fallbackHits.some((entry) => /(?:^|[\\/])碰撞回应-吃痛抚头\.webm$/i.test(entry));
-  const builtinHits = hasZipOuch
-    ? DSH_BUILTIN_HITS.filter((entry) => entry !== DSH_OUCH_HIT_ENTRY)
-    : [...DSH_BUILTIN_HITS];
+  const hasDust = fallbackHits.some((entry) => /(?:^|[\\/])碰撞回应-摔倒拍拍灰\.webm$/i.test(entry));
+  const hasRub = fallbackHits.some((entry) => /(?:^|[\\/])碰撞回应-摔倒摸摸头\.webm$/i.test(entry));
+  const builtinHits = DSH_BUILTIN_HITS.filter(
+    (entry) =>
+      (entry !== DSH_DUST_HIT_ENTRY || !hasDust) &&
+      (entry !== DSH_RUB_HIT_ENTRY || !hasRub),
+  );
+  const zipCustomHits = fallbackHits.filter((entry) =>
+    DSH_BUILTIN_HIT_FILES.some((file) => entry === file || entry.endsWith(`/${file}`) || entry.endsWith(`\\${file}`)),
+  );
 
   return {
     id: "dsh-pet",
     idle,
     clicks,
     drag,
-    hit: Array.from(new Set([...(hasZipOuch ? [fallbackHits[0]!] : []), ...builtinHits, ...fallbackHits])),
+    hit: Array.from(new Set([...zipCustomHits, ...builtinHits, ...fallbackHits])),
     turn: available(DSH_TURN),
     sleep,
     moves: DSH_MOVES.flatMap((move) => {
@@ -327,7 +339,7 @@ export function resolvePetBehavior(
   };
 }
 
-/** 按碰撞边缘挑选受击回应：有专属「碰撞回应-吃痛抚头」时固定优先选用它（含单候选重播），其余情况从受击池等概率抽取。 */
+/** 按碰撞边缘挑选受击回应：有专属碰撞回应（摔倒拍拍灰 / 摔倒摸摸头）时在专属池内随机等概率抽取，其余情况从受击池等概率抽取。 */
 export function pickPetHitEntry(
   behavior: PetBehavior,
   _edge: "left" | "right" | "ceiling" | "floor",
@@ -335,9 +347,10 @@ export function pickPetHitEntry(
   random: () => number = Math.random,
 ): string | null {
   if (!behavior.hit.length) return null;
-  const ouchPattern = new RegExp(`(?:^|[\\\\/])${DSH_OUCH_ACTION_FILE}$`, "i");
   const customHits = behavior.hit.filter(
-    (entry) => isBuiltinHurtEntry(entry) || ouchPattern.test(entry),
+    (entry) =>
+      isBuiltinHurtEntry(entry) ||
+      DSH_BUILTIN_HIT_FILES.some((file) => entry === file || entry.endsWith(`/${file}`) || entry.endsWith(`\\${file}`)),
   );
   return pickPetEntry(customHits.length ? customHits : behavior.hit, current, random);
 }

@@ -111,5 +111,6 @@ export const petEnglish: Record<string, string> = {
   "点击": "Poke",
   "坐下": "Sit",
   "站立": "Stand",
-  "碰撞回应-吃痛抚头": "Bump Reaction · Rub Head",
+  "碰撞回应-摔倒拍拍灰": "Fall Reaction · Brush Off Dust",
+  "碰撞回应-摔倒摸摸头": "Fall Reaction · Rub Head",
 };

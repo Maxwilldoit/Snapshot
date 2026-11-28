@@ -355,7 +355,13 @@ export function PetWindow() {
   const squash = useRef<Animation | null>(null);
   const tensionSurface = useRef<HTMLElement | null>(null);
 
-  const hitRoll = (pulse: number) => () => ((pulse % 4) + 0.1) / 4;
+  const hitSeedRef = useRef<{ pulse: number; roll: number }>({ pulse: -1, roll: 0 });
+  const hitRoll = (pulse: number) => () => {
+    if (hitSeedRef.current.pulse !== pulse) {
+      hitSeedRef.current = { pulse, roll: Math.random() };
+    }
+    return hitSeedRef.current.roll;
+  };
 
   function clearHurtExpression() {
     window.clearTimeout(hurtTimerRef.current);
