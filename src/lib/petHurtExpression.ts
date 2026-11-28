@@ -40,8 +40,8 @@ const BUILTIN_SPECS: Readonly<Record<BuiltinHitId, BuiltinHurtSpriteSpec>> = {
     anchorY: 329,
     baseWidth: 640,
     baseHeight: 360,
-    durationMs: 7875,
-    bounds: { left: 0.310937, top: 0.061111, width: 0.371875, height: 0.858333 },
+    durationMs: 14500,
+    bounds: { left: 0.278125, top: 0, width: 0.440625, height: 0.919444 },
   },
 };
 
@@ -135,7 +135,7 @@ export function augmentAssetWithAdoptedHit(
   return appendSpecLayout(asset, [BUILTIN_SPECS["dsh-ouch"]]);
 }
 
-/** 为大肥鱼（dsh-pet）注入随应用打包的「撞出可爱小包并摸头」透明碰撞视频、脚底锚点与透明包围盒。 */
+/** 为大肥鱼（dsh-pet）注入随应用打包的「晕乎乎摇晃并甩头恢复」透明碰撞视频、脚底锚点与透明包围盒。 */
 export function augmentAssetWithBuiltinHurt(
   asset: PetAsset | undefined,
   behaviorId?: string | null,
