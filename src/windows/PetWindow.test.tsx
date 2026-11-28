@@ -2024,7 +2024,7 @@ describe("桌宠：DSH 动作交互", () => {
     });
     await elapse(240);
     await loadPetVideos();
-    expect(shownVideo(container).file).toMatch(/^__builtin_hit__:(?:碰撞回应-吃痛抚头|dsh-(?:ouch|forehead|cheek|headtop))\.webm$/);
+    expect(shownVideo(container).file).toBe("__builtin_hit__:碰撞回应-吃痛抚头.webm");
     await act(async () => { fireEvent.ended(shownVideo(container).media); });
     await loadPetVideos();
     expect(shownVideo(container).file).toBe("待机呼吸休闲.webm");
@@ -2166,7 +2166,7 @@ describe("桌宠：DSH 动作交互", () => {
     });
     await loadPetVideos();
     // 按住贴紧边界期间，碰撞视频也绝不能开启 loop，且必须走 media 协议而非静态资源
-    expect(shownVideo(container).file).toMatch(/^__builtin_hit__:(?:碰撞回应-吃痛抚头|dsh-(?:ouch|forehead|cheek|headtop))\.webm$/);
+    expect(shownVideo(container).file).toBe("__builtin_hit__:碰撞回应-吃痛抚头.webm");
     expect(shownVideo(container).media.src).toMatch(/^(?:media:\/\/|http:\/\/media\.localhost\/)/);
     expect(shownVideo(container).media.src).not.toContain("/assets/");
     expect(shownVideo(container).media.loop).toBe(false);
@@ -2179,7 +2179,7 @@ describe("桌宠：DSH 动作交互", () => {
     await elapse(600);
     await loadPetVideos();
     const activeHit = shownVideo(container);
-    expect(activeHit.file).toMatch(/^__builtin_hit__:(?:碰撞回应-吃痛抚头|dsh-(?:ouch|forehead|cheek|headtop))\.webm$/);
+    expect(activeHit.file).toBe("__builtin_hit__:碰撞回应-吃痛抚头.webm");
     expect(activeHit.media.loop).toBe(false);
 
     // 播放完这一轮立即回到待机呼吸，不再重复播放第二轮

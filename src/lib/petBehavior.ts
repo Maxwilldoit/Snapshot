@@ -6,9 +6,6 @@ import type {
   PetPersistentState,
 } from "../types";
 import {
-  DSH_CHEEK_HIT_ENTRY,
-  DSH_FOREHEAD_HIT_ENTRY,
-  DSH_HEADTOP_HIT_ENTRY,
   DSH_OUCH_ACTION_FILE,
   DSH_OUCH_HIT_ENTRY,
   isBuiltinHurtEntry,
@@ -57,12 +54,7 @@ export interface PetBehavior {
 // See THIRD_PARTY_NOTICES.md for source and license.
 const DSH_IDLE = ["待机呼吸休闲"];
 const DSH_DRAG = ["被鼠标拖拽悬空反馈"];
-const DSH_BUILTIN_HITS = [
-  DSH_OUCH_HIT_ENTRY,
-  DSH_FOREHEAD_HIT_ENTRY,
-  DSH_CHEEK_HIT_ENTRY,
-  DSH_HEADTOP_HIT_ENTRY,
-] as const;
+const DSH_BUILTIN_HITS = [DSH_OUCH_HIT_ENTRY] as const;
 const DSH_HIT = ["碰撞回应-吃痛抚头", "被吓一跳", "原地重力下蹲压缩", "玩游戏气急败坏", "偷吃零食被抓住"];
 const DSH_TURN = ["东张西望"];
 const DSH_PRIMARY_CLICKS = [
@@ -335,10 +327,10 @@ export function resolvePetBehavior(
   };
 }
 
-/** 按碰撞边缘挑选受击回应：上下碰撞优先挑吃痛抚头/摸头顶/额角（绝不坐下），左右碰撞在四段站立抚头揉脸动作间轮换。 */
+/** 按碰撞边缘挑选受击回应：有专属「碰撞回应-吃痛抚头」时固定优先选用它（含单候选重播），其余情况从受击池等概率抽取。 */
 export function pickPetHitEntry(
   behavior: PetBehavior,
-  edge: "left" | "right" | "ceiling" | "floor",
+  _edge: "left" | "right" | "ceiling" | "floor",
   current?: string | null,
   random: () => number = Math.random,
 ): string | null {
@@ -347,14 +339,7 @@ export function pickPetHitEntry(
   const customHits = behavior.hit.filter(
     (entry) => isBuiltinHurtEntry(entry) || ouchPattern.test(entry),
   );
-  const source = customHits.length ? customHits : behavior.hit;
-  const preferred = source.filter((entry) => {
-    if (edge === "floor" || edge === "ceiling") {
-      return /吃痛抚头|ouch|headtop|forehead/i.test(entry);
-    }
-    return true;
-  });
-  return pickPetEntry(preferred.length ? preferred : source, current, random);
+  return pickPetEntry(customHits.length ? customHits : behavior.hit, current, random);
 }
 /** 等概率抽取；有其它候选时避开当前动作，单候选仍可重播，空池返回 null。 */
 export function pickPetEntry(

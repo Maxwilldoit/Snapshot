@@ -444,13 +444,10 @@ describe("pickPetBehaviorAction", () => {
     expect(pickPetBehaviorAction(behavior, "left", null, () => 0.999999)).toBe("valid");
   });
 
-  it("大肥鱼解析专属碰撞受击动作池（含旧版与 1.2.0 pet.json 去重合并），上下碰撞与左右碰撞均选站立抚头动作", () => {
+  it("大肥鱼解析专属碰撞受击动作池（含旧版与 1.2.0 pet.json 去重合并），各方向碰撞均选用吃痛摸包抚头动作", () => {
     const behavior = resolved();
     const expectedHits = [
       "__builtin_hit__:碰撞回应-吃痛抚头.webm",
-      "__builtin_hit__:dsh-forehead.webm",
-      "__builtin_hit__:dsh-cheek.webm",
-      "__builtin_hit__:dsh-headtop.webm",
       "被吓一跳.webm",
       "原地重力下蹲压缩.webm",
       "玩游戏气急败坏.webm",
@@ -458,9 +455,9 @@ describe("pickPetBehaviorAction", () => {
     ];
     expect(behavior.hit).toEqual(expectedHits);
     expect(pickPetHitEntry(behavior, "floor", null, () => 0)).toBe("__builtin_hit__:碰撞回应-吃痛抚头.webm");
-    expect(pickPetHitEntry(behavior, "ceiling", null, () => 0.9)).toBe("__builtin_hit__:dsh-headtop.webm");
+    expect(pickPetHitEntry(behavior, "ceiling", null, () => 0.9)).toBe("__builtin_hit__:碰撞回应-吃痛抚头.webm");
     expect(pickPetHitEntry(behavior, "left", null, () => 0)).toBe("__builtin_hit__:碰撞回应-吃痛抚头.webm");
-    expect(pickPetHitEntry(behavior, "right", "__builtin_hit__:碰撞回应-吃痛抚头.webm", () => 0)).toBe("__builtin_hit__:dsh-forehead.webm");
+    expect(pickPetHitEntry(behavior, "right", "__builtin_hit__:碰撞回应-吃痛抚头.webm", () => 0)).toBe("__builtin_hit__:碰撞回应-吃痛抚头.webm");
 
     // 随包 pet.json 未写 hit 时，仍自动回填已知 DSH 受击表情视频
     const manifestAsset: PetAsset = {
@@ -483,11 +480,7 @@ describe("pickPetBehaviorAction", () => {
         hit: ["碰撞回应-吃痛抚头.webm"],
       },
     };
-    expect(resolved(v12Asset).hit.slice(0, 4)).toEqual([
-      "碰撞回应-吃痛抚头.webm",
-      "__builtin_hit__:dsh-forehead.webm",
-      "__builtin_hit__:dsh-cheek.webm",
-      "__builtin_hit__:dsh-headtop.webm",
-    ]);
+    expect(resolved(v12Asset).hit[0]).toBe("碰撞回应-吃痛抚头.webm");
+    expect(resolved(v12Asset).hit).not.toContain("__builtin_hit__:碰撞回应-吃痛抚头.webm");
   });
 });
