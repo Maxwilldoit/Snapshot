@@ -6,15 +6,17 @@ import {
   augmentAssetWithAdoptedHit,
   augmentAssetWithBuiltinHurt,
   builtinHurtDurationMs,
-  DSH_OUCH_ACTION_FILE,
-  DSH_OUCH_HIT_ENTRY,
+  DSH_DUST_ACTION_FILE,
+  DSH_DUST_HIT_ENTRY,
+  DSH_RUB_ACTION_FILE,
+  DSH_RUB_HIT_ENTRY,
   identifyCatalogSprite,
   isBuiltinHurtEntry,
   pickPetHurtMode,
 } from "./petHurtExpression";
 
 describe("petHurtExpression", () => {
-  it("仅对大肥鱼（dsh-pet）注入内置晕乎乎摇晃恢复碰撞视频，且走 media:// 协议而非前端静态资源", () => {
+  it("仅对大肥鱼（dsh-pet）注入内置倒地恢复（拍拍灰 / 歪头摸头）两版碰撞视频，且走 media:// 协议而非前端静态资源", () => {
     const originalUa = navigator.userAgent;
     Object.defineProperty(navigator, "userAgent", {
       configurable: true,
@@ -31,23 +33,29 @@ describe("petHurtExpression", () => {
         animations: ["待机呼吸休闲.webm"],
       };
       const augmented = augmentAssetWithBuiltinHurt(whale, "dsh-pet")!;
-      expect(isBuiltinHurtEntry(DSH_OUCH_HIT_ENTRY)).toBe(true);
-      const src = petUrl(whale.id, DSH_OUCH_HIT_ENTRY);
-      expect(src.startsWith("media:") || src.includes("media.localhost")).toBe(true);
-      expect(src).not.toContain("/assets/");
-      expect(petAlphaUrl(src)).toContain("pet-alpha");
-      expect(builtinHurtDurationMs(DSH_OUCH_HIT_ENTRY)).toBeGreaterThan(14000);
-      expect(augmented.layout?.frames.some((f) => f.entry === DSH_OUCH_HIT_ENTRY)).toBe(true);
+      for (const entry of [DSH_DUST_HIT_ENTRY, DSH_RUB_HIT_ENTRY]) {
+        expect(isBuiltinHurtEntry(entry)).toBe(true);
+        const src = petUrl(whale.id, entry);
+        expect(src.startsWith("media:") || src.includes("media.localhost")).toBe(true);
+        expect(src).not.toContain("/assets/");
+        expect(petAlphaUrl(src)).toContain("pet-alpha");
+        expect(builtinHurtDurationMs(entry)).toBeGreaterThan(14000);
+        expect(augmented.layout?.frames.some((f) => f.entry === entry)).toBe(true);
+      }
 
       const forActionList = augmentAssetWithAdoptedHit(whale, "dsh-pet")!;
-      expect(forActionList.animations).toEqual(["待机呼吸休闲.webm", DSH_OUCH_HIT_ENTRY]);
+      expect(forActionList.animations).toEqual([
+        "待机呼吸休闲.webm",
+        DSH_DUST_HIT_ENTRY,
+        DSH_RUB_HIT_ENTRY,
+      ]);
 
-      const withZipOuch: PetAsset = {
+      const withZipHits: PetAsset = {
         ...whale,
-        animations: ["待机呼吸休闲.webm", DSH_OUCH_ACTION_FILE],
+        animations: ["待机呼吸休闲.webm", DSH_DUST_ACTION_FILE, DSH_RUB_ACTION_FILE],
       };
-      expect(augmentAssetWithAdoptedHit(withZipOuch, "dsh-pet")).toBe(withZipOuch);
-      expect(augmentAssetWithBuiltinHurt(withZipOuch, "dsh-pet")).toBe(withZipOuch);
+      expect(augmentAssetWithAdoptedHit(withZipHits, "dsh-pet")).toBe(withZipHits);
+      expect(augmentAssetWithBuiltinHurt(withZipHits, "dsh-pet")).toBe(withZipHits);
 
       const makima: PetAsset = {
         id: "pet-makima",
