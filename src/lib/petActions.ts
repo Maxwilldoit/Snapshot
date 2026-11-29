@@ -36,7 +36,7 @@ export function pickHitAnimation(
   return null;
 }
 
-/** Animation clips that can be displayed normally; event-only and state clips stay reserved. */
+/** Animation clips that can be displayed normally; event-only, state, and dedicated hit clips stay reserved. */
 export function ordinaryAnimations(
   asset: Pick<PetAsset, "animations" | "eventActions" | "stateActions"> | null | undefined,
 ) {
@@ -44,7 +44,9 @@ export function ordinaryAnimations(
     ...Object.values(asset?.eventActions ?? {}),
     ...Object.values(asset?.stateActions ?? {}),
   ]);
-  return (asset?.animations ?? []).filter((entry) => !reserved.has(entry));
+  const unreserved = (asset?.animations ?? []).filter((entry) => !reserved.has(entry));
+  const nonHit = unreserved.filter((entry) => !isHitEntry(entry));
+  return nonHit.length ? nonHit : unreserved;
 }
 
 /** Animations available to a normal click; walking clips remain drag-only. */
