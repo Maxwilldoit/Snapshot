@@ -113,6 +113,10 @@ export const petEnglish: Record<string, string> = {
   "站立": "Stand",
   "碰撞回应-摔倒拍拍灰": "Fall Reaction · Brush Off Dust",
   "碰撞回应-摔倒摸摸头": "Fall Reaction · Rub Head",
-  "碰撞回应-轻拂西裤灰尘": "Fall Reaction · Brush Trousers",
-  "碰撞回应-轻撩耳畔发丝": "Fall Reaction · Tuck Hair",
+  "碰撞回应-歪头比枪Bang": "Hit Reaction · Finger-Gun Bang",
+  "碰撞回应-食指抵唇噤声": "Hit Reaction · Shush Smile",
+  "碰撞回应-轻抚额角浅叹": "Hit Reaction · Touch Forehead",
+  "碰撞回应-轻撩耳畔发丝": "Hit Reaction · Tuck Hair",
+  "碰撞回应-环胸静静凝视": "Hit Reaction · Crossed-Arms Gaze",
+  "碰撞回应-轻拂肩袖灰尘": "Hit Reaction · Brush Off Shoulder",
 };
