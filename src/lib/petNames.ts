@@ -65,8 +65,6 @@ const ACTION_NAMES: Record<string, string> = {
   stand: "站立",
   "碰撞回应-摔倒拍拍灰": "碰撞回应-摔倒拍拍灰",
   "碰撞回应-摔倒摸摸头": "碰撞回应-摔倒摸摸头",
-  "碰撞回应-轻拂西裤灰尘": "碰撞回应-轻拂西裤灰尘",
-  "碰撞回应-理正领带微笑": "碰撞回应-理正领带微笑",
 };
 
 type EntryLabelTranslator = (source: string) => string;
@@ -78,10 +76,9 @@ function stemOf(entry: string) {
   return (clean.split("/").pop() ?? clean).replace(/\.[^.]+$/, "");
 }
 
-/** 整包共有的前缀（如 clawd-）对用户没有信息量，逐条截掉；内置碰撞附加项不参与前缀计算 */
+/** 整包共有的前缀（如 clawd-）对用户没有信息量，逐条截掉 */
 export function commonPrefix(entries: string[]): string {
-  const regular = entries.filter((entry) => !entry.startsWith("__builtin_hit__:"));
-  const stems = regular.map(stemOf);
+  const stems = entries.map(stemOf);
   if (stems.length < 2) return "";
   let prefix = stems[0];
   for (const stem of stems.slice(1)) {
