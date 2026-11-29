@@ -566,6 +566,10 @@ export function PetWindow() {
       animateSurface(actor, keyframes, duration, false);
       return;
     }
+    if (!behaviorRef.current) {
+      const dedicatedWebmHit = pickHitAnimation(latestAsset.current, null);
+      if (dedicatedWebmHit && isWebmEntry(dedicatedWebmHit) && !isBuiltinHurtEntry(dedicatedWebmHit)) return;
+    }
     const kind: PetImpactKind = behaviorRef.current ? "behavior" : "sprite";
     const media = petRootRef.current?.querySelector<PetMediaElement>(".pet-current");
     if (!media) return;
