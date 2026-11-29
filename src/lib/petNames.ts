@@ -66,7 +66,7 @@ const ACTION_NAMES: Record<string, string> = {
   "碰撞回应-摔倒拍拍灰": "碰撞回应-摔倒拍拍灰",
   "碰撞回应-摔倒摸摸头": "碰撞回应-摔倒摸摸头",
   "碰撞回应-轻拂西裤灰尘": "碰撞回应-轻拂西裤灰尘",
-  "碰撞回应-理正领带微笑": "碰撞回应-理正领带微笑",
+  "碰撞回应-轻撩耳畔发丝": "碰撞回应-轻撩耳畔发丝",
 };
 
 type EntryLabelTranslator = (source: string) => string;

@@ -15,7 +15,7 @@ describe("pet action labels", () => {
     ["feedback/recording.gif", "录制中"],
     ["feedback/success.gif", "成功"],
     ["makima_video/碰撞回应-轻拂西裤灰尘.webm", "碰撞回应-轻拂西裤灰尘"],
-    ["makima_video/碰撞回应-理正领带微笑.webm", "碰撞回应-理正领带微笑"],
+    ["makima_video/碰撞回应-轻撩耳畔发丝.webm", "碰撞回应-轻撩耳畔发丝"],
   ])("translates %s", (entry, expected) => {
     expect(entryLabel(entry)).toBe(expected);
   });

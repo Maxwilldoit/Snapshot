@@ -114,5 +114,5 @@ export const petEnglish: Record<string, string> = {
   "碰撞回应-摔倒拍拍灰": "Fall Reaction · Brush Off Dust",
   "碰撞回应-摔倒摸摸头": "Fall Reaction · Rub Head",
   "碰撞回应-轻拂西裤灰尘": "Fall Reaction · Brush Trousers",
-  "碰撞回应-理正领带微笑": "Fall Reaction · Straighten Tie",
+  "碰撞回应-轻撩耳畔发丝": "Fall Reaction · Tuck Hair",
 };
