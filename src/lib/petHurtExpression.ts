@@ -46,8 +46,8 @@ const BUILTIN_SPECS: Readonly<Record<BuiltinHitId, BuiltinHurtSpriteSpec>> = {
     anchorY: 329,
     baseWidth: 640,
     baseHeight: 360,
-    durationMs: 14708,
-    bounds: { left: 0.16875, top: 0.058333, width: 0.540625, height: 0.877778 },
+    durationMs: 14583,
+    bounds: { left: 0.148438, top: 0.05, width: 0.525, height: 0.911111 },
   },
   "dsh-rub": {
     id: "dsh-rub",
@@ -59,8 +59,8 @@ const BUILTIN_SPECS: Readonly<Record<BuiltinHitId, BuiltinHurtSpriteSpec>> = {
     anchorY: 329,
     baseWidth: 640,
     baseHeight: 360,
-    durationMs: 14500,
-    bounds: { left: 0.190625, top: 0.097222, width: 0.498437, height: 0.827778 },
+    durationMs: 14583,
+    bounds: { left: 0.239063, top: 0.072222, width: 0.49375, height: 0.861111 },
   },
 };
 
