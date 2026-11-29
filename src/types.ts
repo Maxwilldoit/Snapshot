@@ -47,6 +47,7 @@ export interface PetLayout {
   baseHeight: number;
   anchorX: number;
   anchorY: number;
+  baseScale?: number;
   frames: PetLayoutFrame[];
 }
 

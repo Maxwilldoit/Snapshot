@@ -12,6 +12,8 @@ pub(crate) struct PetLayout {
     pub(crate) base_height: u32,
     pub(crate) anchor_x: f64,
     pub(crate) anchor_y: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) base_scale: Option<u32>,
     pub(crate) frames: Vec<PetFrame>,
 }
 
@@ -129,6 +131,8 @@ struct ManifestBase {
     width: f64,
     height: f64,
     anchor: [f64; 2],
+    #[serde(default)]
+    scale: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -325,12 +329,19 @@ pub(crate) fn read_pet_layout(
         None => None,
     };
 
+    let base_scale = manifest
+        .base
+        .scale
+        .filter(|value| value.is_finite())
+        .map(|value| (value.round() as i64).clamp(30, 200) as u32);
+
     Ok(Some(PetManifest {
         layout: PetLayout {
             base_width,
             base_height,
             anchor_x,
             anchor_y,
+            base_scale,
             frames,
         },
         event_actions,
