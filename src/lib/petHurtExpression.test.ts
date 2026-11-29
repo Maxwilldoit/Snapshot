@@ -78,16 +78,16 @@ describe("petHurtExpression", () => {
           "makima_video/makima_idle.webm",
           "makima_video/makima_wave.webm",
           "makima_video/makima_walk_left.webm",
-          "makima_video/碰撞回应-理正领带微笑.webm",
           "makima_video/碰撞回应-轻拂西裤灰尘.webm",
+          "makima_video/碰撞回应-轻撩耳畔发丝.webm",
         ],
       };
       expect(clickableAnimations(makimaVideo)).toEqual([
         "makima_video/makima_idle.webm",
         "makima_video/makima_wave.webm",
       ]);
-      expect(pickHitAnimation(makimaVideo, makimaVideo.entry, () => 0.2)).toBe("makima_video/碰撞回应-理正领带微笑.webm");
-      expect(pickHitAnimation(makimaVideo, makimaVideo.entry, () => 0.8)).toBe("makima_video/碰撞回应-轻拂西裤灰尘.webm");
+      expect(pickHitAnimation(makimaVideo, makimaVideo.entry, () => 0.2)).toBe("makima_video/碰撞回应-轻拂西裤灰尘.webm");
+      expect(pickHitAnimation(makimaVideo, makimaVideo.entry, () => 0.8)).toBe("makima_video/碰撞回应-轻撩耳畔发丝.webm");
     } finally {
       clearMocks();
       Object.defineProperty(navigator, "userAgent", { configurable: true, value: originalUa });
