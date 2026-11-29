@@ -806,6 +806,12 @@ fn builtin_hit_webm(entry: &str) -> Option<&'static [u8]> {
         "__builtin_hit__:碰撞回应-摔倒摸摸头.webm" | "__builtin_hit__:dsh-rub.webm" => {
             Some(include_bytes!("../assets/pet-hit/dsh-rub.webm"))
         }
+        "__builtin_hit__:碰撞回应-轻拂西裤灰尘.webm" | "__builtin_hit__:makima-dust.webm" => {
+            Some(include_bytes!("../assets/pet-hit/makima-dust.webm"))
+        }
+        "__builtin_hit__:碰撞回应-理正领带微笑.webm" | "__builtin_hit__:makima-tie.webm" => {
+            Some(include_bytes!("../assets/pet-hit/makima-tie.webm"))
+        }
         _ => None,
     }
 }
@@ -1592,6 +1598,10 @@ mod tests {
             "__builtin_hit__:dsh-dust.webm",
             "__builtin_hit__:碰撞回应-摔倒摸摸头.webm",
             "__builtin_hit__:dsh-rub.webm",
+            "__builtin_hit__:碰撞回应-轻拂西裤灰尘.webm",
+            "__builtin_hit__:makima-dust.webm",
+            "__builtin_hit__:碰撞回应-理正领带微笑.webm",
+            "__builtin_hit__:makima-tie.webm",
         ] {
             let bytes = builtin_hit_webm(entry).expect(entry);
             assert_eq!(animation_mime(bytes), "video/webm");
