@@ -14,8 +14,12 @@ describe("pet action labels", () => {
     ["feedback/paused.gif", "已暂停"],
     ["feedback/recording.gif", "录制中"],
     ["feedback/success.gif", "成功"],
-    ["makima_video/碰撞回应-轻拂西裤灰尘.webm", "碰撞回应-轻拂西裤灰尘"],
+    ["makima_video/碰撞回应-歪头比枪Bang.webm", "碰撞回应-歪头比枪Bang"],
+    ["makima_video/碰撞回应-食指抵唇噤声.webm", "碰撞回应-食指抵唇噤声"],
+    ["makima_video/碰撞回应-轻抚额角浅叹.webm", "碰撞回应-轻抚额角浅叹"],
     ["makima_video/碰撞回应-轻撩耳畔发丝.webm", "碰撞回应-轻撩耳畔发丝"],
+    ["makima_video/碰撞回应-环胸静静凝视.webm", "碰撞回应-环胸静静凝视"],
+    ["makima_video/碰撞回应-轻拂肩袖灰尘.webm", "碰撞回应-轻拂肩袖灰尘"],
   ])("translates %s", (entry, expected) => {
     expect(entryLabel(entry)).toBe(expected);
   });
