@@ -720,9 +720,8 @@ export function PetWindow() {
     const asset = latestAsset.current;
     if (!asset) return;
     const activeEvent = eventEntryRef.current;
-    const roll = hitRoll(hitPulseRef.current);
-    const preloadedSprite = pickHitAnimation(asset, restingRef.current, roll);
-    const entry = (activeEvent ? null : preloadedSprite) ?? pickHitAnimation(asset, activeEvent ?? targetEntry.current, roll);
+    const preloadedSprite = pickHitAnimation(asset, restingRef.current, () => 0);
+    const entry = preloadedSprite ?? pickHitAnimation(asset, activeEvent ? null : targetEntry.current);
     if (!entry || activeEvent === entry) return;
     window.clearTimeout(eventTimer.current);
     void petActionDuration(asset.id, entry);
@@ -932,7 +931,7 @@ export function PetWindow() {
   const dragHeldFrame = custom && behavior && dragging && (sleepState?.entry ?? stateEntry ?? resting)
     ? [petImageFrame(appearanceId, sleepState?.entry ?? stateEntry ?? resting, false, behaviorFacing === "right", 0)]
     : [];
-  const spriteHitClip = custom && !behavior ? pickHitAnimation(latestAsset.current, resting, hitRoll(hitPulse)) : null;
+  const spriteHitClip = custom && !behavior ? pickHitAnimation(latestAsset.current, resting, () => 0) : null;
   const behaviorPreloadHits = behavior
     ? [...new Set([
         pickPetHitEntry(behavior, "left", resting, hitRoll(hitPulse)),
@@ -1035,7 +1034,6 @@ export function PetWindow() {
           hitPulseRef.current += 1;
           setHitPulse(hitPulseRef.current);
         }
-        eventEntryRef.current = null;
         clearHurtExpression();
         setEventEntry(null);
       }
@@ -1091,7 +1089,6 @@ export function PetWindow() {
             hitPulseRef.current += 1;
             setHitPulse(hitPulseRef.current);
           }
-          eventEntryRef.current = null;
           clearHurtExpression();
           setEventEntry(null);
         }
@@ -1702,11 +1699,7 @@ export function PetWindow() {
         if (!behaviorRef.current && eventEntryRef.current && isBuiltinHurtEntry(eventEntryRef.current)) {
           window.clearTimeout(eventTimer.current);
           eventEntryRef.current = null;
-          if (activeHitPulse.current !== null) {
-            activeHitPulse.current = null;
-            hitPulseRef.current += 1;
-            setHitPulse(hitPulseRef.current);
-          }
+          activeHitPulse.current = null;
           setEventEntry(null);
         }
         if (wasFlying) {
