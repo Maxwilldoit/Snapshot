@@ -332,6 +332,32 @@ describe("桌面伴侣页面滚动", () => {
     });
     expect(dustRadio.getAttribute("aria-checked")).toBe("true");
   });
+
+  it("玛奇玛动作列表自动补齐内置的「碰撞回应-轻拂西裤灰尘 / 理正领带微笑」并保持原有动作中文名", async () => {
+    await renderPetPage(undefined, {
+      ...base,
+      selectedAppearanceId: "makima",
+      petAssets: [{
+        id: "makima",
+        name: "玛奇玛 · 像素",
+        path: "pets/makima.zip",
+        source: "https://github.com/Maxwilldoit/Pets#makima-pixel",
+        entry: "makima_pixel/gifs/makima_idle.gif",
+        animations: [
+          "makima_pixel/gifs/makima_idle.gif",
+          "makima_pixel/gifs/makima_wave.gif",
+        ],
+      }],
+    });
+
+    const group = screen.getByRole("radiogroup", { name: "预览动作" });
+    expect(within(group).getByRole("radio", { name: "待机" })).toBeTruthy();
+    expect(within(group).getByRole("radio", { name: "招手" })).toBeTruthy();
+    const dustRadio = within(group).getByRole("radio", { name: "碰撞回应-轻拂西裤灰尘" });
+    const tieRadio = within(group).getByRole("radio", { name: "碰撞回应-理正领带微笑" });
+    expect(dustRadio.getAttribute("aria-checked")).toBe("false");
+    expect(tieRadio.getAttribute("aria-checked")).toBe("false");
+  });
 });
 
 if (!Element.prototype.scrollTo) Element.prototype.scrollTo = () => {};
