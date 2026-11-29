@@ -2,6 +2,7 @@ import { clearMocks, mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { describe, expect, it } from "vitest";
 import type { PetAsset } from "../types";
 import { petAlphaUrl, petUrl } from "./media";
+import { clickableAnimations, pickHitAnimation } from "./petActions";
 import {
   augmentAssetWithAdoptedHit,
   augmentAssetWithBuiltinHurt,
@@ -67,6 +68,26 @@ describe("petHurtExpression", () => {
       };
       expect(identifyCatalogSprite(makima)).toBeNull();
       expect(augmentAssetWithBuiltinHurt(makima, null)).toBe(makima);
+
+      const makimaVideo: PetAsset = {
+        id: "pet-makima-video",
+        name: "玛奇玛（视频版）",
+        path: "makima-video.zip",
+        entry: "makima_video/makima_idle.webm",
+        animations: [
+          "makima_video/makima_idle.webm",
+          "makima_video/makima_wave.webm",
+          "makima_video/makima_walk_left.webm",
+          "makima_video/碰撞回应-理正领带微笑.webm",
+          "makima_video/碰撞回应-轻拂西裤灰尘.webm",
+        ],
+      };
+      expect(clickableAnimations(makimaVideo)).toEqual([
+        "makima_video/makima_idle.webm",
+        "makima_video/makima_wave.webm",
+      ]);
+      expect(pickHitAnimation(makimaVideo, makimaVideo.entry, () => 0.2)).toBe("makima_video/碰撞回应-理正领带微笑.webm");
+      expect(pickHitAnimation(makimaVideo, makimaVideo.entry, () => 0.8)).toBe("makima_video/碰撞回应-轻拂西裤灰尘.webm");
     } finally {
       clearMocks();
       Object.defineProperty(navigator, "userAgent", { configurable: true, value: originalUa });
