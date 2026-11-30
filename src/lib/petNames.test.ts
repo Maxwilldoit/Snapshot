@@ -20,6 +20,14 @@ describe("pet action labels", () => {
     ["makima_video/碰撞回应-轻撩耳畔发丝.webm", "碰撞回应-轻撩耳畔发丝"],
     ["makima_video/碰撞回应-环胸静静凝视.webm", "碰撞回应-环胸静静凝视"],
     ["makima_video/碰撞回应-轻拂肩袖灰尘.webm", "碰撞回应-轻拂肩袖灰尘"],
+    ["makima_video/makima_shrine_seal.webm", "神社结印"],
+    ["makima_video/makima_beckon.webm", "勾手唤来"],
+    ["makima_video/makima_coffee.webm", "轻抿咖啡"],
+    ["makima_video/makima_dossier.webm", "翻阅案卷"],
+    ["makima_video/makima_necktie.webm", "整理领带"],
+    ["makima_video/makima_lollipop.webm", "轻晃棒棒糖"],
+    ["makima_video/makima_clap.webm", "轻拍鼓掌"],
+    ["makima_video/makima_headpat.webm", "温柔摸头"],
   ])("translates %s", (entry, expected) => {
     expect(entryLabel(entry)).toBe(expected);
   });
