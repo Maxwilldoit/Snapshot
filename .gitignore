@@ -28,6 +28,9 @@
 /public/media/
 /samples/
 *.zip
+# 导出的宣传片等视频成品，以及生成宣传片的独立工程
+*.mp4
+/Snapshot-promo-*-source/
 .tmp-*/
 # tauri dev 输出重定向留下的日志
 *_run.log
