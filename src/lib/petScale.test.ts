@@ -31,6 +31,7 @@ describe("每个形象的基准大小", () => {
     const authored = { ...makima, id: "authored", layout: { baseWidth: 202, baseHeight: 292, anchorX: 101, anchorY: 292, frames: [] } };
     await ensurePetAutoScale(authored);
     expect(readPetBaseScale(authored)).toBe(100);
+    expect(readPetBaseScale({ ...authored, layout: { ...authored.layout, baseScale: 150 } })).toBe(150);
     expect(measurePetScale).toHaveBeenCalledTimes(2);
 
     vi.resetModules();

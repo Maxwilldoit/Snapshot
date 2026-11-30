@@ -63,6 +63,14 @@ const ACTION_NAMES: Record<string, string> = {
   click: "点击",
   sit: "坐下",
   stand: "站立",
+  "碰撞回应-摔倒拍拍灰": "碰撞回应-摔倒拍拍灰",
+  "碰撞回应-摔倒摸摸头": "碰撞回应-摔倒摸摸头",
+  "碰撞回应-歪头比枪bang": "碰撞回应-歪头比枪Bang",
+  "碰撞回应-食指抵唇噤声": "碰撞回应-食指抵唇噤声",
+  "碰撞回应-轻抚额角浅叹": "碰撞回应-轻抚额角浅叹",
+  "碰撞回应-轻撩耳畔发丝": "碰撞回应-轻撩耳畔发丝",
+  "碰撞回应-环胸静静凝视": "碰撞回应-环胸静静凝视",
+  "碰撞回应-轻拂肩袖灰尘": "碰撞回应-轻拂肩袖灰尘",
 };
 
 type EntryLabelTranslator = (source: string) => string;
@@ -70,7 +78,8 @@ type EntryLabelTranslator = (source: string) => string;
 const keepSource: EntryLabelTranslator = (source) => source;
 
 function stemOf(entry: string) {
-  return (entry.split("/").pop() ?? entry).replace(/\.[^.]+$/, "");
+  const clean = entry.replace(/^__builtin_hit__:/, "");
+  return (clean.split("/").pop() ?? clean).replace(/\.[^.]+$/, "");
 }
 
 /** 整包共有的前缀（如 clawd-）对用户没有信息量，逐条截掉 */

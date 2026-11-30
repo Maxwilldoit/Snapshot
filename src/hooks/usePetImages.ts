@@ -14,17 +14,28 @@ export interface PetImageFrame {
   flip: boolean;
   /** Playback mode belongs to this mounted frame, including its outgoing fade. */
   loop: boolean;
+  /** 碰撞受击等瞬时反馈直接硬切，不让旧画面在 z-index:2 上层遮挡 180ms。 */
+  instant?: boolean;
 }
 
-export function petImageFrame(assetId: string, entry: string | null, walk = false, flip = false, pulse = 0): PetImageFrame {
+export function petImageFrame(
+  assetId: string,
+  entry: string | null,
+  walk = false,
+  flip = false,
+  pulse = 0,
+  instant = false,
+): PetImageFrame {
+  const src = walk && entry ? petWalkUrl(assetId, entry) : petUrl(assetId, entry);
   return {
     key: JSON.stringify([assetId, entry, walk, flip, pulse]),
     assetId,
     entry,
-    src: walk && entry ? petWalkUrl(assetId, entry) : petUrl(assetId, entry),
+    src,
     walk,
     flip,
     loop: true,
+    ...(instant ? { instant: true } : {}),
   };
 }
 
@@ -45,7 +56,7 @@ export function usePetImages(target: PetImageFrame | null, preload: PetImageFram
   // 顺序不能随 displayed / leaving / preload 的角色变化：重插现有 img 会重启动画，
   // 甚至让仍在等待下一张解码的旧图从透明首帧重新开始。用稳定的 key 顺序保留原节点。
   const frames = [...new Map(
-    [...(leaving ? [leaving] : []), ...preload, ...(target ? [target] : []), ...(displayed ? [displayed] : [])]
+    [...(leaving ? [leaving] : []), ...preload, ...(displayed ? [displayed] : []), ...(target ? [target] : [])]
       .map((frame) => [frame.key, frame] as const),
   ).values()].sort((a, b) => a.key.localeCompare(b.key));
 
@@ -53,9 +64,15 @@ export function usePetImages(target: PetImageFrame | null, preload: PetImageFram
 
   function show(frame: PetImageFrame) {
     const current = activeRef.current;
-    if (current?.key === frame.key) return;
+    if (current?.key === frame.key) {
+      if (current.loop !== frame.loop || current.instant !== frame.instant) {
+        activeRef.current = frame;
+        setActive(frame);
+      }
+      return;
+    }
     window.clearTimeout(fadeTimer.current);
-    if (current && current.assetId === frame.assetId) {
+    if (current && current.assetId === frame.assetId && !frame.instant) {
       setPrevious(current);
       fadeTimer.current = window.setTimeout(() => setPrevious(null), PET_IMAGE_FADE_MS);
     } else {

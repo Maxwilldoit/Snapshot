@@ -415,3 +415,8 @@ macOS 本机已完成：
   - [x] 共享常驻 `arboard::Clipboard` 在无剪贴板管理器 X11 会话下连续复制图片/文本及程序退出释放、负坐标窗口（`-60, -40`）X11 截屏与录屏裁剪、XTEST 焦点驱动的 GTK3/XI2 窗口滚动长截图拼接、WebKitGTK 1,200 条历史墙与剪贴板虚拟化滚动及 `GDK_SCALE=2` 缩放、启动台与历史来源角标的桌面主题/SVG 图标解析、无 Secret Service 时的钥匙串可恢复报错均已在原生二进制 E2E 实测通过。
   - [x] Wayland（Weston + D-Bus + PipeWire + `org.freedesktop.portal.ScreenCast`）下含纯 Wayland（无 `$DISPLAY` / XWayland）门户窗口与屏幕录制、光标模式透传、门户选窗阻塞等待期间点击 StatusNotifierItem 托盘退出 `<2.5s` 干净收尾且无残留 `ffmpeg` 进程均已实测通过。
   - [ ] **物理桌面合成器人工补验**：在真实 GNOME Shell（Mutter + `xdg-desktop-portal-gnome` + AppIndicator）与 KDE Plasma（KWin + `xdg-desktop-portal-kde`）硬件加速会话下手验真实系统门户弹窗选窗/选屏观感、全局快捷键系统绑定，以及物理双屏非整数缩放（`125%`/`150%`）拖窗切换。
+
+## 三十八、全角色全角度漫游与抛掷受击反馈（2026-11-27，`codex/pet-omni-wander-and-impact`）
+
+- [ ] **macOS / Windows / Linux X11 原生透明窗交互**：验证「应用图标」开启自由走动与拖拽时的迈步摇摆动效；关闭「重力」后应用图标、素材库 GIF 与大肥鱼在竖直、水平及任意斜向角度全屏漫游并在四边折返；快甩任意角色碰触四壁/地面时触发对应受击反馈（应用图标果冻挤压、素材库 GIF 受击动作/震颤、大肥鱼站立抚头碰撞反馈），且 Windows `SetWindowRgn` 命中区同步更新。
+- [ ] **Linux Wayland 会话预期边界**：确认 Wayland 合成器禁止客户端调用 `setPosition` 时不报错卡死，普通窗口拖拽与点击交互仍保持可用。

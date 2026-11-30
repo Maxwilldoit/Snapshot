@@ -15,7 +15,7 @@ import {
   showLaunchpad,
   showQuickMenu,
 } from "../lib/backend";
-import { iconUrl } from "../lib/media";
+import { iconUrl, isWebmEntry } from "../lib/media";
 import { MediaImage } from "../components/MediaImage";
 import { PetMedia, type PetMediaElement } from "../components/PetMedia";
 import { createPetAlphaReader, unionMediaBounds } from "../lib/petMediaBounds";
@@ -27,24 +27,38 @@ import { coverPetPlacements, cropPetPlacement, groundForEntry, mediaPlacement, p
 import { PET_SCALE, containedMediaBounds, petWindowSize, type MediaBounds } from "../lib/petSize";
 import { clampPetPixelX, clampPetX, petFloorY, petHorizontalLimits, type PetWorkArea } from "../lib/petBounds";
 import { ensurePetAutoScale, readPetBaseScale, watchPetBaseScales } from "../lib/petScale";
-import { nextDragWalk, pickWalk, STANDING, type DragWalk, type WalkDirection } from "../lib/petWalk";
-import { clickableAnimations, ordinaryAnimations } from "../lib/petActions";
+import { hasVerticalWalkEntries, nextDragWalk, pickWalk, STANDING, type DragWalk, type PetFacing, type WalkDirection } from "../lib/petWalk";
+import { clickableAnimations, ordinaryAnimations, pickHitAnimation } from "../lib/petActions";
 import { useI18n, useWindowTitle } from "../lib/i18n";
 import { motionReduced } from "../lib/motion";
 import { usePetAutonomy } from "../hooks/usePetAutonomy";
 import { petActionDuration } from "../lib/petAnimation";
-import { pickPetEntry, resolvePetBehavior, type PetBehavior } from "../lib/petBehavior";
+import { pickPetEntry, pickPetHitEntry, resolvePetBehavior, type PetBehavior } from "../lib/petBehavior";
+import {
+  augmentAssetWithBuiltinHurt,
+  builtinHurtDurationMs,
+  HURT_EXPRESSION_MS,
+  HURT_FRAME_INTERVAL_MS,
+  identifyCatalogSprite,
+  isBuiltinHurtEntry,
+  pickPetHurtMode,
+  type PetHurtMode,
+} from "../lib/petHurtExpression";
 import { createPetPlayback, type PetPlaybackOwner } from "../lib/petPlayback";
 import {
+  clampLaunchAtBounds,
   estimateThrowVelocity,
-  landingSquash,
+  HIT_ACTION_MIN_SPEED,
+  impactDeformation,
   SLINGSHOT_DOUBLE_MS,
   slingshotLaunchVelocity,
   slingshotPower,
-  SQ_DURATION_MS,
   stepThrow,
   trimPointerTrail,
+  type ContactEdge,
+  type PetImpactKind,
   type PointerSample,
+  type ThrowBounds,
 } from "../lib/petThrowPhysics";
 import { usePetBehaviorAutonomy } from "../hooks/usePetBehaviorAutonomy";
 import type { PetAsset, PetEvent, PetLayout, PreviousApp, RecordingStatus, Settings } from "../types";
@@ -62,11 +76,11 @@ function framePlacement(side: number, layout: PetLayout | null, frame: PetImageF
 function viewportPlacement(side: number, layout: PetLayout | null, current: PetImageFrame | null, previous: PetImageFrame | null, shapes: Map<string, MediaShape>, squashing = false) {
   let place = framePlacement(side, layout, current, shapes);
   if (place && squashing) {
-    // 点击 Q 弹最大横向放大 8%、向上放大 4%；只在这 280ms 内为变形留余量。
-    const x = Math.ceil(place.imageWidth * .04);
-    const y = Math.ceil(place.imageHeight * .04);
+    // Q 弹与碰撞形变在水平和竖直方向均会短暂外扩；只在这段动画内为变形留余量。
+    const x = Math.ceil(place.imageWidth * .06);
+    const y = Math.ceil(place.imageHeight * .06);
     place = { ...place, shiftX: place.shiftX - x, shiftY: place.shiftY - y,
-      width: place.width + x * 2, height: place.height + y };
+      width: place.width + x * 2, height: place.height + y * 2 };
   }
   return place ? coverPetPlacements(place, framePlacement(side, layout, previous, shapes)) : null;
 }
@@ -78,9 +92,9 @@ function viewportGround(side: number, layout: PetLayout | null, frame: PetImageF
   return normal && ground !== null ? ground + normal.shiftY - place.shiftY : null;
 }
 
-function viewportContent(place: PetPlacement, frame: PetImageFrame, shapes: Map<string, MediaShape>): MediaBounds {
-  const bounds = shapes.get(mediaShapeKey(frame.assetId, frame.entry ?? "", frame.walk))?.bounds ??
-    { left: 0, top: 0, width: 1, height: 1 };
+function viewportContent(place: PetPlacement, frame: PetImageFrame, shapes: Map<string, MediaShape>): MediaBounds | null {
+  const bounds = shapes.get(mediaShapeKey(frame.assetId, frame.entry ?? "", frame.walk))?.bounds;
+  if (!bounds) return null;
   return {
     left: place.imageX - place.shiftX + (frame.flip ? 1 - bounds.left - bounds.width : bounds.left) * place.imageWidth,
     top: place.imageY - place.shiftY + bounds.top * place.imageHeight,
@@ -262,16 +276,20 @@ export function PetWindow() {
   const [restingEntry, setRestingEntry] = useState<string | null>(null);
   const [shownEntry, setShownEntry] = useState<string | null>(null);
   const [eventEntry, setEventEntry] = useState<string | null>(null);
+  const eventEntryRef = useRef<string | null>(null);
+  eventEntryRef.current = eventEntry;
   // 每次换动作都给 img 新 key，让 GIF 从首帧播放一轮，而不是接着隐藏时的进度。
   const [actionPulse, setActionPulse] = useState(0);
   const pulseRef = useRef(0);
   const [behavior, setBehavior] = useState<PetBehavior | null>(null);
   const behaviorRef = useRef<PetBehavior | null>(null);
-  const [behaviorFacing, setBehaviorFacing] = useState<WalkDirection>("left");
-  const facingRef = useRef<WalkDirection>("left");
+  const [behaviorFacing, setBehaviorFacing] = useState<PetFacing>("left");
+  const facingRef = useRef<PetFacing>("left");
   const [dragEntry, setDragEntry] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [shortcutsPaused, setShortcutsPaused] = useState(false);
+  const statusFlagsRef = useRef({ recording: false, shortcutsPaused: false });
+  statusFlagsRef.current = { recording, shortcutsPaused };
   const [petSize, setPetSize] = useState(80);
   // 读到设置前不定大小，免得先按默认缩放一次再跳到用户设的大小
   const [petScale, setPetScale] = useState<number | null>(null);
@@ -285,6 +303,14 @@ export function PetWindow() {
   const [falling, setFalling] = useState(false);
   const [manualAction, setManualAction] = useState(false);
   const [squashing, setSquashing] = useState(false);
+  const [hitPulse, setHitPulse] = useState(0);
+  const hitPulseRef = useRef(0);
+  hitPulseRef.current = hitPulse;
+  const activeHitPulse = useRef<number | null>(null);
+  const iconFaceRef = useRef<HTMLDivElement>(null);
+  const hurtTimerRef = useRef<number | undefined>(undefined);
+  const hurtBlinkRef = useRef<number | undefined>(undefined);
+  const hurtSeqRef = useRef(0);
   const [sleepState, setSleepState] = useState<ActiveSleep | null>(null);
   const sleepRef = useRef<ActiveSleep | null>(null);
   const flyingRef = useRef(false);
@@ -303,7 +329,7 @@ export function PetWindow() {
   const gravityEnabled = useRef(true);
   gravityEnabled.current = petGravity;
   const dragMotion = useRef<DragWalk>(STANDING);
-  const finishDrag = useRef<() => void>(() => {});
+  const finishDrag = useRef<(allowFloorImpact?: boolean) => void>(() => {});
   const gravityToken = useRef(0);
   const gravityFrame = useRef(0);
   const petRootRef = useRef<HTMLDivElement>(null);
@@ -314,6 +340,7 @@ export function PetWindow() {
   const needsHorizontalFit = useRef(true);
   const windowFrameReady = useRef(false);
   const requestBoundsReport = useRef<() => void>(() => {});
+  const reportBoundsSync = useRef<() => void>(() => {});
   const reframeDrag = useRef<() => void>(() => {});
   const dragNormalPosition = useRef<(() => { x: number; y: number } | null) | null>(null);
   const dragEnvelope = useRef<{ side: number; place: PetPlacement } | null>(null);
@@ -327,6 +354,64 @@ export function PetWindow() {
   const readAlpha = alphaReader.current ??= createPetAlphaReader();
   const squash = useRef<Animation | null>(null);
   const tensionSurface = useRef<HTMLElement | null>(null);
+
+  const hitSeedRef = useRef<{ pulse: number; roll: number }>({ pulse: -1, roll: 0 });
+  const hitRoll = (pulse: number) => () => {
+    if (hitSeedRef.current.pulse !== pulse) {
+      hitSeedRef.current = { pulse, roll: Math.random() };
+    }
+    return hitSeedRef.current.roll;
+  };
+
+  function clearHurtExpression() {
+    window.clearTimeout(hurtTimerRef.current);
+    window.clearInterval(hurtBlinkRef.current);
+    hurtTimerRef.current = undefined;
+    hurtBlinkRef.current = undefined;
+    const root = petRootRef.current;
+    if (root) {
+      root.removeAttribute("data-hurt-expression");
+      root.removeAttribute("data-hurt-character");
+    }
+    if (iconFaceRef.current) {
+      iconFaceRef.current.hidden = true;
+      iconFaceRef.current.className = "pet-icon-face";
+    }
+  }
+
+  function triggerCollisionExpression(edge: ContactEdge, speed: number) {
+    if (motionReduced() || sleepRef.current || statusFlagsRef.current.recording || statusFlagsRef.current.shortcutsPaused) return;
+    window.clearTimeout(hurtTimerRef.current);
+    window.clearInterval(hurtBlinkRef.current);
+    hurtSeqRef.current += 1;
+    const mode: PetHurtMode = pickPetHurtMode(edge, speed, hurtSeqRef.current);
+    const asset = latestAsset.current;
+    const spriteId = identifyCatalogSprite(asset);
+    const characterTag = spriteId ?? (behaviorRef.current ? behaviorRef.current.id : asset ? "custom-sprite" : "app-icon");
+    const root = petRootRef.current;
+    if (root) {
+      root.setAttribute("data-hurt-expression", mode);
+      root.setAttribute("data-hurt-character", characterTag);
+    }
+
+    if (!asset) {
+      const face = iconFaceRef.current;
+      if (face) {
+        face.hidden = false;
+        face.className = `pet-icon-face mode-${mode}`;
+        let phase: 0 | 1 = 0;
+        hurtBlinkRef.current = window.setInterval(() => {
+          phase = phase === 0 ? 1 : 0;
+          if (iconFaceRef.current) {
+            iconFaceRef.current.className = `pet-icon-face mode-${mode}${phase ? " phase-1" : ""}`;
+          }
+        }, HURT_FRAME_INTERVAL_MS);
+      }
+    }
+    const spriteHitEntry = spriteId ? `__builtin_hit__:${spriteId}.webm` : null;
+    const holdMs = (spriteHitEntry ? builtinHurtDurationMs(spriteHitEntry) : null) ?? HURT_EXPRESSION_MS;
+    hurtTimerRef.current = window.setTimeout(clearHurtExpression, holdMs);
+  }
 
   function rememberMediaDimensions(frame: PetImageFrame, media: PetMediaElement) {
     const width = media instanceof HTMLVideoElement ? media.videoWidth : media.naturalWidth;
@@ -368,11 +453,11 @@ export function PetWindow() {
   // 点击切换只在常规动作里转，走路动作留给拖动
   const regularAnimations = ordinaryAnimations({ animations, eventActions, stateActions });
   const behaviorEntries = behavior ? new Set([
-    ...behavior.idle, ...behavior.clicks, ...behavior.turn, ...behavior.moves.map((move) => move.entry),
+    ...behavior.idle, ...behavior.clicks, ...behavior.hit, ...behavior.turn, ...behavior.moves.map((move) => move.entry),
     ...(behavior.sleep ? [...behavior.sleep.start, ...behavior.sleep.loop, ...behavior.sleep.end] : []),
     ...behavior.categories.flatMap((category) => category.entries),
   ]) : null;
-  const cycle = behaviorEntries ? regularAnimations.filter((entry) => behaviorEntries.has(entry))
+  const cycle = behaviorEntries ? animations.filter((entry) => behaviorEntries.has(entry))
     : clickableAnimations({ animations, eventActions, stateActions });
   const resting = restingEntry && cycle.includes(restingEntry) ? restingEntry : (cycle[0] ?? null);
   restingRef.current = resting;
@@ -423,33 +508,73 @@ export function PetWindow() {
     setSquashing(false);
   }
 
-  function triggerMediaSquash(media: PetMediaElement, facing: WalkDirection, minScaleY = 0.84, duration = 280) {
-    if (motionReduced()) return;
-    const surface = media instanceof HTMLVideoElement ? petVideoPixels(media) : media;
-    if (!(surface instanceof HTMLElement) || typeof surface.animate !== "function") return;
+  function animateSurface(surface: HTMLElement, keyframes: Keyframe[], duration: number, expandWindow: boolean) {
+    if (typeof surface.animate !== "function") return;
     squash.current?.cancel();
-    const mirror = facing === "right" ? "scaleX(-1) " : "";
-    const stretchX = Number((1 + (1 - minScaleY) * 0.5).toFixed(3));
-    const animation = surface.animate([
-      { transform: `${mirror}scale(1, 1)`, transformOrigin: "50% 100%" },
-      { transform: `${mirror}scale(${stretchX}, ${minScaleY})`, transformOrigin: "50% 100%", offset: 0.35 },
-      { transform: `${mirror}scale(.97, 1.04)`, transformOrigin: "50% 100%", offset: 0.7 },
-      { transform: `${mirror}scale(1, 1)`, transformOrigin: "50% 100%" },
-    ], { duration, easing: "ease-out" });
+    const animation = surface.animate(keyframes, { duration, easing: "ease-out" });
     squash.current = animation;
-    setSquashing(true);
+    if (expandWindow) setSquashing(true);
     const release = () => {
       if (squash.current !== animation) return;
       squash.current = null;
-      setSquashing(false);
-      requestBoundsReport.current();
+      if (expandWindow) {
+        setSquashing(false);
+        requestBoundsReport.current();
+      }
     };
     void animation.finished?.then(release, release);
   }
 
-  function triggerCurrentSquash(minScaleY = 0.84, duration = 280) {
+  function triggerMediaSquash(media: PetMediaElement, facing: PetFacing, minScaleY = 0.84, duration = 280) {
+    if (motionReduced()) return;
+    const surface = media instanceof HTMLVideoElement ? petVideoPixels(media) : media;
+    if (!(surface instanceof HTMLElement)) return;
+    const mirror = facing === "right" ? "scaleX(-1) " : "";
+    const stretchX = Number((1 + (1 - minScaleY) * 0.5).toFixed(3));
+    animateSurface(surface, [
+      { transform: `${mirror}scale(1, 1)`, transformOrigin: "50% 100%" },
+      { transform: `${mirror}scale(${stretchX}, ${minScaleY})`, transformOrigin: "50% 100%", offset: 0.35 },
+      { transform: `${mirror}scale(.97, 1.04)`, transformOrigin: "50% 100%", offset: 0.7 },
+      { transform: `${mirror}scale(1, 1)`, transformOrigin: "50% 100%" },
+    ], duration, true);
+  }
+
+  function triggerMediaImpact(
+    media: PetMediaElement,
+    edge: ContactEdge,
+    speed: number,
+    kind: PetImpactKind,
+    mirrored: boolean,
+  ) {
+    if (motionReduced()) return;
+    const surface = media instanceof HTMLVideoElement ? petVideoPixels(media) : media;
+    if (!(surface instanceof HTMLElement)) return;
+    const frame = displayedRef.current;
+    const shapeBox = frame ? mediaShapes.get(mediaShapeKey(frame.assetId, frame.entry ?? "", frame.walk))?.bounds ?? null : null;
+    const { keyframes, duration } = impactDeformation(edge, speed, kind, mirrored, shapeBox);
+    // 碰撞瞬间不触发 setSquashing 异步改窗尺寸，避免阻塞 IPC 或与高速移动抢窗口坐标。
+    animateSurface(surface, keyframes, duration, false);
+  }
+
+  function triggerCurrentImpact(edge: ContactEdge, speed: number) {
+    if (motionReduced()) return;
+    triggerCollisionExpression(edge, speed);
+    if (!latestAsset.current) {
+      const actor = petRootRef.current?.querySelector<HTMLElement>(".pet-icon-actor");
+      if (!actor) return;
+      const { keyframes, duration } = impactDeformation(edge, speed, "app-icon", false);
+      animateSurface(actor, keyframes, duration, false);
+      return;
+    }
+    if (!behaviorRef.current) {
+      const dedicatedWebmHit = pickHitAnimation(latestAsset.current, null);
+      if (dedicatedWebmHit && isWebmEntry(dedicatedWebmHit) && !isBuiltinHurtEntry(dedicatedWebmHit)) return;
+    }
+    const kind: PetImpactKind = behaviorRef.current ? "behavior" : "sprite";
     const media = petRootRef.current?.querySelector<PetMediaElement>(".pet-current");
-    if (media) triggerMediaSquash(media, facingRef.current, minScaleY, duration);
+    if (!media) return;
+    const mirrored = behaviorRef.current ? facingRef.current === "right" : Boolean(displayedRef.current?.flip);
+    triggerMediaImpact(media, edge, speed, kind, mirrored);
   }
 
   function setPullTension(pullDist: number, refWidth: number) {
@@ -476,16 +601,26 @@ export function PetWindow() {
     surface.style.transform = `${mirror}scale(${sx}, ${sy})`;
   }
 
-  function playBehavior(entry: string, facing: WalkDirection, owner: PetPlaybackOwner, onReady?: (media: HTMLVideoElement) => void) {
+  function playBehavior(
+    entry: string,
+    facing: PetFacing,
+    owner: PetPlaybackOwner,
+    onReady?: (media: HTMLVideoElement) => void,
+    presetPulse?: number,
+  ) {
     const asset = latestAsset.current;
-    if (!behaviorRef.current || !asset?.animations.includes(entry)) return Promise.resolve("failed" as const);
+    if (!behaviorRef.current || !asset || (!asset.animations.includes(entry) && !isBuiltinHurtEntry(entry))) {
+      return Promise.resolve("failed" as const);
+    }
     behaviorRevision.current += 1;
     facingRef.current = facing;
     setBehaviorFacing(facing);
     autoAction.current = owner === "auto" ? entry : null;
     targetEntry.current = entry;
-    const pulse = bumpPulse();
-    const key = petImageFrame(asset.id, entry, false, facing === "right", pulse).key;
+    const pulse = presetPulse ?? bumpPulse();
+    if (presetPulse !== undefined) activeHitPulse.current = presetPulse;
+    else activeHitPulse.current = null;
+    const key = petImageFrame(asset.id, entry, false, facing === "right", pulse, owner === "hit").key;
     const result = playback.play(key, owner, (media) => {
       if (owner === "click" && behaviorRef.current?.clicks.includes(entry)) {
         triggerMediaSquash(media, facing, 0.84, 280);
@@ -545,15 +680,64 @@ export function PetWindow() {
     });
   }
 
-  function playBehaviorInteraction(entry: string) {
+  function playBehaviorInteraction(
+    entry: string,
+    owner: "click" | "hit" = "click",
+    onReady?: (media: HTMLVideoElement) => void,
+    presetPulse?: number,
+  ) {
     setManualAction(true);
-    const completed = playBehavior(entry, facingRef.current, "click");
+    const completed = playBehavior(entry, facingRef.current, owner, onReady, presetPulse);
     const revision = behaviorRevision.current;
     void completed.then((outcome) => {
+      if (presetPulse !== undefined && activeHitPulse.current === presetPulse) {
+        activeHitPulse.current = null;
+        hitPulseRef.current += 1;
+        setHitPulse(hitPulseRef.current);
+      }
       if (outcome === "cancelled" || revision !== behaviorRevision.current) return;
       showManualEntry(restingRef.current);
       setManualAction(false);
     });
+  }
+
+  function triggerCharacterHitClip(edge: ContactEdge, speed: number) {
+    if (sleepRef.current || statusFlagsRef.current.recording || statusFlagsRef.current.shortcutsPaused) return;
+    const profile = behaviorRef.current;
+    if (profile) {
+      // 优先命中已在后台按当前轮次预解码并跳至表情帧的受击视频，实现碰撞瞬间 0ms 变脸。
+      const roll = hitRoll(hitPulseRef.current);
+      const preloadedWall = pickPetHitEntry(profile, "left", restingRef.current, roll);
+      const preloadedCeiling = pickPetHitEntry(profile, "ceiling", restingRef.current, roll);
+      const preloadedFloor = pickPetHitEntry(profile, "floor", restingRef.current, roll);
+      const entry = (edge === "floor" ? preloadedFloor : edge === "ceiling" ? preloadedCeiling : preloadedWall)
+        ?? pickPetHitEntry(profile, edge, targetEntry.current);
+      if (!entry) return;
+      const usePreloaded = activeHitPulse.current === null &&
+        (entry === preloadedWall || entry === preloadedCeiling || entry === preloadedFloor);
+      const preset = usePreloaded ? hitPulseRef.current : undefined;
+      playBehaviorInteraction(entry, "hit", (media) => {
+        triggerMediaImpact(media, edge, speed, "behavior", facingRef.current === "right");
+      }, preset);
+      return;
+    }
+    const asset = latestAsset.current;
+    if (!asset) return;
+    const activeEvent = eventEntryRef.current;
+    const roll = hitRoll(hitPulseRef.current);
+    const preloadedSprite = pickHitAnimation(asset, restingRef.current, roll);
+    const entry = (activeEvent ? null : preloadedSprite) ?? pickHitAnimation(asset, activeEvent ?? targetEntry.current, roll);
+    if (!entry || activeEvent === entry) return;
+    window.clearTimeout(eventTimer.current);
+    void petActionDuration(asset.id, entry);
+    eventEntryRef.current = entry;
+    if (entry === preloadedSprite && activeHitPulse.current === null) {
+      activeHitPulse.current = hitPulseRef.current;
+    } else {
+      activeHitPulse.current = null;
+      bumpPulse();
+    }
+    setEventEntry(entry);
   }
 
   function cancelBehaviorAuto() {
@@ -569,6 +753,7 @@ export function PetWindow() {
       window.clearTimeout(returnTimer.current);
       window.clearTimeout(clickTimer.current);
       window.clearTimeout(eventTimer.current);
+      clearHurtExpression();
       cancelPointerDrag.current?.();
       cancelBehaviorPlayback();
     },
@@ -580,15 +765,17 @@ export function PetWindow() {
       const id = settings.selectedAppearanceId;
       const original = settings.petAssets.find((item) => item.id === id);
       const profile = resolvePetBehavior(original);
-      const asset = original ? { ...original,
+      const merged = original ? { ...original,
         eventActions: { ...profile?.eventActions, ...original.eventActions },
         stateActions: { ...profile?.stateActions, ...original.stateActions },
       } : undefined;
+      const asset = augmentAssetWithBuiltinHurt(merged, profile?.id);
       latestAsset.current = asset ?? null;
       const key = JSON.stringify([id, asset?.path, asset?.entry, asset?.animations, asset?.layout,
         asset?.actionBounds, asset?.eventActions, asset?.stateActions, asset?.behavior]);
       if (appearanceKey.current !== key) {
         appearanceKey.current = key;
+        clearHurtExpression();
         cancelBehaviorPlayback();
         behaviorRef.current = profile;
         setBehavior(profile);
@@ -690,18 +877,21 @@ export function PetWindow() {
   // 算在渲染里：公式、百分比或当前动作一变，依赖就变，窗口跟着重设大小
   const currentEntry = shownEntry && cycle.includes(shownEntry) ? shownEntry : resting;
   const custom = appearanceId !== "app-icon";
+  const hasVerticalWalk = custom && !behavior && hasVerticalWalkEntries(regularAnimations);
   const walks = custom && !behavior
-    ? (["left", "right"] as const).map((direction) => ({ direction, choice: pickWalk(regularAnimations, direction, currentEntry) }))
+    ? (["left", "right", "up", "down"] as const).map((direction) => ({ direction, choice: pickWalk(regularAnimations, direction, currentEntry) }))
     : [];
   const stateEntry = (shortcutsPaused ? stateActions?.["shortcuts-paused"] : undefined) ??
     (recording ? stateActions?.recording : null);
 
   const autonomy = usePetAutonomy({
-    enabled: custom && !behavior && !motionReduced(),
+    enabled: !behavior && !motionReduced(),
     wander: petWander,
-    randomActions: petRandomActions,
-    canWalk: walks.some((walk) => Boolean(walk.choice)),
-    actions: cycle.filter((entry) => entry !== resting),
+    gravity: petGravity,
+    hasVerticalWalk: !custom || hasVerticalWalk,
+    randomActions: custom && petRandomActions,
+    canWalk: !custom || walks.some((walk) => Boolean(walk.choice)),
+    actions: custom ? cycle.filter((entry) => entry !== resting) : [],
     paused: dragging || falling || manualAction || recording || shortcutsPaused || Boolean(stateEntry) || Boolean(eventEntry),
     setWalking,
     onAction: showAutoEntry,
@@ -716,23 +906,65 @@ export function PetWindow() {
   const normalEntry = behavior
     ? (dragging && dragEntry ? dragEntry : sleepState ? sleepState.entry : manualAction ? currentEntry : eventEntry ?? stateEntry ?? currentEntry)
     : stateEntry ?? eventEntry ?? currentEntry;
-  const normalPulse = behavior && dragging && dragEntry ? 0 : actionPulse;
-  const normalFrame = custom ? petImageFrame(appearanceId, normalEntry, false, Boolean(behavior && behaviorFacing === "right"), normalPulse) : null;
+  const isInstantHit = Boolean(
+    activeHitPulse.current !== null &&
+    ((behavior && (manualAction || (dragging && dragEntry && behavior.hit.includes(dragEntry)))) || (!behavior && eventEntry)),
+  );
+  const normalPulse = behavior && dragging && dragEntry
+    ? (behavior.hit.includes(dragEntry) ? hitPulse : 0)
+    : (activeHitPulse.current ?? actionPulse);
+  const normalFrame = custom
+    ? petImageFrame(
+        appearanceId,
+        normalEntry,
+        false,
+        Boolean(behavior && behaviorFacing === "right"),
+        normalPulse,
+        isInstantHit || Boolean(behavior && dragging && dragEntry && behavior.hit.includes(dragEntry)),
+      )
+    : null;
+  const isHitEntry = Boolean(
+    normalEntry && (isBuiltinHurtEntry(normalEntry) || behavior?.hit.includes(normalEntry)),
+  );
   if (normalFrame && behavior) {
     // usePetImages retains the displayed/leaving frame object. Keep its original
-    // playback mode after the request settles; deriving loop from the current
-    // request during the hand-off would restart a completed clip at frame zero.
-    normalFrame.loop = !playback.matches(normalFrame.key) && normalEntry !== eventEntry;
+    // playback mode after the request settles; hit clips never loop even while held at a boundary.
+    normalFrame.loop = !isHitEntry && !playback.matches(normalFrame.key) && normalEntry !== eventEntry;
+  } else if (normalFrame && (isHitEntry || (normalEntry === eventEntry && isWebmEntry(normalEntry)))) {
+    normalFrame.loop = false;
   }
   const dragHeldFrame = custom && behavior && dragging && (sleepState?.entry ?? stateEntry ?? resting)
     ? [petImageFrame(appearanceId, sleepState?.entry ?? stateEntry ?? resting, false, behaviorFacing === "right", 0)]
+    : [];
+  const spriteHitClip = custom && !behavior ? pickHitAnimation(latestAsset.current, resting, hitRoll(hitPulse)) : null;
+  const behaviorPreloadHits = behavior
+    ? [...new Set([
+        pickPetHitEntry(behavior, "left", resting, hitRoll(hitPulse)),
+        pickPetHitEntry(behavior, "ceiling", resting, hitRoll(hitPulse)),
+        pickPetHitEntry(behavior, "floor", resting, hitRoll(hitPulse)),
+      ].filter((item): item is string => Boolean(item)))]
+    : [];
+  const hitFrames = custom
+    ? behavior
+      ? behaviorPreloadHits.map((entry) => {
+          const frame = petImageFrame(appearanceId, entry, false, behaviorFacing === "right", hitPulse, true);
+          frame.loop = false;
+          return frame;
+        })
+      : spriteHitClip
+        ? (() => {
+            const frame = petImageFrame(appearanceId, spriteHitClip, false, false, hitPulse, true);
+            if (isWebmEntry(spriteHitClip)) frame.loop = false;
+            return [frame];
+          })()
+        : []
     : [];
   const walkFrames = walks.flatMap(({ choice }) => choice ? [petImageFrame(appearanceId, choice.entry, true, choice.flip)] : []);
   const dragFrames = behavior?.drag.map((entry) => petImageFrame(appearanceId, entry, false, behaviorFacing === "right")) ?? [];
   const targetFrame = shownWalk && shownChoice ? petImageFrame(appearanceId, shownChoice.entry, true, shownChoice.flip) : normalFrame;
   const { frames, displayed, leaving, onReady: onPetImageReady } = usePetImages(
     targetFrame,
-    [...(normalFrame ? [normalFrame] : []), ...dragHeldFrame, ...walkFrames, ...dragFrames],
+    [...(normalFrame ? [normalFrame] : []), ...dragHeldFrame, ...walkFrames, ...dragFrames, ...hitFrames],
   );
   const displayedRef = useRef<PetImageFrame | null>(null);
   displayedRef.current = displayed;
@@ -763,6 +995,7 @@ export function PetWindow() {
     enabled: custom && !motionReduced(),
     paused: pressed || dragging || falling || manualAction || Boolean(sleepState) || recording || shortcutsPaused || Boolean(stateEntry) || Boolean(eventEntry),
     wander: petWander,
+    gravity: petGravity,
     randomActions: petRandomActions,
     current: () => targetEntry.current,
     play: (entry, facing, onReady) => playBehavior(entry, facing, "auto", onReady),
@@ -777,7 +1010,10 @@ export function PetWindow() {
     const frame = displayedRef.current;
     if (!behaviorRef.current || !windowFrameReady.current || !frame || frame.assetId !== latestAsset.current?.id) return;
     const media = readyMedia.current.get(frame.key);
-    if (media instanceof HTMLVideoElement) playback.ready(frame.key, media);
+    if (media instanceof HTMLVideoElement) {
+      playback.ready(frame.key, media);
+      if (media.ended) playback.ended(frame.key);
+    }
   }
 
   useLayoutEffect(() => {
@@ -788,13 +1024,34 @@ export function PetWindow() {
   });
 
   useEffect(() => {
+    if (recording || shortcutsPaused) clearHurtExpression();
     if (!behaviorRef.current || sleepRef.current) return;
     cancelBehaviorPlayback();
     setManualAction(false);
   }, [recording, shortcutsPaused]);
 
   function onBehaviorEnded(frame: PetImageFrame) {
-    if (!behavior || frame.key !== displayed?.key) return;
+    if (frame.key !== displayed?.key) return;
+    if (!behavior) {
+      if (eventEntry === frame.entry) {
+        if (activeHitPulse.current !== null) {
+          activeHitPulse.current = null;
+          hitPulseRef.current += 1;
+          setHitPulse(hitPulseRef.current);
+        }
+        eventEntryRef.current = null;
+        clearHurtExpression();
+        setEventEntry(null);
+      }
+      return;
+    }
+    if (dragging && dragEntry && frame.entry === dragEntry && behavior.hit.includes(dragEntry)) {
+      activeHitPulse.current = null;
+      hitPulseRef.current += 1;
+      setHitPulse(hitPulseRef.current);
+      setDragEntry(pickPetEntry(behavior.drag, dragEntry));
+      return;
+    }
     playback.ended(frame.key);
     if (eventEntry === frame.entry) setEventEntry(null);
   }
@@ -832,7 +1089,16 @@ export function PetWindow() {
     void petActionDuration(appearanceId, eventEntry).then((duration) => {
       if (cancelled) return;
       eventTimer.current = window.setTimeout(() => {
-        if (!cancelled) setEventEntry(null);
+        if (!cancelled) {
+          if (activeHitPulse.current !== null) {
+            activeHitPulse.current = null;
+            hitPulseRef.current += 1;
+            setHitPulse(hitPulseRef.current);
+          }
+          eventEntryRef.current = null;
+          clearHurtExpression();
+          setEventEntry(null);
+        }
       }, duration);
     });
     return () => {
@@ -848,28 +1114,43 @@ export function PetWindow() {
     setFalling(false);
   }
 
+  function computeThrowBounds(
+    originNormal: { x: number; y: number },
+    geometry: DragGeometry,
+    dragShift: { x: number; y: number },
+  ): ThrowBounds {
+    const scale = geometry.scale > 0 ? geometry.scale : 1;
+    // geometry（size / content / ceilingY / floorY）与按下时的 dragShift 处于同一窗口坐标系；
+    // 拖拽途中切换未缓存外框的 WebM 会把 frameShift 扩回 0，混用两者会让左边界提前约半个画布反弹。
+    const useDragContent = geometry.content !== null || visibleBounds.current === null;
+    const contentShift = useDragContent ? dragShift : frameShift.current;
+    const content = useDragContent ? geometry.content : visibleBounds.current;
+    const currentOuter = { x: originNormal.x + contentShift.x, y: originNormal.y + dragShift.y };
+    const hLimits = petHorizontalLimits(geometry.areas, currentOuter, geometry.size, content, scale);
+    const minX = hLimits ? (hLimits.minX - contentShift.x) / scale : originNormal.x / scale - 2000;
+    const maxX = Math.max(minX, hLimits ? (hLimits.maxX - contentShift.x) / scale : originNormal.x / scale + 2000);
+    const minY = geometry.ceilingY !== null ? (geometry.ceilingY - dragShift.y) / scale : originNormal.y / scale - 2000;
+    const maxY = Math.max(minY, geometry.floorY !== null ? (geometry.floorY - dragShift.y) / scale : originNormal.y / scale + 2000);
+    return { minX, maxX, minY, maxY };
+  }
+
   function launchThrow(
     originNormal: { x: number; y: number },
     vx: number,
     vy: number,
     geometry: DragGeometry,
+    dragShift: { x: number; y: number },
+    initialAway?: Partial<Record<ContactEdge, boolean>>,
   ) {
     const petWindow = getCurrentWindow();
     const token = ++gravityToken.current;
     cancelAnimationFrame(gravityFrame.current);
     const scale = geometry.scale > 0 ? geometry.scale : 1;
-    const shift = { ...frameShift.current };
-    const currentOuter = { x: originNormal.x + shift.x, y: originNormal.y + shift.y };
-    const hLimits = petHorizontalLimits(geometry.areas, currentOuter, geometry.size, visibleBounds.current, scale);
-    const minX = hLimits ? (hLimits.minX - shift.x) / scale : originNormal.x / scale - 2000;
-    const maxX = Math.max(minX, hLimits ? (hLimits.maxX - shift.x) / scale : originNormal.x / scale + 2000);
-    const minY = geometry.ceilingY !== null ? (geometry.ceilingY - shift.y) / scale : originNormal.y / scale - 2000;
-    const maxY = Math.max(minY, geometry.floorY !== null ? (geometry.floorY - shift.y) / scale : originNormal.y / scale + 2000);
-    const bounds = { minX, maxX, minY, maxY };
+    const bounds = computeThrowBounds(originNormal, geometry, dragShift);
 
     if (motionReduced()) {
-      const restY = gravityEnabled.current ? maxY : Math.min(maxY, Math.max(minY, originNormal.y / scale));
-      const restX = Math.min(maxX, Math.max(minX, originNormal.x / scale));
+      const restY = gravityEnabled.current ? bounds.maxY : Math.min(bounds.maxY, Math.max(bounds.minY, originNormal.y / scale));
+      const restX = Math.min(bounds.maxX, Math.max(bounds.minX, originNormal.x / scale));
       void petWindow.setPosition(new PhysicalPosition(
         Math.round(restX * scale + frameShift.current.x),
         Math.round(restY * scale + frameShift.current.y),
@@ -877,17 +1158,31 @@ export function PetWindow() {
       return;
     }
 
-    if (Math.abs(vx) > 30 && !sleepRef.current) {
-      const nextFacing: WalkDirection = vx > 0 ? "right" : "left";
-      facingRef.current = nextFacing;
-      setBehaviorFacing(nextFacing);
-    }
+    const syncFacing = (nextVx: number) => {
+      if (Math.abs(nextVx) > 30 && !sleepRef.current && !playback.active()) {
+        const nextFacing: PetFacing = nextVx > 0 ? "right" : "left";
+        if (facingRef.current !== nextFacing) {
+          facingRef.current = nextFacing;
+          setBehaviorFacing(nextFacing);
+        }
+      }
+    };
+    syncFacing(vx);
 
     flyingRef.current = true;
     setFalling(true);
     let state = { x: originNormal.x / scale, y: originNormal.y / scale, vx, vy };
     let previous = performance.now();
-    let lastSquashAt = 0;
+    let lastSquashAt = -Infinity;
+    let hitClipTriggered = false;
+    const awayMargin = 36;
+    const approachedFromAway: Record<ContactEdge, boolean> = {
+      left: Boolean(initialAway?.left) || state.x > bounds.minX + awayMargin,
+      right: Boolean(initialAway?.right) || state.x < bounds.maxX - awayMargin,
+      ceiling: Boolean(initialAway?.ceiling) || state.y > bounds.minY + awayMargin,
+      floor: Boolean(initialAway?.floor) || state.y < bounds.maxY - awayMargin,
+    };
+    let writing = false;
 
     const step = (now: number) => {
       if (token !== gravityToken.current || pointerHeld.current) {
@@ -901,13 +1196,38 @@ export function PetWindow() {
       previous = now;
       const next = stepThrow(state, dt, bounds, gravityEnabled.current);
       state = { x: next.x, y: next.y, vx: next.vx, vy: next.vy };
-      void petWindow.setPosition(new PhysicalPosition(
-        Math.round(state.x * scale + frameShift.current.x),
-        Math.round(state.y * scale + frameShift.current.y),
-      )).catch(() => {});
-      if (next.hit && (next.hit.edge === "floor" || next.hit.speed >= 350) && now - lastSquashAt >= 120) {
-        lastSquashAt = now;
-        triggerCurrentSquash(landingSquash(next.hit.speed), SQ_DURATION_MS);
+      if (state.x > bounds.minX + awayMargin) approachedFromAway.left = true;
+      if (state.x < bounds.maxX - awayMargin) approachedFromAway.right = true;
+      if (state.y > bounds.minY + awayMargin) approachedFromAway.ceiling = true;
+      if (state.y < bounds.maxY - awayMargin) approachedFromAway.floor = true;
+      if (next.bounced) syncFacing(state.vx);
+      if (!writing || next.bounced || next.atRest) {
+        writing = true;
+        const renderX = next.hit?.edge === "left"
+          ? bounds.minX
+          : next.hit?.edge === "right"
+            ? bounds.maxX
+            : state.x;
+        const renderY = next.hit?.edge === "ceiling"
+          ? bounds.minY
+          : next.hit?.edge === "floor"
+            ? bounds.maxY
+            : state.y;
+        void petWindow.setPosition(new PhysicalPosition(
+          Math.round(renderX * scale + frameShift.current.x),
+          Math.round(renderY * scale + frameShift.current.y),
+        )).catch(() => {}).finally(() => { writing = false; });
+      }
+      if (next.hit && approachedFromAway[next.hit.edge] && (next.hit.edge === "floor" ? next.hit.speed >= 260 : next.hit.speed >= 300)) {
+        approachedFromAway[next.hit.edge] = false;
+        if (now - lastSquashAt >= 120) {
+          lastSquashAt = now;
+          triggerCurrentImpact(next.hit.edge, next.hit.speed);
+        }
+        if (!hitClipTriggered && next.hit.speed >= HIT_ACTION_MIN_SPEED) {
+          hitClipTriggered = true;
+          triggerCharacterHitClip(next.hit.edge, next.hit.speed);
+        }
       }
       if (next.atRest) {
         flyingRef.current = false;
@@ -919,7 +1239,7 @@ export function PetWindow() {
     gravityFrame.current = requestAnimationFrame(step);
   }
 
-  async function dropToFloor(canMove = () => true) {
+  async function dropToFloor(canMove = () => true, allowImpact = true) {
     const petWindow = getCurrentWindow();
     const token = ++gravityToken.current;
     const shift = { ...frameShift.current };
@@ -945,6 +1265,7 @@ export function PetWindow() {
       return;
     }
 
+    const dropDistance = (floor - y) / (scale > 0 ? scale : 1);
     setFalling(true);
     let velocity = 0;
     let previous = performance.now();
@@ -963,8 +1284,16 @@ export function PetWindow() {
         void petWindow.setPosition(new PhysicalPosition(
           Math.round(x + frameShift.current.x - shift.x), Math.round(y + frameShift.current.y - shift.y),
         )).catch(() => {});
-        if (landed) resolve();
-        else gravityFrame.current = requestAnimationFrame(step);
+        if (landed) {
+          if (allowImpact && dropDistance >= 120) {
+            const impactSpeed = velocity / scale;
+            if (impactSpeed >= 420) triggerCurrentImpact("floor", impactSpeed);
+            if (impactSpeed >= 520) triggerCharacterHitClip("floor", impactSpeed);
+          }
+          resolve();
+        } else {
+          gravityFrame.current = requestAnimationFrame(step);
+        }
       };
       gravityFrame.current = requestAnimationFrame(step);
     });
@@ -974,18 +1303,18 @@ export function PetWindow() {
   async function fitOnScreen(content: MediaBounds | null, canMove: () => boolean) {
     await keepOnScreen(getCurrentWindow(), content, true, canMove, groundOffset.current);
     if (canMove() && gravityEnabled.current) {
-      // 校准改变了 x 或窗口尺寸时，正在进行的下落不能继续写入旧坐标。
+      // 校准改变了 x 或窗口尺寸时，正在进行的下落不能继续写入旧坐标；尺寸微调绝不触发受击动作。
       cancelGravity();
-      void dropToFloor(canMove).catch(() => {});
+      void dropToFloor(canMove, false).catch(() => {});
     }
   }
 
-  finishDrag.current = () => {
-    const revision = positionRevision.current;
-    const canMove = () => revision === positionRevision.current && !pointerHeld.current;
-    if (gravityEnabled.current) void dropToFloor(canMove).catch(() => {});
-    else void keepOnScreen(getCurrentWindow(), visibleBounds.current, false, canMove, groundOffset.current).catch(() => {});
-  };
+    finishDrag.current = (allowFloorImpact = true) => {
+      const revision = positionRevision.current;
+      const canMove = () => revision === positionRevision.current && !pointerHeld.current;
+      if (gravityEnabled.current) void dropToFloor(canMove, allowFloorImpact).catch(() => {});
+      else void keepOnScreen(getCurrentWindow(), visibleBounds.current, false, canMove, groundOffset.current).catch(() => {});
+    };
 
   useEffect(() => {
     if (petScale === null) return;
@@ -1056,21 +1385,36 @@ export function PetWindow() {
           }
           if (key === appliedKey.current) {
             groundOffset.current = groundY;
-            if (place && model.displayed) visibleBounds.current = viewportContent(place, model.displayed, model.mediaShapes);
+            const knownContent = place && model.displayed ? viewportContent(place, model.displayed, model.mediaShapes) : null;
+            if (knownContent) visibleBounds.current = knownContent;
             if (forceReport) requestBoundsReport.current();
             continue;
           }
           appliedKey.current = key;
           windowFrameReady.current = false;
+          const prevShift = { ...frameShift.current };
           const offset = await commitPetWindow(
             petWindow, side, place, frameShift, t, groundY, () => !pointerHeld.current, canvas, () => dragNormalPosition.current?.() ?? null,
           );
           viewOffset.current = offset ?? { x: 0, y: 0 };
           if (appliedKey.current === key) {
             groundOffset.current = groundY;
-            if (place && model.displayed) visibleBounds.current = viewportContent(place, model.displayed, model.mediaShapes);
+            const knownContent = place && model.displayed ? viewportContent(place, model.displayed, model.mediaShapes) : null;
+            if (knownContent) {
+              visibleBounds.current = knownContent;
+            } else if (visibleBounds.current && (prevShift.x !== frameShift.current.x || prevShift.y !== frameShift.current.y)) {
+              const factor = await petWindow.scaleFactor().catch(() => 0);
+              if (factor > 0 && visibleBounds.current) {
+                visibleBounds.current = {
+                  ...visibleBounds.current,
+                  left: visibleBounds.current.left + (prevShift.x - frameShift.current.x) / factor,
+                  top: visibleBounds.current.top + (prevShift.y - frameShift.current.y) / factor,
+                };
+              }
+            }
             windowFrameReady.current = true;
             reframeDrag.current();
+            reportBoundsSync.current();
             reportPlaybackReady();
             if (!model.custom && needsHorizontalFit.current && !pointerHeld.current) {
               needsHorizontalFit.current = false;
@@ -1144,6 +1488,11 @@ export function PetWindow() {
     let geometry: DragGeometry | null = null;
     let target: { x: number; y: number } | null = null;
     let trail: PointerSample[] = [{ t: pressNow, x: startScreenX, y: startScreenY }];
+    const armedEdges: Record<ContactEdge, boolean> = { left: false, right: false, ceiling: false, floor: false };
+    const visitedAway: Record<ContactEdge, boolean> = { left: false, right: false, ceiling: false, floor: false };
+    let lastDragHitAt = -Infinity;
+    let dragHitTimer: number | undefined;
+    let heldWallHit: { edge: ContactEdge; speed: number; clip: string | null; at: number } | null = null;
     let frame = 0;
     let finished = false;
     const moved = { x: startScreenX, y: startScreenY };
@@ -1162,6 +1511,7 @@ export function PetWindow() {
       window.removeEventListener("pointerup", finishPress);
       window.removeEventListener("pointercancel", cancelPress);
       element.removeEventListener("lostpointercapture", loseCapture);
+      window.clearTimeout(dragHitTimer);
       if (frame) window.cancelAnimationFrame(frame);
       frame = 0;
       setPullTension(0, fittedSize ?? petSize);
@@ -1183,7 +1533,8 @@ export function PetWindow() {
       if (finished || !geometry || !target) return;
       const previousX = moved.x;
       const previousY = moved.y;
-      const next = nextDragWalk(dragMotion.current, target.x - previousX, target.y - previousY);
+      const allowVerticalWalk = !custom || (hasVerticalWalk && !gravityEnabled.current);
+      const next = nextDragWalk(dragMotion.current, target.x - previousX, target.y - previousY, allowVerticalWalk);
       moved.x = target.x;
       moved.y = target.y;
       if (next && !behaviorRef.current) {
@@ -1205,6 +1556,85 @@ export function PetWindow() {
         frame = 0;
         placeTarget();
       });
+    };
+
+    const detectHeldWallHit = (screenX: number, screenY: number, now: number) => {
+      if (!geometry || sling || sleepRef.current) return;
+      const armMargin = 48 * geometry.scale;
+      const rawX = geometry.position.x + (screenX - startScreenX) * geometry.scale;
+      const rawY = geometry.position.y + (screenY - startScreenY) * geometry.scale;
+      const clampedY = geometry.floorY === null ? rawY : Math.min(rawY, geometry.floorY);
+      const hLimits = petHorizontalLimits(geometry.areas, { x: rawX, y: clampedY }, geometry.size, geometry.content, geometry.scale);
+      if (hLimits) {
+        if (rawX > hLimits.minX + armMargin) { armedEdges.left = true; visitedAway.left = true; }
+        if (rawX < hLimits.maxX - armMargin) { armedEdges.right = true; visitedAway.right = true; }
+      }
+      if (geometry.ceilingY !== null && rawY > geometry.ceilingY + armMargin) { armedEdges.ceiling = true; visitedAway.ceiling = true; }
+      if (geometry.floorY !== null && rawY < geometry.floorY - armMargin) { armedEdges.floor = true; visitedAway.floor = true; }
+
+      const recent = trail.filter((item) => now - item.t <= 110);
+      if (recent.length < 2) return;
+      const first = recent[0];
+      const dtMs = now - first.t;
+      if (dtMs < 10 || now - lastDragHitAt < 450) return;
+      const dx = screenX - first.x;
+      const dy = screenY - first.y;
+      const vxPerp = (Math.abs(dx) / dtMs) * 1000;
+      const vyPerp = (Math.abs(dy) / dtMs) * 1000;
+
+      let hitEdge: ContactEdge | null = null;
+      let perpSpeed = 0;
+      if (hLimits && armedEdges.left && dx < -18 && vxPerp >= 420 && rawX <= hLimits.minX + 1.5) {
+        hitEdge = "left";
+        perpSpeed = vxPerp;
+        armedEdges.left = false;
+      } else if (hLimits && armedEdges.right && dx > 18 && vxPerp >= 420 && rawX >= hLimits.maxX - 1.5) {
+        hitEdge = "right";
+        perpSpeed = vxPerp;
+        armedEdges.right = false;
+      } else if (geometry.ceilingY !== null && armedEdges.ceiling && dy < -18 && vyPerp >= 420 && rawY <= geometry.ceilingY + 1.5) {
+        hitEdge = "ceiling";
+        perpSpeed = vyPerp;
+        armedEdges.ceiling = false;
+      } else if (geometry.floorY !== null && armedEdges.floor && dy > 18 && vyPerp >= 420 && rawY >= geometry.floorY - 1.5) {
+        hitEdge = "floor";
+        perpSpeed = vyPerp;
+        armedEdges.floor = false;
+      }
+      if (!hitEdge) return;
+
+      lastDragHitAt = now;
+      const effectiveSpeed = Math.max(perpSpeed * 1.35, 540);
+      triggerCurrentImpact(hitEdge, effectiveSpeed);
+      if (behaviorRef.current) {
+        const roll = hitRoll(hitPulseRef.current);
+        const hitClip = (hitEdge === "floor"
+          ? pickPetHitEntry(behaviorRef.current, "floor", restingRef.current, roll)
+          : hitEdge === "ceiling"
+            ? pickPetHitEntry(behaviorRef.current, "ceiling", restingRef.current, roll)
+            : pickPetHitEntry(behaviorRef.current, "left", restingRef.current, roll))
+          ?? pickPetHitEntry(behaviorRef.current, hitEdge, targetEntry.current);
+        if (hitClip) {
+          window.clearTimeout(dragHitTimer);
+          heldWallHit = { edge: hitEdge, speed: effectiveSpeed, clip: hitClip, at: now };
+          activeHitPulse.current = hitPulseRef.current;
+          setDragEntry(hitClip);
+          const holdDuration = builtinHurtDurationMs(hitClip) ?? 8000;
+          dragHitTimer = window.setTimeout(() => {
+            heldWallHit = null;
+            if (activeHitPulse.current !== null) {
+              activeHitPulse.current = null;
+              hitPulseRef.current += 1;
+              setHitPulse(hitPulseRef.current);
+            }
+            if (!finished && dragged.current && behaviorRef.current && !sleepRef.current) {
+              setDragEntry(pickPetEntry(behaviorRef.current.drag, hitClip));
+            }
+          }, holdDuration + 200);
+        }
+      } else {
+        triggerCharacterHitClip(hitEdge, effectiveSpeed);
+      }
     };
 
     const clampTarget = (screenX: number, screenY: number) => {
@@ -1259,6 +1689,7 @@ export function PetWindow() {
         setPullTension(Math.hypot(move.screenX - startScreenX, move.screenY - startScreenY), fittedSize ?? petSize);
       }
       if (!geometry) return;
+      detectHeldWallHit(lastScreenX, lastScreenY, now);
       target = clampTarget(lastScreenX, lastScreenY);
       schedulePlace();
     };
@@ -1271,12 +1702,23 @@ export function PetWindow() {
       cleanup();
       if (!dragged.current) {
         if (cancelled) return;
+        clearHurtExpression();
+        if (!behaviorRef.current && eventEntryRef.current && (isBuiltinHurtEntry(eventEntryRef.current) || isWebmEntry(eventEntryRef.current))) {
+          window.clearTimeout(eventTimer.current);
+          eventEntryRef.current = null;
+          if (activeHitPulse.current !== null) {
+            activeHitPulse.current = null;
+            hitPulseRef.current += 1;
+            setHitPulse(hitPulseRef.current);
+          }
+          setEventEntry(null);
+        }
         if (wasFlying) {
           // 飞行途中点中 = 空中接住停稳，不触发普通点击动作，若开启重力则自然落地
           if (behaviorRef.current && !sleepRef.current) showManualEntry(restingRef.current);
           const revision = positionRevision.current;
           if (gravityEnabled.current) {
-            void dropToFloor(() => revision === positionRevision.current && !pointerHeld.current).catch(() => {});
+            void dropToFloor(() => revision === positionRevision.current && !pointerHeld.current, false).catch(() => {});
           }
           return;
         }
@@ -1319,35 +1761,67 @@ export function PetWindow() {
       setWalking(null);
       setDragging(false);
       setDragEntry(null);
-      if (behaviorRef.current && !sleepRef.current) showManualEntry(restingRef.current);
       dragMotion.current = STANDING;
+      const releaseNow = performance.now();
+      const pendingWallHit = !cancelled && heldWallHit ? heldWallHit : null;
 
-      if (!cancelled && geometry && target && behaviorRef.current) {
-        if (sling) {
+      const canThrow = behaviorRef.current ? behaviorRef.current.interactions.throw : true;
+      if (!cancelled && geometry && target && !sleepRef.current) {
+        if (sling && behaviorRef.current) {
           const launch = slingshotLaunchVelocity(
             lastScreenX - startScreenX,
             lastScreenY - startScreenY,
             fittedSize ?? petSize,
           );
           if (launch) {
-            launchThrow(target, launch.vx, launch.vy, geometry);
+            if (behaviorRef.current) showManualEntry(restingRef.current);
+            launchThrow(target, launch.vx, launch.vy, geometry, dragShift, visitedAway);
             return;
           }
-        } else if (behaviorRef.current.interactions.throw) {
-          const velocity = estimateThrowVelocity(trail, performance.now());
-          if (velocity) {
-            launchThrow(target, velocity.vx, velocity.vy, geometry);
-            return;
+        } else if (canThrow) {
+          const rawVelocity = estimateThrowVelocity(trail, releaseNow);
+          if (rawVelocity) {
+            const scale = geometry.scale > 0 ? geometry.scale : 1;
+            const bounds = computeThrowBounds(target, geometry, dragShift);
+            const { velocity: clamped, blockedHit } = clampLaunchAtBounds(
+              { x: target.x / scale, y: target.y / scale },
+              rawVelocity,
+              bounds,
+            );
+            if (clamped) {
+              if (behaviorRef.current) showManualEntry(restingRef.current);
+              launchThrow(target, clamped.vx, clamped.vy, geometry, dragShift, visitedAway);
+              return;
+            }
+            if (blockedHit && !pendingWallHit && visitedAway[blockedHit.edge] && blockedHit.speed >= 420) {
+              triggerCurrentImpact(blockedHit.edge, blockedHit.speed);
+              triggerCharacterHitClip(blockedHit.edge, blockedHit.speed);
+              const revision = positionRevision.current;
+              const landing = petWindow.setPosition(new PhysicalPosition(Math.round(target.x + frameShift.current.x), Math.round(target.y + frameShift.current.y))).catch(() => {});
+              void landing.then(() => {
+                if (revision === positionRevision.current && !pointerHeld.current) finishDrag.current(false);
+              });
+              return;
+            }
           }
         }
       }
 
+      if (behaviorRef.current && !sleepRef.current) {
+        if (pendingWallHit?.clip) {
+          playBehaviorInteraction(pendingWallHit.clip, "hit", undefined, activeHitPulse.current ?? undefined);
+        } else {
+          showManualEntry(restingRef.current);
+        }
+      }
+
       const revision = positionRevision.current;
+      const hadWallHit = Boolean(pendingWallHit?.clip);
       const landing = target && geometry
         ? petWindow.setPosition(new PhysicalPosition(Math.round(target.x + frameShift.current.x), Math.round(target.y + frameShift.current.y))).catch(() => {})
         : Promise.resolve();
       void landing.then(() => {
-        if (revision === positionRevision.current && !pointerHeld.current) finishDrag.current();
+        if (revision === positionRevision.current && !pointerHeld.current) finishDrag.current(!hadWallHit);
       });
     };
 
@@ -1369,6 +1843,16 @@ export function PetWindow() {
     void readDragGeometry(petWindow, visibleBounds.current, groundOffset.current).then((result) => {
       if (finished) return;
       geometry = result;
+      if (geometry) {
+        const armMargin = 48 * geometry.scale;
+        const hLimits = petHorizontalLimits(geometry.areas, geometry.position, geometry.size, geometry.content, geometry.scale);
+        if (hLimits) {
+          armedEdges.left = visitedAway.left = geometry.position.x > hLimits.minX + armMargin;
+          armedEdges.right = visitedAway.right = geometry.position.x < hLimits.maxX - armMargin;
+        }
+        if (geometry.ceilingY !== null) armedEdges.ceiling = visitedAway.ceiling = geometry.position.y > geometry.ceilingY + armMargin;
+        if (geometry.floorY !== null) armedEdges.floor = visitedAway.floor = geometry.position.y < geometry.floorY - armMargin;
+      }
       if (dragged.current && geometry) {
         moved.x = geometry.position.x - dragShift.x;
         moved.y = geometry.position.y - dragShift.y;
@@ -1498,8 +1982,8 @@ export function PetWindow() {
         void setPetHitbox(0, 0, 0, 0).catch(() => {});
         return;
       }
-      const pixels = media instanceof HTMLVideoElement ? petVideoPixels(media) : media;
-      const rect = (pixels instanceof HTMLElement ? pixels : media).getBoundingClientRect();
+      // 取未施加临时弹射拉伸/碰撞压扁动画的媒体节点布局框，避免形变动画污染边界测量。
+      const rect = media.getBoundingClientRect();
       // DOM coordinates are relative to the stable WebView, not the cropped
       // native window. Drag/floor limits and hit boxes still use window space.
       const box = { left: rect.left + viewOffset.current.x, top: rect.top + viewOffset.current.y,
@@ -1551,6 +2035,7 @@ export function PetWindow() {
     };
 
     requestBoundsReport.current = schedule;
+    reportBoundsSync.current = report;
     // Read the ready frame synchronously before playback advances. This makes
     // the first-frame sample part of the complete WebM envelope.
     report();
@@ -1583,6 +2068,7 @@ export function PetWindow() {
     window.addEventListener("resize", schedule);
     return () => {
       if (requestBoundsReport.current === schedule) requestBoundsReport.current = () => {};
+      if (reportBoundsSync.current === report) reportBoundsSync.current = () => {};
       cancelAnimationFrame(animationFrame);
       if (media instanceof HTMLVideoElement && typeof media.cancelVideoFrameCallback === "function") {
         media.cancelVideoFrameCallback(videoFrame);
@@ -1625,6 +2111,7 @@ export function PetWindow() {
                     frame.walk ? "pet-walk" : "pet-action",
                     frame.flip ? "pet-flip" : "",
                     style ? "pet-framed" : "",
+                    isBuiltinHurtEntry(frame.entry) ? "pet-builtin-hit" : "",
                     frame.key === displayed?.key ? "pet-current" : frame.key === leaving?.key ? "pet-crossfade-out" : "",
                   ].filter(Boolean).join(" ")}
                   style={style}
@@ -1634,13 +2121,13 @@ export function PetWindow() {
                   // Keep the outgoing video on its last composited frame. In
                   // particular, a finished one-shot must not restart as a loop
                   // underneath its fade while the next action becomes active.
-                  playing={frame.key !== leaving?.key}
-                  loop={frame.loop}
-                  onReady={(element) => {
-                    readyMedia.current.set(frame.key, element);
-                    rememberMediaDimensions(frame, element);
-                    void onPetImageReady(frame, element);
-                  }}
+                   playing={frame.key !== leaving?.key}
+                   loop={frame.loop}
+                   onReady={(element) => {
+                     readyMedia.current.set(frame.key, element);
+                     rememberMediaDimensions(frame, element);
+                     void onPetImageReady(frame, element);
+                   }}
                   onEnded={() => onBehaviorEnded(frame)}
                   onError={() => {
                     playback.failed(frame.key);
@@ -1652,12 +2139,34 @@ export function PetWindow() {
             {!displayed && <PawPrint size={petSize - 10} style={{ gridArea: "1 / 1" }} />}
           </>
         ) : (
-          <MediaImage
-            key={app.pid ?? "none"}
-            src={app.pid === null ? null : iconUrl(app.pid, petSize)}
-            alt={app.name}
-            fallback={<AppWindow size={petSize - 12} />}
-          />
+          <div className={[
+            "pet-icon-actor",
+            walking && !motionReduced() ? `is-walking is-${walking}` : "",
+          ].filter(Boolean).join(" ")}>
+            <MediaImage
+              key={app.pid ?? "none"}
+              src={app.pid === null ? null : iconUrl(app.pid, petSize)}
+              alt={app.name}
+              fallback={<AppWindow size={petSize - 12} />}
+            />
+            <div ref={iconFaceRef} className="pet-icon-face" hidden aria-hidden="true">
+              <svg viewBox="0 0 64 64">
+                <g className="face-wince">
+                  <path d="M16 25 L25 30 L16 35 M48 25 L39 30 L48 35" fill="none" stroke="#FFF" strokeWidth="4.6" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M16 25 L25 30 L16 35 M48 25 L39 30 L48 35" fill="none" stroke="#231815" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M25 43 Q32 37 39 43" fill="none" stroke="#FFF" strokeWidth="4.2" strokeLinecap="round" />
+                  <path d="M25 43 Q32 37 39 43" fill="none" stroke="#231815" strokeWidth="2.4" strokeLinecap="round" />
+                  <path d="M46 10 L46 15 L41 15 M52 10 L52 15 L57 15 M46 24 L46 19 L41 19 M52 24 L52 19 L57 19" fill="none" stroke="#EF3340" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+                </g>
+                <g className="face-dizzy">
+                  <path d="M16 24 L25 33 M25 24 L16 33 M39 24 L48 33 M48 24 L39 33" fill="none" stroke="#FFF" strokeWidth="4.6" strokeLinecap="round" />
+                  <path d="M16 24 L25 33 M25 24 L16 33 M39 24 L48 33 M48 24 L39 33" fill="none" stroke="#231815" strokeWidth="2.6" strokeLinecap="round" />
+                  <circle cx="32" cy="42" r="4.2" fill="#EF5350" stroke="#231815" strokeWidth="2" />
+                  <path d="M51 11 C54 16 55 19 55 21 A4 4 0 1 1 47 21 C47 19 48 16 51 11 Z" fill="#74D2FF" stroke="#1E6EB8" strokeWidth="1.8" />
+                </g>
+              </svg>
+            </div>
+          </div>
         )}
       </div>
     </div>

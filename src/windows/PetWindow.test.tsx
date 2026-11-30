@@ -1919,4 +1919,382 @@ describe("桌宠：DSH 动作交互", () => {
     expect(position.x).toBeGreaterThan(pulledX);
     expect(position.x).toBeGreaterThan(initialX);
   });
+
+  it("应用图标支持自由走动与拖拽迈步动效，甩出碰壁触发果冻受击形变", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.85);
+    const monitor = {
+      name: "test", scaleFactor: 1,
+      position: { x: 0, y: 0 }, size: { width: 1000, height: 800 },
+      workArea: { position: { x: 0, y: 0 }, size: { width: 1000, height: 740 } },
+    };
+    const { container, position } = await renderPet(
+      grok,
+      { selectedAppearanceId: "app-icon", petWander: true, petGravity: false },
+      { x: 300, y: 300 },
+      monitor,
+    );
+    const actor = container.querySelector<HTMLElement>(".pet-icon-actor")!;
+    expect(actor).not.toBeNull();
+
+    await elapse(7200);
+    expect(position.x !== 300 || position.y !== 300).toBe(true);
+    expect(actor.classList.contains("is-walking")).toBe(true);
+
+    const animate = vi.fn(() => ({ cancel: vi.fn(), finished: Promise.resolve() } as unknown as Animation));
+    Object.defineProperty(actor, "animate", { configurable: true, value: animate });
+    const pet = container.querySelector(".pet-window")!;
+    await act(async () => {
+      fireEvent.pointerDown(pet, { button: 0, clientX: 20, clientY: 20, screenX: 300, screenY: 300, pointerId: 5 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 50, clientY: 20, screenX: 450, screenY: 300, pointerId: 5 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 90, clientY: 20, screenX: 700, screenY: 300, pointerId: 5 });
+    });
+    await act(async () => {
+      fireEvent.pointerUp(window, { pointerId: 5 });
+    });
+    await elapse(600);
+    expect(animate).toHaveBeenCalled();
+  });
+
+  it("素材库 GIF 角色与大肥鱼在甩出撞墙瞬间分别触发各自专属受击动作", async () => {
+    const monitor = {
+      name: "test", scaleFactor: 1,
+      position: { x: 0, y: 0 }, size: { width: 1000, height: 800 },
+      workArea: { position: { x: 0, y: 0 }, size: { width: 1000, height: 740 } },
+    };
+    const hitGrok: PetAsset = {
+      ...grok,
+      animations: [...grok.animations, "gifs/grok_hurt.gif"],
+    };
+    const { container } = await renderPet(hitGrok, { petGravity: true }, { x: 600, y: 300 }, monitor, { "gifs/grok_hurt.gif": 1200 });
+    const pet = container.querySelector(".pet-window")!;
+    await act(async () => {
+      fireEvent.pointerDown(pet, { button: 0, clientX: 20, clientY: 20, screenX: 600, screenY: 300, pointerId: 7 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 50, clientY: 20, screenX: 720, screenY: 300, pointerId: 7 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 90, clientY: 20, screenX: 820, screenY: 300, pointerId: 7 });
+    });
+    await act(async () => {
+      fireEvent.pointerUp(window, { pointerId: 7 });
+    });
+    await elapse(240);
+    expect(shown(container).file).toBe("grok_hurt.gif");
+    await elapse(2400);
+    expect(shown(container).file).toBe("grok_idle.gif");
+
+    // 切换为含受击片段的大肥鱼，撞右墙时播放「被吓一跳.webm」，结束后回到待机呼吸
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(2);
+    vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(6);
+    vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(640);
+    vi.spyOn(HTMLVideoElement.prototype, "videoHeight", "get").mockReturnValue(360);
+    const hitWhale: PetAsset = {
+      ...whale,
+      animations: [...whale.animations, "pack/被吓一跳.webm"],
+    };
+    await act(async () => {
+      await emit("settings-changed", { ...settingsWith(hitWhale), petGravity: true });
+    });
+    await loadPetVideos();
+    await act(async () => {
+      fireEvent.pointerDown(pet, { button: 0, clientX: 20, clientY: 20, screenX: 500, screenY: 300, pointerId: 8 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 50, clientY: 20, screenX: 650, screenY: 300, pointerId: 8 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 90, clientY: 20, screenX: 780, screenY: 300, pointerId: 8 });
+    });
+    await act(async () => {
+      fireEvent.pointerUp(window, { pointerId: 8 });
+    });
+    await elapse(240);
+    await loadPetVideos();
+    expect([
+      "__builtin_hit__:碰撞回应-摔倒拍拍灰.webm",
+      "__builtin_hit__:碰撞回应-摔倒摸摸头.webm",
+    ]).toContain(shownVideo(container).file);
+    await act(async () => { fireEvent.ended(shownVideo(container).media); });
+    await loadPetVideos();
+    expect(shownVideo(container).file).toBe("待机呼吸休闲.webm");
+  });
+
+  it("高处重力砸地与按住猛撞边缘均可触发素材库 capture.failure 兜底与大肥鱼旧版 pet.json 受击反馈", async () => {
+    const monitor = {
+      name: "test", scaleFactor: 1,
+      position: { x: 0, y: 0 }, size: { width: 1000, height: 800 },
+      workArea: { position: { x: 0, y: 0 }, size: { width: 1000, height: 740 } },
+    };
+    const makimaLike: PetAsset = {
+      ...grok,
+      animations: [...grok.animations, "gifs/feedback_failure.gif"],
+      eventActions: { "capture.failure": "gifs/feedback_failure.gif" },
+    };
+    // 初始在高处 (y=40)，开启重力自由落体砸向地面 (y=580) 触发受击反馈
+    const { container } = await renderPet(makimaLike, { petGravity: true }, { x: 300, y: 40 }, monitor, { "gifs/feedback_failure.gif": 900 });
+    await elapse(700);
+    expect(shown(container).file).toBe("feedback_failure.gif");
+    await elapse(1000);
+    expect(shown(container).file).toBe("grok_idle.gif");
+
+    // 按住鼠标直接猛撞左墙也触发受击反馈
+    const pet = container.querySelector(".pet-window")!;
+    await act(async () => {
+      fireEvent.pointerDown(pet, { button: 0, clientX: 20, clientY: 20, screenX: 300, screenY: 580, pointerId: 9 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 10, clientY: 20, screenX: 150, screenY: 580, pointerId: 9 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 0, clientY: 20, screenX: -80, screenY: 580, pointerId: 9 });
+    });
+    await elapse(32);
+    expect(shown(container).file).toBe("feedback_failure.gif");
+    expect(container.querySelector(".pet-impact-fx")).toBeNull();
+    await act(async () => {
+      fireEvent.pointerUp(window, { pointerId: 9 });
+    });
+  });
+
+  it("常驻底部或侧边时微移、贴底横拖或尺寸校准绝不误触发受击动作，应用图标真实猛撞仍展示受击表情", async () => {
+    const monitor = {
+      name: "test", scaleFactor: 1,
+      position: { x: 0, y: 0 }, size: { width: 1000, height: 800 },
+      workArea: { position: { x: 0, y: 0 }, size: { width: 1000, height: 740 } },
+    };
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(2);
+    vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(640);
+    vi.spyOn(HTMLVideoElement.prototype, "videoHeight", "get").mockReturnValue(360);
+
+    // 大肥鱼初始即常驻在底部 (y=580)，开启重力也不应触发坠地受击，贴底横向快拖也不应触发地板碰撞
+    const { container } = await renderPet(whale, { petGravity: true }, { x: 300, y: 580 }, monitor);
+    await loadPetVideos();
+    const pet = container.querySelector(".pet-window")!;
+    await elapse(400);
+    expect(shownVideo(container).file).toBe("待机呼吸休闲.webm");
+
+    await act(async () => {
+      fireEvent.pointerDown(pet, { button: 0, clientX: 20, clientY: 20, screenX: 300, screenY: 580, pointerId: 11 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 40, clientY: 16, screenX: 420, screenY: 572, pointerId: 11 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 60, clientY: 22, screenX: 430, screenY: 586, pointerId: 11 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    await act(async () => {
+      fireEvent.pointerUp(window, { pointerId: 11 });
+    });
+    await elapse(240);
+    await loadPetVideos();
+    expect(shownVideo(container).file).toBe("待机呼吸休闲.webm");
+
+    // 应用图标模式从屏幕中部真实猛撞右墙时展示面部受击表情并在恢复期后退去
+    await act(async () => {
+      await emit("settings-changed", { ...settingsWith(whale), selectedAppearanceId: "app-icon", petGravity: true });
+    });
+    await elapse(20);
+    await act(async () => {
+      fireEvent.pointerDown(pet, { button: 0, clientX: 20, clientY: 20, screenX: 200, screenY: 580, pointerId: 12 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 40, clientY: 20, screenX: 550, screenY: 580, pointerId: 12 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 80, clientY: 20, screenX: 1150, screenY: 580, pointerId: 12 });
+    });
+    await elapse(20);
+    await act(async () => {
+      fireEvent.pointerUp(window, { pointerId: 12 });
+    });
+    const iconFace = container.querySelector<HTMLElement>(".pet-icon-face");
+    expect(iconFace?.hidden).toBe(false);
+    expect(pet.getAttribute("data-hurt-character")).toBe("app-icon");
+    await elapse(2700);
+    expect(iconFace?.hidden).toBe(true);
+  });
+
+  it("处于画面边界没被反弹（拖撞边界后原地停留松手）时，碰撞动作 loop 为 false，播完一轮即回待机绝不重复循环", async () => {
+    const monitor = {
+      name: "test", scaleFactor: 1,
+      position: { x: 0, y: 0 }, size: { width: 1000, height: 800 },
+      workArea: { position: { x: 0, y: 0 }, size: { width: 1000, height: 740 } },
+    };
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(2);
+    vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(640);
+    vi.spyOn(HTMLVideoElement.prototype, "videoHeight", "get").mockReturnValue(360);
+
+    const { container } = await renderPet(whale, { petGravity: true }, { x: 300, y: 300 }, monitor);
+    await loadPetVideos();
+    const pet = container.querySelector(".pet-window")!;
+
+    // 拖向左侧画面边界猛撞触发碰撞动作，随后在边界原地停留并松手（不产生反弹抛射）
+    await act(async () => {
+      fireEvent.pointerDown(pet, { button: 0, clientX: 20, clientY: 20, screenX: 300, screenY: 300, pointerId: 21 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 10, clientY: 20, screenX: 140, screenY: 300, pointerId: 21 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 0, clientY: 20, screenX: -40, screenY: 300, pointerId: 21 });
+    });
+    await loadPetVideos();
+    // 按住贴紧边界期间，碰撞视频也绝不能开启 loop，且必须走 media 协议而非静态资源
+    const firstHitFile = shownVideo(container).file;
+    expect([
+      "__builtin_hit__:碰撞回应-摔倒拍拍灰.webm",
+      "__builtin_hit__:碰撞回应-摔倒摸摸头.webm",
+    ]).toContain(firstHitFile);
+    expect(shownVideo(container).media.src).toMatch(/^(?:media:\/\/|http:\/\/media\.localhost\/)/);
+    expect(shownVideo(container).media.src).not.toContain("/assets/");
+    expect(shownVideo(container).media.loop).toBe(false);
+
+    // 在边界停稳 250ms 后松手（无反弹速度，且重力下落滑到底角也不应二次重播受击动作）
+    await elapse(250);
+    await act(async () => {
+      fireEvent.pointerUp(window, { pointerId: 21 });
+    });
+    await elapse(600);
+    await loadPetVideos();
+    const activeHit = shownVideo(container);
+    expect(activeHit.file).toBe(firstHitFile);
+    expect(activeHit.media.loop).toBe(false);
+
+    // 播放完这一轮立即回到待机呼吸，不再重复播放第二轮
+    await act(async () => { fireEvent.ended(activeHit.media); });
+    await loadPetVideos();
+    expect(shownVideo(container).file).toBe("待机呼吸休闲.webm");
+  });
+
+  it("16:9 宽透明画布伴侣在频繁窗口移动与向左甩出时，直至角色本体真正触及左屏幕边缘才反弹", async () => {
+    const monitor = {
+      name: "test", scaleFactor: 2,
+      position: { x: 0, y: 0 }, size: { width: 2000, height: 1600 },
+      workArea: { position: { x: 0, y: 0 }, size: { width: 2000, height: 1480 } },
+    };
+    vi.spyOn(window.screen, "availWidth", "get").mockReturnValue(1000);
+    vi.spyOn(window.screen, "availHeight", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("pet-framed")
+        ? new DOMRect(parseFloat(this.style.left), parseFloat(this.style.top), parseFloat(this.style.width), parseFloat(this.style.height))
+        : new DOMRect(0, 0, 152, 152);
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(2);
+    vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(160);
+    vi.spyOn(HTMLVideoElement.prototype, "videoHeight", "get").mockReturnValue(90);
+    // 角色仅占宽画布中间 [0.30 .. 0.70]，左右各有 30% 透明留白（且尚未播完一轮写入缓存）
+    const data = new Uint8ClampedArray(160 * 90 * 4);
+    for (let y = 15; y < 82; y += 1) {
+      for (let x = 48; x < 112; x += 1) data[(y * 160 + x) * 4 + 3] = 255;
+    }
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      clearRect: vi.fn(), drawImage: vi.fn(), getImageData: () => ({ data }),
+    } as unknown as CanvasRenderingContext2D);
+
+    const visitedX: number[] = [];
+    const { container, position } = await renderPet(whale, { petGravity: false }, { x: 400, y: 500 }, monitor, {}, {
+      scale: 2,
+      size: { width: 304, height: 304 },
+    });
+    await loadPetVideos();
+    await elapse(32);
+
+    // 模拟真实原生窗口在移动时连续发出 tauri://move 事件，验证不会把已扫描的可见外框冲回整张 16:9 画布
+    await act(async () => {
+      await emit("tauri://move", { x: 398, y: 500 });
+    });
+    await elapse(16);
+
+    const pet = container.querySelector(".pet-window")!;
+    await act(async () => {
+      fireEvent.pointerDown(pet, { button: 0, clientX: 20, clientY: 20, screenX: 250, screenY: 250, pointerId: 31 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 12, clientY: 20, screenX: 210, screenY: 250, pointerId: 31 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 2, clientY: 20, screenX: 130, screenY: 250, pointerId: 31 });
+    });
+    await act(async () => {
+      fireEvent.pointerUp(window, { pointerId: 31 });
+    });
+
+    for (let i = 0; i < 20; i += 1) {
+      await elapse(16);
+      visitedX.push(position.x);
+    }
+    const minWindowX = Math.min(...visitedX);
+    // 窗口左侧约有 ~45 逻辑像素（~90 物理像素）透明留白，窗口 x 必须深入负坐标让角色本体贴到 x=0 才反弹
+    expect(minWindowX).toBeLessThan(-60);
+    expect(position.x).toBeGreaterThan(minWindowX);
+  });
+
+  it("悬浮应用图标模式在上一个应用直接关闭后立即清空旧图标并回退占位图标", async () => {
+    const { container } = await renderPet(grok, { selectedAppearanceId: "app-icon" });
+    const root = container.querySelector<HTMLElement>(".pet-window.app-icon");
+    expect(root).not.toBeNull();
+    expect(container.querySelector(".pet-icon-actor img")).toBeNull();
+    expect(container.querySelector(".pet-icon-actor svg")).not.toBeNull();
+
+    await act(async () => {
+      await emit("previous-app-changed", {
+        id: 101,
+        pid: 4321,
+        name: "Preview",
+        title: "design.pdf",
+      });
+    });
+
+    const activeIcon = container.querySelector<HTMLImageElement>(".pet-icon-actor img");
+    expect(activeIcon).not.toBeNull();
+    expect(decodeURIComponent(activeIcon?.src ?? "")).toContain("/icon/4321/");
+    expect(root?.getAttribute("title")).toBe("Preview");
+
+    await act(async () => {
+      await emit("previous-app-changed", {
+        id: null,
+        pid: null,
+        name: "等待切换应用",
+        title: "",
+      });
+    });
+
+    expect(container.querySelector(".pet-icon-actor img")).toBeNull();
+    expect(container.querySelector(".pet-icon-actor svg")).not.toBeNull();
+    expect(root?.getAttribute("title")).toBe("等待切换应用");
+  });
 });
