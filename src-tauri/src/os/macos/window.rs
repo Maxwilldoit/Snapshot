@@ -1,14 +1,49 @@
 //! 无感窗口截图：ScreenCaptureKit 经现有 Swift sidecar 采集，不激活或还原目标窗口。
 
 use super::recorder::recorder_program;
+use core_foundation::{
+    array::{CFArray, CFArrayRef},
+    base::TCFType,
+};
 use image::{ImageFormat, RgbaImage};
+use objc2::rc::autoreleasepool;
+use objc2_app_kit::NSRunningApplication;
 use serde::Deserialize;
 use std::{
+    ffi::c_void,
     io::Read,
     process::{Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
+
+const K_CG_WINDOW_LIST_OPTION_INCLUDING_WINDOW: u32 = 1 << 3;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> CFArrayRef;
+}
+
+/// 进程仍在运行且指定 `CGWindowID` 仍存在于 WindowServer 中（微秒级进程内探测，不弹权限请求）。
+pub(crate) fn window_server_has_window(id: u32, pid: u32) -> bool {
+    if id == 0 || pid == 0 {
+        return false;
+    }
+    let process_alive = autoreleasepool(|_| {
+        NSRunningApplication::runningApplicationWithProcessIdentifier(pid as i32)
+            .is_some_and(|app| !app.isTerminated())
+    });
+    if !process_alive {
+        return false;
+    }
+    // SAFETY: `CGWindowListCopyWindowInfo` obeys the Create/Copy ownership rule and returns null or +1 CFArrayRef.
+    let raw = unsafe { CGWindowListCopyWindowInfo(K_CG_WINDOW_LIST_OPTION_INCLUDING_WINDOW, id) };
+    if raw.is_null() {
+        return false;
+    }
+    let list: CFArray<*const c_void> = unsafe { TCFType::wrap_under_create_rule(raw) };
+    !list.is_empty()
+}
 
 const CAPTURE_TIMEOUT: &str = "无感窗口采集超时，请检查屏幕录制权限或先还原最小化窗口";
 const INVALID_RESPONSE: &str = "无感窗口采集组件返回了无效图像";
@@ -356,5 +391,13 @@ mod tests {
     fn helper_output_is_bounded() {
         assert_eq!(read_bounded(Cursor::new(b"12345"), 5).unwrap(), b"12345");
         assert!(read_bounded(Cursor::new(b"123456"), 5).is_err());
+    }
+
+    #[test]
+    fn window_server_probe_rejects_terminated_processes_and_missing_windows() {
+        assert!(!window_server_has_window(0, std::process::id()));
+        assert!(!window_server_has_window(1, 0));
+        assert!(!window_server_has_window(1, u32::MAX));
+        assert!(!window_server_has_window(u32::MAX, std::process::id()));
     }
 }

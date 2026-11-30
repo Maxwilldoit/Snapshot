@@ -44,9 +44,16 @@ function storedScales(): Record<string, unknown> {
 export function readPetBaseScale(asset: PetAsset | null | undefined): number {
   if (!asset) return PET_SCALE.default;
   const value = storedScales()[asset.id];
-  return typeof value === "number" && Number.isFinite(value)
-    ? Math.max(PET_SCALE.min, Math.min(PET_SCALE.max, value))
-    : asset.layout ? PET_SCALE.default : cachedScale(asset) ?? PET_SCALE.default;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.max(PET_SCALE.min, Math.min(PET_SCALE.max, value));
+  }
+  if (asset.layout) {
+    const authored = asset.layout.baseScale;
+    return typeof authored === "number" && Number.isFinite(authored)
+      ? Math.max(PET_SCALE.min, Math.min(PET_SCALE.max, authored))
+      : PET_SCALE.default;
+  }
+  return cachedScale(asset) ?? PET_SCALE.default;
 }
 
 /** 导入和旧素材首次显示时后台测量一次，不阻塞导入，也不随每个动作重新缩放。 */

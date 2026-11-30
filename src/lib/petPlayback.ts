@@ -1,5 +1,5 @@
 export type PetPlaybackOutcome = "ended" | "cancelled" | "failed";
-export type PetPlaybackOwner = "auto" | "click" | "sleep";
+export type PetPlaybackOwner = "auto" | "click" | "sleep" | "hit";
 
 type Playback = {
   key: string;
@@ -33,6 +33,9 @@ export function createPetPlayback() {
     },
     matches(key: string) {
       return pending?.key === key;
+    },
+    active() {
+      return pending !== null;
     },
     ready(key: string, media: HTMLVideoElement) {
       const request = pending;

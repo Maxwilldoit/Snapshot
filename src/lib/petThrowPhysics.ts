@@ -8,7 +8,7 @@ export interface PointerSample {
   y: number;
 }
 
-interface ThrowBounds {
+export interface ThrowBounds {
   minX: number;
   maxX: number;
   minY: number;
@@ -22,7 +22,8 @@ interface ThrowState {
   vy: number;
 }
 
-type ContactEdge = "left" | "right" | "ceiling" | "floor";
+export type ContactEdge = "left" | "right" | "ceiling" | "floor";
+export type PetImpactKind = "app-icon" | "sprite" | "behavior";
 
 interface ThrowHit {
   edge: ContactEdge;
@@ -38,13 +39,15 @@ interface ThrowStepResult extends ThrowState {
 /** 两次左键按下间隔小于此阈值（ms）进入双击弹弓 / 双击哄睡判定。 */
 export const SLINGSHOT_DOUBLE_MS = 220;
 
-const TRAIL_KEEP_MS = 200;
-const RELEASE_WINDOW_MS = 150;
-const RELEASE_STALE_MS = 150;
+const TRAIL_KEEP_MS = 220;
+const RELEASE_WINDOW_MS = 180;
+const RELEASE_STALE_MS = 180;
 const MIN_SPAN_MS = 20;
 const SEG_MIN_DT_MS = 8;
 
-export const DEAD_ZONE_SPEED = 500;
+export const DEAD_ZONE_SPEED = 360;
+/** 触发角色专属受击动画片段的最小法向碰撞速度（轻擦微弹只做形变缓冲）。 */
+export const HIT_ACTION_MIN_SPEED = 380;
 const MAX_THROW_SPEED = 3600;
 const PEAK_WEIGHT = 0.5;
 const ACCEL_REF = 8000;
@@ -63,7 +66,7 @@ const THROW_SPEED_ANCHOR = 1200;
 const SUBSTEP_PX = 8;
 const SUBSTEP_MAX = 64;
 
-export const SQ_DURATION_MS = 220;
+const SQ_DURATION_MS = 220;
 const SQ_SOFT_SPEED = 300;
 const SQ_HARD_SPEED = 1500;
 export const SQ_MAX_SQUASH = 0.55;
@@ -123,18 +126,15 @@ export function estimateThrowVelocity(
       pt = sample.t;
     }
   }
-  const peakSpeed = segSpeeds.length
-    ? Math.max(...segSpeeds.map((item) => item.speed))
-    : baseSpeed;
+  if (segSpeeds.length < 2) return null;
+  const peakSpeed = Math.max(...segSpeeds.map((item) => item.speed));
 
   let accel = 0;
-  if (segSpeeds.length >= 2) {
-    const firstSeg = segSpeeds[0];
-    const lastSeg = segSpeeds[segSpeeds.length - 1];
-    accel =
-      (lastSeg.speed - firstSeg.speed) /
-      Math.max((lastSeg.tEnd - firstSeg.tEnd) / 1000, MIN_SPAN_MS / 1000);
-  }
+  const firstSeg = segSpeeds[0];
+  const lastSeg = segSpeeds[segSpeeds.length - 1];
+  accel =
+    (lastSeg.speed - firstSeg.speed) /
+    Math.max((lastSeg.tEnd - firstSeg.tEnd) / 1000, MIN_SPAN_MS / 1000);
   const rawSpeed =
     ((1 - PEAK_WEIGHT) * baseSpeed + PEAK_WEIGHT * peakSpeed) *
     (1 + Math.min(Math.max(accel, 0) / ACCEL_REF, 1) * ACCEL_GAIN_MAX);
@@ -291,4 +291,130 @@ export function landingSquash(impactSpeed: number): number {
     1,
   );
   return Math.min(0.8, 1 - t * (1 - SQ_MAX_SQUASH));
+}
+
+/** 已被拖到贴紧某侧屏幕边界时，剔除继续往墙里推的分量，同时返回贴边猛撞的受击边与速度。 */
+export function clampLaunchAtBounds(
+  origin: { x: number; y: number },
+  velocity: { vx: number; vy: number },
+  bounds: ThrowBounds,
+): { velocity: { vx: number; vy: number } | null; blockedHit: { edge: ContactEdge; speed: number } | null } {
+  let { vx, vy } = velocity;
+  let blockedHit: { edge: ContactEdge; speed: number } | null = null;
+  const recordBlocked = (edge: ContactEdge, speed: number) => {
+    if (!blockedHit || speed > blockedHit.speed) blockedHit = { edge, speed };
+  };
+  if (origin.x <= bounds.minX + 0.5 && vx < 0) {
+    recordBlocked("left", Math.abs(vx));
+    vx = 0;
+  }
+  if (origin.x >= bounds.maxX - 0.5 && vx > 0) {
+    recordBlocked("right", Math.abs(vx));
+    vx = 0;
+  }
+  if (origin.y <= bounds.minY + 0.5 && vy < 0) {
+    recordBlocked("ceiling", Math.abs(vy));
+    vy = 0;
+  }
+  if (origin.y >= bounds.maxY - 0.5 && vy > 0) {
+    recordBlocked("floor", Math.abs(vy));
+    vy = 0;
+  }
+  return {
+    velocity: Math.hypot(vx, vy) < DEAD_ZONE_SPEED ? null : { vx, vy },
+    blockedHit,
+  };
+}
+
+/**
+ * 按碰撞法线方向与角色类型生成带「贴壁顿帧（hitstop）」与受击高光的形变关键帧：
+ * - app-icon：贴壁顿帧压扁 + 受击闪白 + 大角度果冻多段回弹
+ * - sprite（GIF/普通素材）：贴壁顿帧压扁 + 受击闪白 + 眩晕左右抖动
+ * - behavior（大肥鱼等）：贴壁顿帧 Q 弹大压扁 + 水润回弹
+ */
+export function impactDeformation(
+  edge: ContactEdge,
+  impactSpeed: number,
+  kind: PetImpactKind,
+  mirrored = false,
+  subjectBox?: { left: number; top: number; width: number; height: number } | null,
+): { keyframes: Keyframe[]; duration: number } {
+  const comp = Math.max(0.5, landingSquash(impactSpeed) - 0.08);
+  const delta = 1 - comp;
+  const stretch = Number(Math.min(1.24, 1 + delta * 0.54).toFixed(3));
+  const mirror = mirrored ? "scaleX(-1) " : "";
+  const horizontal = edge === "left" || edge === "right";
+  const box = subjectBox && subjectBox.width > 0 && subjectBox.height > 0
+    ? subjectBox
+    : { left: 0, top: 0, width: 1, height: 1 };
+  const cx = Math.round((box.left + box.width * 0.5) * 100);
+  const topY = Math.round(box.top * 100);
+  const bottomY = Math.round((box.top + box.height) * 100);
+  const midY = Math.round((box.top + box.height * 0.55) * 100);
+  const origin = edge === "floor"
+    ? `${cx}% ${bottomY}%`
+    : edge === "ceiling"
+      ? `${cx}% ${topY}%`
+      : `50% ${midY}%`;
+  const sx = horizontal ? Number(comp.toFixed(3)) : stretch;
+  const sy = horizontal ? stretch : Number(comp.toFixed(3));
+  // 按实际人物可见宽度比例计算贴墙位移，避免宽透明画布把角色推出裁剪窗外。
+  const wallShift = horizontal
+    ? `${edge === "left" ? "-" : ""}${Number((delta * box.width * 48).toFixed(2))}%`
+    : "0%";
+  const reboundX = horizontal ? Number((1 + delta * 0.28).toFixed(3)) : 0.91;
+  const reboundY = horizontal ? 0.91 : Number((1 + delta * 0.28).toFixed(3));
+
+  if (kind === "app-icon") {
+    const iconComp = Number(Math.max(0.48, comp - 0.04).toFixed(3));
+    const iconDelta = 1 - iconComp;
+    const iconStretch = Number(Math.min(1.2, 1 + iconDelta * 0.46).toFixed(3));
+    const iconSx = horizontal ? iconComp : iconStretch;
+    const iconSy = horizontal ? iconStretch : iconComp;
+    const iconWallShift = horizontal
+      ? `${edge === "left" ? "-" : ""}${Number((iconDelta * 50).toFixed(2))}%`
+      : "0%";
+    const tilt = edge === "left" ? 18 : edge === "right" ? -18 : 14;
+    const rippleX = horizontal ? 0.93 : 1.08;
+    const rippleY = horizontal ? 1.08 : 0.93;
+    return {
+      duration: 580,
+      keyframes: [
+        { transform: "translateX(0%) rotate(0deg) scale(1, 1)", filter: "brightness(1)", transformOrigin: origin },
+        { transform: `translateX(${iconWallShift}) rotate(${tilt}deg) scale(${iconSx}, ${iconSy})`, filter: "brightness(1.38)", transformOrigin: origin, offset: 0.07 },
+        { transform: `translateX(${iconWallShift}) rotate(${tilt}deg) scale(${iconSx}, ${iconSy})`, filter: "brightness(1.12)", transformOrigin: origin, offset: 0.24 },
+        { transform: `translateX(0%) rotate(${-Math.round(tilt * 0.65)}deg) scale(${reboundX}, ${reboundY})`, filter: "brightness(1)", transformOrigin: origin, offset: 0.5 },
+        { transform: `translateX(0%) rotate(${Math.round(tilt * 0.35)}deg) scale(${rippleX}, ${rippleY})`, filter: "brightness(1)", transformOrigin: origin, offset: 0.76 },
+        { transform: "translateX(0%) rotate(0deg) scale(1, 1)", filter: "brightness(1)", transformOrigin: origin },
+      ],
+    };
+  }
+
+  if (kind === "sprite") {
+    const shakeA = horizontal ? "translateY(-5px) rotate(-8deg)" : "translateX(-6px) rotate(-8deg)";
+    const shakeB = horizontal ? "translateY(5px) rotate(8deg)" : "translateX(6px) rotate(8deg)";
+    return {
+      duration: 540,
+      keyframes: [
+        { transform: `translateX(0%) ${mirror}scale(1, 1)`, filter: "brightness(1)", transformOrigin: origin },
+        { transform: `translateX(${wallShift}) ${mirror}scale(${sx}, ${sy})`, filter: "brightness(1.42)", transformOrigin: origin, offset: 0.07 },
+        { transform: `translateX(${wallShift}) ${mirror}scale(${sx}, ${sy})`, filter: "brightness(1.1)", transformOrigin: origin, offset: 0.22 },
+        { transform: `${shakeA} ${mirror}scale(${reboundX}, ${reboundY})`, filter: "brightness(1)", transformOrigin: origin, offset: 0.48 },
+        { transform: `${shakeB} ${mirror}scale(1.04, 0.96)`, filter: "brightness(1)", transformOrigin: origin, offset: 0.74 },
+        { transform: `translateX(0%) ${mirror}scale(1, 1)`, filter: "brightness(1)", transformOrigin: origin },
+      ],
+    };
+  }
+
+  return {
+    duration: 460,
+    keyframes: [
+      { transform: `translateX(0%) ${mirror}scale(1, 1)`, filter: "brightness(1)", transformOrigin: origin },
+      { transform: `translateX(${wallShift}) ${mirror}scale(${sx}, ${sy})`, filter: "brightness(1.28)", transformOrigin: origin, offset: 0.08 },
+      { transform: `translateX(${wallShift}) ${mirror}scale(${sx}, ${sy})`, filter: "brightness(1.06)", transformOrigin: origin, offset: 0.24 },
+      { transform: `translateX(0%) ${mirror}scale(${reboundX}, ${reboundY})`, filter: "brightness(1)", transformOrigin: origin, offset: 0.56 },
+      { transform: `translateX(0%) ${mirror}scale(0.97, 1.04)`, filter: "brightness(1)", transformOrigin: origin, offset: 0.8 },
+      { transform: `translateX(0%) ${mirror}scale(1, 1)`, filter: "brightness(1)", transformOrigin: origin },
+    ],
+  };
 }
