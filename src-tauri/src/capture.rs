@@ -19,6 +19,7 @@ pub(crate) fn capture_window(
 ) -> Result<String, String> {
     #[cfg(target_os = "macos")]
     os::require_screen_capture_access()?;
+    let used_previous = id.is_none();
     let target_id = id
         .or_else(|| {
             state
@@ -67,7 +68,12 @@ pub(crate) fn capture_window(
         // 独立窗口采集不依赖 xcap 的 on-screen 列表或台前调度的缩略图矩形，
         // 也不还原/激活后台应用。来源应用标识直接取自被截窗口所属进程，避免误标为上一个前台应用。
         let include_cursor = state.settings.lock().include_cursor;
-        let captured = os::capture_window_image(target_id, include_cursor)?;
+        let captured =
+            os::capture_window_image(target_id, include_cursor).inspect_err(|error| {
+                if used_previous && error == "目标窗口已经关闭" {
+                    tracker::evict_closed_window(&app, &state.tracker, target_id);
+                }
+            })?;
         trace.mark("engine_capture_screencapturekit");
         let app_id = captured
             .bundle_id
@@ -88,7 +94,12 @@ pub(crate) fn capture_window(
             .map_err(|error| error.to_string())?
             .into_iter()
             .find(|window| window.id().ok() == Some(target_id))
-            .ok_or_else(|| "目标窗口已经关闭".to_string())?;
+            .ok_or_else(|| {
+                if used_previous {
+                    tracker::evict_closed_window(&app, &state.tracker, target_id);
+                }
+                "目标窗口已经关闭".to_string()
+            })?;
         trace.mark("window_enum");
         if window.is_minimized().unwrap_or(false) {
             os::restore_minimized(target_id)?;

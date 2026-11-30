@@ -15,7 +15,7 @@ impl Default for PreviousApp {
         Self {
             id: None,
             pid: None,
-            name: "等待切换应用".into(),
+            name: crate::ui_text("等待切换应用", "Waiting for another app").into(),
             title: String::new(),
         }
     }
@@ -44,6 +44,10 @@ pub(crate) struct TrackerState {
     current: Option<TrackedWindow>,
     pub(crate) previous: Option<TrackedWindow>,
     previous_view: PreviousApp,
+    /// macOS 离屏窗口（最小化 / 其它桌面空间）已通过 ScreenCaptureKit 确认存活的标记，
+    /// 避免窗口持续最小化期间每 500ms 重复拉起采集组件。
+    #[cfg(any(target_os = "macos", test))]
+    offscreen_verified: Option<(u32, Option<u32>)>,
 }
 
 #[tauri::command]
@@ -275,6 +279,10 @@ fn update_tracked_window(state: &mut TrackerState, next: TrackedWindow) -> bool 
         || state.previous_view.title != next.title;
     state.current = Some(next.clone());
     state.previous = Some(next.clone());
+    #[cfg(any(target_os = "macos", test))]
+    {
+        state.offscreen_verified = None;
+    }
     if view_changed {
         state.previous_view = PreviousApp {
             id: Some(next.id),
@@ -286,50 +294,156 @@ fn update_tracked_window(state: &mut TrackerState, next: TrackedWindow) -> bool 
     view_changed
 }
 
+fn clear_tracked_window(state: &mut TrackerState) -> bool {
+    let had_view = state.previous.is_some()
+        || state.previous_view.id.is_some()
+        || state.previous_view.pid.is_some();
+    state.current = None;
+    state.previous = None;
+    #[cfg(any(target_os = "macos", test))]
+    {
+        state.offscreen_verified = None;
+    }
+    if had_view {
+        state.previous_view = PreviousApp::default();
+    }
+    had_view
+}
+
+/// 当已记录的「上一个应用」窗口确认已关闭时清空追踪状态并通知前端刷新悬浮图标。
+pub(crate) fn evict_closed_window(app: &AppHandle, tracker: &Mutex<TrackerState>, closed_id: u32) {
+    let next_view = {
+        let mut state = tracker.lock();
+        if state.previous.as_ref().map(|window| window.id) != Some(closed_id) {
+            return;
+        }
+        clear_tracked_window(&mut state).then(|| state.previous_view.clone())
+    };
+    if let Some(view) = next_view {
+        let _ = app.emit("previous-app-changed", &view);
+    }
+}
+
 fn poll_focused_window(app: &AppHandle, tracker: &Mutex<TrackerState>) {
     #[cfg(target_os = "macos")]
-    let frontmost_pid = match os::frontmost_pid() {
-        Some(pid) if pid != std::process::id() => pid,
-        _ => return,
-    };
+    let external_frontmost_pid = os::frontmost_pid().filter(|&pid| pid != std::process::id());
     #[cfg(not(target_os = "macos"))]
     if !os::can_enumerate_windows() {
         return;
     }
 
-    if let Ok(windows) = Window::all() {
-        // 焦点可能落在桌宠/快捷菜单这类自有窗口上，先向前找最近一个
-        // 真正的业务窗口作为焦点候选，避免把"上一个应用"记成自己。
-        // xcap 的 macOS is_focused 实际按 PID 判断：同一 App 的菜单栏图标
-        // 和主窗口都会返回 true。因此先排除小辅助窗，再取面积最大的内容窗。
-        let focused = windows
-            .into_iter()
-            .filter(|window| {
-                #[cfg(target_os = "macos")]
-                let is_focused = window.pid().ok() == Some(frontmost_pid);
-                #[cfg(not(target_os = "macos"))]
-                let is_focused = window.is_focused().unwrap_or(false);
-                is_focused && !is_own_window(window)
-            })
-            .filter_map(|window| content_window_area(&window).map(|area| (area, window)))
+    let Ok(windows) = Window::all() else {
+        return;
+    };
+
+    // 焦点可能落在桌宠/快捷菜单这类自有窗口上，先向前找最近一个
+    // 真正的业务窗口作为焦点候选，避免把"上一个应用"记成自己。
+    // xcap 的 macOS is_focused 实际按 PID 判断：同一 App 的菜单栏图标
+    // 和主窗口都会返回 true。因此先排除小辅助窗，再取面积最大的内容窗。
+    #[cfg(target_os = "macos")]
+    let focused = external_frontmost_pid.and_then(|frontmost_pid| {
+        windows
+            .iter()
+            .filter(|window| window.pid().ok() == Some(frontmost_pid) && !is_own_window(window))
+            .filter_map(|window| content_window_area(window).map(|area| (area, window)))
             .max_by_key(|(area, _)| *area)
-            .map(|(_, window)| window);
-        if let Some(focused) = focused {
-            if let (Ok(id), Ok(pid)) = (focused.id(), focused.pid()) {
-                let next = TrackedWindow {
-                    id,
-                    pid,
-                    app_name: focused
-                        .app_name()
-                        .unwrap_or_else(|_| crate::ui_text("应用", "App").into()),
-                    title: focused.title().unwrap_or_default(),
-                };
+            .map(|(_, window)| window)
+    });
+
+    #[cfg(not(target_os = "macos"))]
+    let focused = windows
+        .iter()
+        .filter(|window| window.is_focused().unwrap_or(false) && !is_own_window(window))
+        .filter_map(|window| content_window_area(window).map(|area| (area, window)))
+        .max_by_key(|(area, _)| *area)
+        .map(|(_, window)| window);
+
+    if let Some(focused) = focused {
+        if let (Ok(id), Ok(pid)) = (focused.id(), focused.pid()) {
+            let next = TrackedWindow {
+                id,
+                pid,
+                app_name: focused
+                    .app_name()
+                    .unwrap_or_else(|_| crate::ui_text("应用", "App").into()),
+                title: focused.title().unwrap_or_default(),
+            };
+            let next_view = {
                 let mut state = tracker.lock();
-                if update_tracked_window(&mut state, next) {
-                    let _ = app.emit("previous-app-changed", &state.previous_view);
+                update_tracked_window(&mut state, next).then(|| state.previous_view.clone())
+            };
+            if let Some(view) = next_view {
+                let _ = app.emit("previous-app-changed", &view);
+            }
+            return;
+        }
+    }
+
+    // 当前没有外部焦点内容窗（例如刚关闭了上一个应用的窗口、退出了该应用、
+    // 切回空桌面或焦点回到了 Snapshot 自身）：检查已记录的目标窗口是否仍然存活。
+    let tracked = {
+        let state = tracker.lock();
+        #[cfg(target_os = "macos")]
+        let verified = state.offscreen_verified;
+        #[cfg(not(target_os = "macos"))]
+        let verified: Option<(u32, Option<u32>)> = None;
+        state.previous.clone().map(|prev| (prev, verified))
+    };
+    let Some((prev, verified)) = tracked else {
+        return;
+    };
+
+    #[cfg(not(target_os = "macos"))]
+    let _ = verified;
+    #[cfg(not(target_os = "macos"))]
+    let still_alive = windows.iter().any(|window| {
+        window.id().ok() == Some(prev.id)
+            && capturable_window_area_from(
+                content_window_area(window),
+                window.is_minimized().unwrap_or(false),
+            )
+            .is_some()
+    });
+
+    #[cfg(target_os = "macos")]
+    let still_alive = {
+        let on_screen = windows.iter().any(|window| {
+            window.id().ok() == Some(prev.id) && content_window_area(window).is_some()
+        });
+        if on_screen {
+            if verified.is_some() {
+                let mut state = tracker.lock();
+                if state.previous.as_ref().map(|window| window.id) == Some(prev.id) {
+                    state.offscreen_verified = None;
                 }
             }
+            true
+        } else if !os::window_server_has_window(prev.id, prev.pid) {
+            false
+        } else if verified == Some((prev.id, external_frontmost_pid)) {
+            true
+        } else if os::require_screen_capture_access().is_ok() {
+            match os::list_windows() {
+                Ok(listed) => {
+                    let alive = listed.iter().any(|window| window.id == prev.id);
+                    if alive {
+                        let mut state = tracker.lock();
+                        if state.previous.as_ref().map(|window| window.id) == Some(prev.id) {
+                            state.offscreen_verified = Some((prev.id, external_frontmost_pid));
+                        }
+                    }
+                    alive
+                }
+                // 采集组件瞬时繁忙时不误清空，留待下一轮确认
+                Err(_) => true,
+            }
+        } else {
+            false
         }
+    };
+
+    if !still_alive {
+        evict_closed_window(app, tracker, prev.id);
     }
 }
 
@@ -445,5 +559,15 @@ mod tests {
         assert_eq!(state.previous.as_ref().map(|w| w.id), Some(21));
         assert_eq!(state.previous_view.id, Some(21));
         assert_eq!(state.previous_view.title, "Release Notes");
+
+        // 关闭上一个应用窗口后立即清空 previous 与悬浮图标状态，重复清空不再发重复变更
+        state.offscreen_verified = Some((21, Some(200)));
+        assert!(clear_tracked_window(&mut state));
+        assert!(state.current.is_none());
+        assert!(state.previous.is_none());
+        assert!(state.offscreen_verified.is_none());
+        assert_eq!(state.previous_view.id, None);
+        assert_eq!(state.previous_view.pid, None);
+        assert!(!clear_tracked_window(&mut state));
     }
 }
