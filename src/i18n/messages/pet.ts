@@ -119,4 +119,12 @@ export const petEnglish: Record<string, string> = {
   "碰撞回应-轻撩耳畔发丝": "Hit Reaction · Tuck Hair",
   "碰撞回应-环胸静静凝视": "Hit Reaction · Crossed-Arms Gaze",
   "碰撞回应-轻拂肩袖灰尘": "Hit Reaction · Brush Off Shoulder",
+  "神社结印": "Shrine Hand Seal",
+  "勾手唤来": "Beckon Closer",
+  "轻抿咖啡": "Sip Coffee",
+  "翻阅案卷": "Read Dossier",
+  "整理领带": "Adjust Necktie",
+  "轻晃棒棒糖": "Swirl Lollipop",
+  "轻拍鼓掌": "Polite Clap",
+  "温柔摸头": "Gentle Headpat",
 };

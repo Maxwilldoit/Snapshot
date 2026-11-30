@@ -71,6 +71,14 @@ const ACTION_NAMES: Record<string, string> = {
   "碰撞回应-轻撩耳畔发丝": "碰撞回应-轻撩耳畔发丝",
   "碰撞回应-环胸静静凝视": "碰撞回应-环胸静静凝视",
   "碰撞回应-轻拂肩袖灰尘": "碰撞回应-轻拂肩袖灰尘",
+  "shrine-seal": "神社结印",
+  beckon: "勾手唤来",
+  coffee: "轻抿咖啡",
+  dossier: "翻阅案卷",
+  necktie: "整理领带",
+  lollipop: "轻晃棒棒糖",
+  clap: "轻拍鼓掌",
+  headpat: "温柔摸头",
 };
 
 type EntryLabelTranslator = (source: string) => string;
