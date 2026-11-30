@@ -2262,4 +2262,39 @@ describe("桌宠：DSH 动作交互", () => {
     expect(minWindowX).toBeLessThan(-60);
     expect(position.x).toBeGreaterThan(minWindowX);
   });
+
+  it("悬浮应用图标模式在上一个应用直接关闭后立即清空旧图标并回退占位图标", async () => {
+    const { container } = await renderPet(grok, { selectedAppearanceId: "app-icon" });
+    const root = container.querySelector<HTMLElement>(".pet-window.app-icon");
+    expect(root).not.toBeNull();
+    expect(container.querySelector(".pet-icon-actor img")).toBeNull();
+    expect(container.querySelector(".pet-icon-actor svg")).not.toBeNull();
+
+    await act(async () => {
+      await emit("previous-app-changed", {
+        id: 101,
+        pid: 4321,
+        name: "Preview",
+        title: "design.pdf",
+      });
+    });
+
+    const activeIcon = container.querySelector<HTMLImageElement>(".pet-icon-actor img");
+    expect(activeIcon).not.toBeNull();
+    expect(decodeURIComponent(activeIcon?.src ?? "")).toContain("/icon/4321/");
+    expect(root?.getAttribute("title")).toBe("Preview");
+
+    await act(async () => {
+      await emit("previous-app-changed", {
+        id: null,
+        pid: null,
+        name: "等待切换应用",
+        title: "",
+      });
+    });
+
+    expect(container.querySelector(".pet-icon-actor img")).toBeNull();
+    expect(container.querySelector(".pet-icon-actor svg")).not.toBeNull();
+    expect(root?.getAttribute("title")).toBe("等待切换应用");
+  });
 });

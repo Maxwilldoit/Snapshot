@@ -389,8 +389,16 @@ fn toggle_recording_now(
         format!("应用快照-{timestamp}.mp4")
     });
 
+    let used_previous = target_id.is_none() && !os::recording_uses_system_picker();
     let options = RecordOptions::supported(&settings, &os::capabilities());
-    let (session, message) = os::start_recording(target.id, &options, &output)?;
+    let (session, message) =
+        os::start_recording(target.id, &options, &output).inspect_err(|error| {
+            if used_previous
+                && (error.contains("目标窗口已关闭") || error.contains("目标窗口已经关闭"))
+            {
+                tracker::evict_closed_window(app, &state.tracker, target.id);
+            }
+        })?;
     // 录的是哪个窗口就记哪个应用的稳定标识（开录时取一次）；门户选源无特定 pid 时不显示角标
     let app_id = (target.pid != 0)
         .then(|| os::app_stable_id(target.pid))
