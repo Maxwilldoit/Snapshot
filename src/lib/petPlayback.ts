@@ -34,6 +34,9 @@ export function createPetPlayback() {
     matches(key: string) {
       return pending?.key === key;
     },
+    owner(): PetPlaybackOwner | null {
+      return pending?.owner ?? null;
+    },
     active() {
       return pending !== null;
     },

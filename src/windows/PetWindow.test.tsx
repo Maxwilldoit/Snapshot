@@ -1409,26 +1409,51 @@ async function renderWhale(overrides: Partial<Settings> = {}) {
 }
 
 describe("桌宠：DSH 动作交互", () => {
-  it("透明视频的点击变形作用在可见合成画布，而不是隐藏的颜色解码器", async () => {
-    vi.spyOn(Math, "random").mockReturnValue(0);
-    const { container } = await renderWhale();
-    await act(async () => click(container));
-    const incoming = [...container.querySelectorAll<HTMLVideoElement>("video")]
-      .find((media) => decodeURIComponent(media.src).includes("点击回应-"))!;
+  it("透明视频的碰撞形变作用在可见合成画布，而不是隐藏的颜色解码器", async () => {
+    const monitor = {
+      name: "test", scaleFactor: 1,
+      position: { x: 0, y: 0 }, size: { width: 1000, height: 800 },
+      workArea: { position: { x: 0, y: 0 }, size: { width: 1000, height: 740 } },
+    };
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(2);
+    vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(10);
+    vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(640);
+    vi.spyOn(HTMLVideoElement.prototype, "videoHeight", "get").mockReturnValue(360);
+    const { container } = await renderPet(whale, { petGravity: true }, { x: 300, y: 300 }, monitor);
+    await loadPetVideos();
+    const held = [...container.querySelectorAll<HTMLVideoElement>("video")]
+      .find((media) => decodeURIComponent(media.src).endsWith("被鼠标拖拽悬空反馈.webm"))!;
     const canvas = document.createElement("canvas");
     container.querySelector(".pet-frames")!.append(canvas);
     const { registerPetAlpha } = await import("../lib/petVideoAlpha");
-    const release = registerPetAlpha(incoming, canvas);
+    const release = registerPetAlpha(held, canvas);
     const hiddenAnimate = vi.fn();
     let finished!: () => void;
     const visibleAnimate = vi.fn(() => ({ cancel: vi.fn(), finished: new Promise<void>((resolve) => { finished = resolve; }) }));
-    Object.defineProperty(incoming, "animate", { value: hiddenAnimate });
-    Object.defineProperty(canvas, "animate", { value: visibleAnimate });
+    Object.defineProperty(held, "animate", { configurable: true, value: hiddenAnimate });
+    Object.defineProperty(canvas, "animate", { configurable: true, value: visibleAnimate });
+    const pet = container.querySelector(".pet-window")!;
     try {
-      await loadPetVideos();
+      await act(async () => {
+        fireEvent.pointerDown(pet, { button: 0, clientX: 20, clientY: 20, screenX: 300, screenY: 300, pointerId: 19 });
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+      await act(async () => {
+        fireEvent.pointerMove(window, { clientX: 10, clientY: 20, screenX: 140, screenY: 300, pointerId: 19 });
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+      await act(async () => {
+        fireEvent.pointerMove(window, { clientX: 0, clientY: 20, screenX: -40, screenY: 300, pointerId: 19 });
+      });
       expect(visibleAnimate).toHaveBeenCalledTimes(1);
       expect(hiddenAnimate).not.toHaveBeenCalled();
-      await act(async () => { finished(); });
+      await act(async () => {
+        finished();
+        fireEvent.pointerUp(window, { pointerId: 19 });
+      });
     } finally {
       release();
     }
@@ -1486,28 +1511,25 @@ describe("桌宠：DSH 动作交互", () => {
     expect(action.isConnected).toBe(false);
   });
 
-  it("单击立即选点击回应，首帧就位后 Q 弹，并等真实 ended 才回待机", async () => {
+  it("单击立即选点击回应，首帧就位后自然平滑切入不附加果冻形变，并等真实 ended 才回待机", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
     const { container, calls, sizes } = await renderWhale();
     const restingSize = { ...sizes.at(-1)! };
+    const idle = shownVideo(container).media;
+    const idleAnimate = vi.fn();
+    Object.defineProperty(idle, "animate", { configurable: true, value: idleAnimate });
     expect(shownVideo(container).file).toBe("待机呼吸休闲.webm");
     await act(async () => click(container));
     const incoming = [...container.querySelectorAll<HTMLVideoElement>("video")]
       .find((media) => decodeURIComponent(media.src).endsWith("点击回应-开心跃动.webm"))!;
     expect(incoming).toBeTruthy();
-    const cancel = vi.fn();
-    let finishSquash!: () => void;
-    const finished = new Promise<void>((resolve) => { finishSquash = resolve; });
-    const animate = vi.fn(() => ({ cancel, finished } as unknown as Animation));
-    Object.defineProperty(incoming, "animate", { value: animate });
-    expect(animate).not.toHaveBeenCalled();
+    const animate = vi.fn();
+    Object.defineProperty(incoming, "animate", { configurable: true, value: animate });
     await loadPetVideos();
     expect(shownVideo(container).media).toBe(incoming);
     expect(incoming.loop).toBe(false);
-    expect(animate).toHaveBeenCalledTimes(1);
-    expect(sizes.at(-1)!.width).toBeGreaterThan(restingSize.width);
-    await act(async () => finishSquash());
-    await elapse(180);
+    expect(animate).not.toHaveBeenCalled();
+    expect(idleAnimate).not.toHaveBeenCalled();
     expect(sizes.at(-1)).toEqual(restingSize);
     await elapse(3500);
     expect(shownVideo(container).media).toBe(incoming);
@@ -2296,5 +2318,42 @@ describe("桌宠：DSH 动作交互", () => {
     expect(container.querySelector(".pet-icon-actor img")).toBeNull();
     expect(container.querySelector(".pet-icon-actor svg")).not.toBeNull();
     expect(root?.getAttribute("title")).toBe("等待切换应用");
+  });
+
+  it("按下鼠标瞬间不把一次性动作改回 loop 也不提前切回待机，松手时一次性丝滑切入下一动作", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const { container, delay } = await renderWhale({ petRandomActions: true });
+    const pet = container.querySelector(".pet-window")!;
+
+    // 先点进第一段点击回应动作并推进到接近末帧
+    await act(async () => click(container));
+    await loadPetVideos();
+    const firstClick = shownVideo(container).media;
+    expect(shownVideo(container).file).toBe("点击回应-开心跃动.webm");
+    expect(firstClick.loop).toBe(false);
+    firstClick.currentTime = 9.8;
+    await elapse(delay);
+    play.mockClear();
+
+    // 第二次点击先按下按住 120ms：不应把 firstClick.loop 翻回 true，不应重播首帧，也不应提前切回待机
+    await act(async () => {
+      fireEvent.pointerDown(pet, { button: 0, clientX: 20, clientY: 20, screenX: 200, screenY: 200, pointerId: 41 });
+    });
+    await elapse(120);
+    expect(shownVideo(container).media).toBe(firstClick);
+    expect(firstClick.loop).toBe(false);
+    expect(firstClick.currentTime).toBe(9.8);
+    expect(play.mock.contexts).not.toContain(firstClick);
+    expect(shownVideo(container).file).toBe("点击回应-开心跃动.webm");
+
+    // 松开鼠标才一次性切入下一段点击回应动作
+    await act(async () => {
+      fireEvent.pointerUp(window, { pointerId: 41 });
+    });
+    await loadPetVideos();
+    expect(shownVideo(container).file).toBe("点击回应-害羞惊讶.webm");
+    expect(shownVideo(container).media.loop).toBe(false);
+    expect(firstClick.loop).toBe(false);
   });
 });
