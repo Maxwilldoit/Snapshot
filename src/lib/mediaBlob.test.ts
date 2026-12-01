@@ -26,38 +26,66 @@ describe("media:// 音视频在 Linux 上换成 Blob", () => {
     expect(needsBlobMedia("http://media.localhost/pet%2Fa%2Fidle.webm")).toBe(false);
   });
 
-  it("同一地址只取一次，最后一个使用者松手才撤销；取不到时退回原地址", async () => {
+  it("WebM 转为内存 data: 地址规避 GStreamer Range 错位，松手后清缓存；取不到时退回原地址", async () => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue(LINUX);
+    let seq = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
-      String(input).includes("missing") ? fetched(null, 404) : fetched(new Blob(["webm"], { type: "video/webm" })));
+      String(input).includes("missing")
+        ? fetched(null, 404)
+        : fetched(new Blob([`webm-${++seq}`], { type: "video/webm" })));
     vi.stubGlobal("fetch", fetchMock);
-    let next = 0;
-    const create = vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:pet-${++next}`);
-    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const create = vi.spyOn(URL, "createObjectURL");
 
     const src = "media://localhost/pet%2Fa%2Fidle.webm";
     const first = acquireMediaUrl(src);
     const second = acquireMediaUrl(src);
     expect(first.direct).toBe(false);
-    expect(await first.url).toBe("blob:pet-1");
-    expect(await second.url).toBe("blob:pet-1");
+    const resolvedFirst = await first.url;
+    expect(resolvedFirst).toMatch(/^data:video\/webm;base64,/);
+    expect(await second.url).toBe(resolvedFirst);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).not.toHaveBeenCalled();
 
     first.release();
     first.release();
-    expect(revoke).not.toHaveBeenCalled();
+    // 仍有第二个使用者持有，继续复用缓存
+    const third = acquireMediaUrl(src);
+    expect(await third.url).toBe(resolvedFirst);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     second.release();
-    expect(revoke).toHaveBeenCalledWith("blob:pet-1");
+    third.release();
 
-    // 松手后再用会重新取一份
+    // 全部松手后再用会重新取一份
     const again = acquireMediaUrl(src);
-    expect(await again.url).toBe("blob:pet-2");
+    const resolvedAgain = await again.url;
+    expect(resolvedAgain).toMatch(/^data:video\/webm;base64,/);
+    expect(resolvedAgain).not.toBe(resolvedFirst);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     again.release();
 
     const missing = acquireMediaUrl("media://localhost/pet%2Fmissing.webm");
     expect(await missing.url).toBe("media://localhost/pet%2Fmissing.webm");
     missing.release();
-    expect(revoke).toHaveBeenCalledTimes(2);
+  });
+
+  it("非 WebM 音效仍走 Blob 对象地址并在最后一个使用者松手时撤销", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(LINUX);
+    const fetchMock = vi.fn(async () => fetched(new Blob(["mp3"], { type: "audio/mpeg" })));
+    vi.stubGlobal("fetch", fetchMock);
+    let next = 0;
+    const create = vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:sound-${++next}`);
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+
+    const src = "media://localhost/sound%2Fshutter.mp3";
+    const first = acquireMediaUrl(src);
+    const second = acquireMediaUrl(src);
+    expect(await first.url).toBe("blob:sound-1");
+    expect(await second.url).toBe("blob:sound-1");
+    expect(create).toHaveBeenCalledTimes(1);
+
+    first.release();
+    expect(revoke).not.toHaveBeenCalled();
+    second.release();
+    expect(revoke).toHaveBeenCalledWith("blob:sound-1");
   });
 });
