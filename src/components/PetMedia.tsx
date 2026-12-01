@@ -56,6 +56,7 @@ export function PetMedia({
       if (!element.paused) element.pause();
       return;
     }
+    if (!loop && element.ended) return;
     const started = element.play();
     if (started) void started.catch(() => errorRef.current?.());
   }, [entry, hidden, playing, loop, src, videoSrc]);

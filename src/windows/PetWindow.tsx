@@ -15,7 +15,8 @@ import {
   showLaunchpad,
   showQuickMenu,
 } from "../lib/backend";
-import { iconUrl, isWebmEntry } from "../lib/media";
+import { iconUrl, isWebmEntry, petAlphaUrl, petUrl } from "../lib/media";
+import { preloadMacPetVideoData } from "../components/MacPetVideo";
 import { MediaImage } from "../components/MediaImage";
 import { PetMedia, type PetMediaElement } from "../components/PetMedia";
 import { createPetAlphaReader, unionMediaBounds } from "../lib/petMediaBounds";
@@ -73,15 +74,8 @@ function framePlacement(side: number, layout: PetLayout | null, frame: PetImageF
   return place ? cropPetPlacement(place, shape?.bounds ?? null, frame.flip) : null;
 }
 
-function viewportPlacement(side: number, layout: PetLayout | null, current: PetImageFrame | null, previous: PetImageFrame | null, shapes: Map<string, MediaShape>, squashing = false) {
-  let place = framePlacement(side, layout, current, shapes);
-  if (place && squashing) {
-    // Q 弹与碰撞形变在水平和竖直方向均会短暂外扩；只在这段动画内为变形留余量。
-    const x = Math.ceil(place.imageWidth * .06);
-    const y = Math.ceil(place.imageHeight * .06);
-    place = { ...place, shiftX: place.shiftX - x, shiftY: place.shiftY - y,
-      width: place.width + x * 2, height: place.height + y * 2 };
-  }
+function viewportPlacement(side: number, layout: PetLayout | null, current: PetImageFrame | null, previous: PetImageFrame | null, shapes: Map<string, MediaShape>) {
+  const place = framePlacement(side, layout, current, shapes);
   return place ? coverPetPlacements(place, framePlacement(side, layout, previous, shapes)) : null;
 }
 
@@ -302,7 +296,6 @@ export function PetWindow() {
   const [pressed, setPressed] = useState(false);
   const [falling, setFalling] = useState(false);
   const [manualAction, setManualAction] = useState(false);
-  const [squashing, setSquashing] = useState(false);
   const [hitPulse, setHitPulse] = useState(0);
   const hitPulseRef = useRef(0);
   hitPulseRef.current = hitPulse;
@@ -353,6 +346,7 @@ export function PetWindow() {
   const alphaReader = useRef<ReturnType<typeof createPetAlphaReader> | null>(null);
   const readAlpha = alphaReader.current ??= createPetAlphaReader();
   const squash = useRef<Animation | null>(null);
+  const oneShotKeys = useRef(new Set<string>());
   const tensionSurface = useRef<HTMLElement | null>(null);
 
   const hitSeedRef = useRef<{ pulse: number; roll: number }>({ pulse: -1, roll: 0 });
@@ -505,38 +499,17 @@ export function PetWindow() {
     squash.current?.cancel();
     squash.current = null;
     clearPullTension();
-    setSquashing(false);
   }
 
-  function animateSurface(surface: HTMLElement, keyframes: Keyframe[], duration: number, expandWindow: boolean) {
+  function animateSurface(surface: HTMLElement, keyframes: Keyframe[], duration: number) {
     if (typeof surface.animate !== "function") return;
     squash.current?.cancel();
     const animation = surface.animate(keyframes, { duration, easing: "ease-out" });
     squash.current = animation;
-    if (expandWindow) setSquashing(true);
     const release = () => {
-      if (squash.current !== animation) return;
-      squash.current = null;
-      if (expandWindow) {
-        setSquashing(false);
-        requestBoundsReport.current();
-      }
+      if (squash.current === animation) squash.current = null;
     };
     void animation.finished?.then(release, release);
-  }
-
-  function triggerMediaSquash(media: PetMediaElement, facing: PetFacing, minScaleY = 0.84, duration = 280) {
-    if (motionReduced()) return;
-    const surface = media instanceof HTMLVideoElement ? petVideoPixels(media) : media;
-    if (!(surface instanceof HTMLElement)) return;
-    const mirror = facing === "right" ? "scaleX(-1) " : "";
-    const stretchX = Number((1 + (1 - minScaleY) * 0.5).toFixed(3));
-    animateSurface(surface, [
-      { transform: `${mirror}scale(1, 1)`, transformOrigin: "50% 100%" },
-      { transform: `${mirror}scale(${stretchX}, ${minScaleY})`, transformOrigin: "50% 100%", offset: 0.35 },
-      { transform: `${mirror}scale(.97, 1.04)`, transformOrigin: "50% 100%", offset: 0.7 },
-      { transform: `${mirror}scale(1, 1)`, transformOrigin: "50% 100%" },
-    ], duration, true);
   }
 
   function triggerMediaImpact(
@@ -552,8 +525,7 @@ export function PetWindow() {
     const frame = displayedRef.current;
     const shapeBox = frame ? mediaShapes.get(mediaShapeKey(frame.assetId, frame.entry ?? "", frame.walk))?.bounds ?? null : null;
     const { keyframes, duration } = impactDeformation(edge, speed, kind, mirrored, shapeBox);
-    // 碰撞瞬间不触发 setSquashing 异步改窗尺寸，避免阻塞 IPC 或与高速移动抢窗口坐标。
-    animateSurface(surface, keyframes, duration, false);
+    animateSurface(surface, keyframes, duration);
   }
 
   function triggerCurrentImpact(edge: ContactEdge, speed: number) {
@@ -563,7 +535,7 @@ export function PetWindow() {
       const actor = petRootRef.current?.querySelector<HTMLElement>(".pet-icon-actor");
       if (!actor) return;
       const { keyframes, duration } = impactDeformation(edge, speed, "app-icon", false);
-      animateSurface(actor, keyframes, duration, false);
+      animateSurface(actor, keyframes, duration);
       return;
     }
     if (!behaviorRef.current) {
@@ -621,12 +593,12 @@ export function PetWindow() {
     if (presetPulse !== undefined) activeHitPulse.current = presetPulse;
     else activeHitPulse.current = null;
     const key = petImageFrame(asset.id, entry, false, facing === "right", pulse, owner === "hit").key;
-    const result = playback.play(key, owner, (media) => {
-      if (owner === "click" && behaviorRef.current?.clicks.includes(entry)) {
-        triggerMediaSquash(media, facing, 0.84, 280);
-      }
-      onReady?.(media);
-    });
+    if (oneShotKeys.current.size >= 64) {
+      const oldest = oneShotKeys.current.values().next().value;
+      if (oldest !== undefined) oneShotKeys.current.delete(oldest);
+    }
+    oneShotKeys.current.add(key);
+    const result = playback.play(key, owner, onReady);
     setShownEntry(entry);
     return result;
   }
@@ -669,9 +641,7 @@ export function PetWindow() {
     const waking: ActiveSleep = { ...currentSleep, phase: "end", entry: currentSleep.set.end };
     sleepRef.current = waking;
     setSleepState(waking);
-    const completed = playBehavior(currentSleep.set.end, facingRef.current, "sleep", (media) => {
-      triggerMediaSquash(media, facingRef.current, 0.84, 280);
-    });
+    const completed = playBehavior(currentSleep.set.end, facingRef.current, "sleep");
     void completed.then((outcome) => {
       if (outcome === "cancelled" || sleepRef.current !== waking) return;
       sleepRef.current = null;
@@ -742,6 +712,7 @@ export function PetWindow() {
 
   function cancelBehaviorAuto() {
     playback.cancel("auto");
+    if (pointerHeld.current) return;
     if (autoAction.current && targetEntry.current === autoAction.current) {
       autoAction.current = null;
       requestEntry(restingRef.current);
@@ -775,6 +746,7 @@ export function PetWindow() {
         asset?.actionBounds, asset?.eventActions, asset?.stateActions, asset?.behavior]);
       if (appearanceKey.current !== key) {
         appearanceKey.current = key;
+        oneShotKeys.current.clear();
         clearHurtExpression();
         cancelBehaviorPlayback();
         behaviorRef.current = profile;
@@ -929,7 +901,7 @@ export function PetWindow() {
   if (normalFrame && behavior) {
     // usePetImages retains the displayed/leaving frame object. Keep its original
     // playback mode after the request settles; hit clips never loop even while held at a boundary.
-    normalFrame.loop = !isHitEntry && !playback.matches(normalFrame.key) && normalEntry !== eventEntry;
+    normalFrame.loop = !isHitEntry && !oneShotKeys.current.has(normalFrame.key) && !playback.matches(normalFrame.key) && normalEntry !== eventEntry;
   } else if (normalFrame && (isHitEntry || (normalEntry === eventEntry && isWebmEntry(normalEntry)))) {
     normalFrame.loop = false;
   }
@@ -972,7 +944,7 @@ export function PetWindow() {
   const visibleFlip = displayed?.flip ?? false;
   const screenEdge = Math.min(window.screen.availWidth, window.screen.availHeight);
   const fittedSize = petScale === null ? null : petWindowSize(screenEdge, petScale, custom ? "pet" : "app-icon", baseScale);
-  const rawPlacement = fittedSize === null ? null : viewportPlacement(fittedSize, layout, displayed, leaving, mediaShapes, squashing);
+  const rawPlacement = fittedSize === null ? null : viewportPlacement(fittedSize, layout, displayed, leaving, mediaShapes);
   // 拖动期间只扩大、不收缩包围盒：180ms 叠化结束时不重建原生窗口外框，松手后再收紧
   if (!dragging || fittedSize === null) {
     dragEnvelope.current = null;
@@ -1008,13 +980,24 @@ export function PetWindow() {
 
   function reportPlaybackReady() {
     const frame = displayedRef.current;
-    if (!behaviorRef.current || !windowFrameReady.current || !frame || frame.assetId !== latestAsset.current?.id) return;
+    if (!behaviorRef.current || !frame || frame.assetId !== latestAsset.current?.id) return;
+    if (!windowFrameReady.current && (playback.owner() === "auto" || fittedAppearance.current === "")) return;
     const media = readyMedia.current.get(frame.key);
     if (media instanceof HTMLVideoElement) {
       playback.ready(frame.key, media);
       if (media.ended) playback.ended(frame.key);
     }
   }
+
+  useEffect(() => {
+    if (!custom || !behavior) return;
+    for (const entry of behavior.clicks) {
+      if (!isWebmEntry(entry)) continue;
+      const src = petUrl(appearanceId, entry);
+      const alphaSrc = petAlphaUrl(src);
+      if (alphaSrc) preloadMacPetVideoData(src, alphaSrc);
+    }
+  }, [appearanceId, behavior, custom]);
 
   useLayoutEffect(() => {
     for (const [key, media] of readyMedia.current) {
@@ -1335,8 +1318,8 @@ export function PetWindow() {
   const viewOffset = useRef({ x: 0, y: 0 });
   const appliedKey = useRef("");
   const appliedDragPlace = useRef<{ side: number; place: PetPlacement } | null>(null);
-  const frameModel = useRef({ appearanceId, petScale, baseScale, custom, layout, displayed, leaving, mediaShapes, squashing, dragging });
-  frameModel.current = { appearanceId, petScale, baseScale, custom, layout, displayed, leaving, mediaShapes, squashing, dragging };
+  const frameModel = useRef({ appearanceId, petScale, baseScale, custom, layout, displayed, leaving, mediaShapes, dragging });
+  frameModel.current = { appearanceId, petScale, baseScale, custom, layout, displayed, leaving, mediaShapes, dragging };
   const frameApplying = useRef(false);
   const frameAgain = useRef(false);
   const frameFromNonMove = useRef(false);
@@ -1362,7 +1345,7 @@ export function PetWindow() {
           const shortEdge = Math.min(window.screen.availWidth, window.screen.availHeight);
           const side = petWindowSize(shortEdge, model.petScale, model.custom ? "pet" : "app-icon", model.baseScale);
           if (active) setPetSize(side);
-          const rawPlace = viewportPlacement(side, model.layout, model.displayed, model.leaving, model.mediaShapes, model.squashing);
+          const rawPlace = viewportPlacement(side, model.layout, model.displayed, model.leaving, model.mediaShapes);
           if (!model.dragging) {
             appliedDragPlace.current = null;
           } else if (rawPlace) {
@@ -1463,15 +1446,13 @@ export function PetWindow() {
 
     autonomy.cancel();
     if (profile) {
+      // 按下瞬间仅停止自主移动步进，不提前打断当前动作或切回待机；等真正起拖或松手点击时再一次性切换。
       behaviorAutonomy.cancel();
-      if (!sleepRef.current) {
-        cancelBehaviorPlayback();
-        setEventEntry(null);
-      }
+    } else {
+      setManualAction(false);
     }
     cancelGravity();
     setWalking(null);
-    setManualAction(false);
     dragged.current = false;
     const petWindow = getCurrentWindow();
     const element = event.currentTarget as HTMLElement;
@@ -1665,8 +1646,14 @@ export function PetWindow() {
       if (dragged.current) return;
       dragged.current = true;
       setDragging(true);
-      if (behaviorRef.current && !sleepRef.current) {
-        setDragEntry(pickPetEntry(behaviorRef.current.drag, targetEntry.current));
+      if (behaviorRef.current) {
+        autoAction.current = null;
+        if (!sleepRef.current) {
+          cancelBehaviorPlayback();
+          setEventEntry(null);
+          setDragEntry(pickPetEntry(behaviorRef.current.drag, targetEntry.current));
+        }
+        setManualAction(false);
       }
       window.clearTimeout(clickTimer.current);
       clickTimer.current = undefined;
@@ -1701,7 +1688,13 @@ export function PetWindow() {
       setPressed(false);
       cleanup();
       if (!dragged.current) {
-        if (cancelled) return;
+        if (cancelled) {
+          if (behaviorRef.current && autoAction.current && targetEntry.current === autoAction.current) {
+            autoAction.current = null;
+            requestEntry(restingRef.current);
+          }
+          return;
+        }
         clearHurtExpression();
         if (!behaviorRef.current && eventEntryRef.current && (isBuiltinHurtEntry(eventEntryRef.current) || isWebmEntry(eventEntryRef.current))) {
           window.clearTimeout(eventTimer.current);
@@ -1715,7 +1708,13 @@ export function PetWindow() {
         }
         if (wasFlying) {
           // 飞行途中点中 = 空中接住停稳，不触发普通点击动作，若开启重力则自然落地
-          if (behaviorRef.current && !sleepRef.current) showManualEntry(restingRef.current);
+          if (behaviorRef.current && !sleepRef.current) {
+            autoAction.current = null;
+            cancelBehaviorPlayback();
+            setEventEntry(null);
+            setManualAction(false);
+            showManualEntry(restingRef.current);
+          }
           const revision = positionRevision.current;
           if (gravityEnabled.current) {
             void dropToFloor(() => revision === positionRevision.current && !pointerHeld.current, false).catch(() => {});
@@ -1739,7 +1738,9 @@ export function PetWindow() {
           window.clearTimeout(clickTimer.current);
           clickTimer.current = undefined;
           if (behaviorRef.current) {
+            autoAction.current = null;
             cancelBehaviorPlayback();
+            setEventEntry(null);
             setManualAction(false);
             showManualEntry(restingRef.current);
           }
@@ -1866,8 +1867,13 @@ export function PetWindow() {
   function switchOnClick() {
     const profile = behaviorRef.current;
     if (profile) {
+      autoAction.current = null;
+      setEventEntry(null);
       const entry = pickPetEntry(profile.clicks, targetEntry.current);
-      if (!entry) return;
+      if (!entry) {
+        requestEntry(restingRef.current);
+        return;
+      }
       playBehaviorInteraction(entry);
       return;
     }
