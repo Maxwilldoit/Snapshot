@@ -4,9 +4,14 @@ import type { PetMediaProps } from "./PetMedia";
 
 const interrupted = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
 
-const DATA_URL_CACHE_LIMIT = 16;
+const DATA_URL_CACHE_LIMIT = 48;
 let cachedFetch: typeof fetch | null = null;
 const dataUrlCache = new Map<string, Promise<string>>();
+
+export function preloadMacPetVideoData(src: string, alphaSrc: string) {
+  void loadVideoDataUrl(src).catch(() => {});
+  void loadVideoDataUrl(alphaSrc).catch(() => {});
+}
 
 /**
  * 复用已解码为 data: 的视频字节：拖拽左右转向与连续碰撞切换会频繁重建 <MacPetVideo>，
@@ -195,7 +200,7 @@ export function MacPetVideo({
     if (!video) return;
     let cancelled = false;
     if (hidden || !playing) { if (!video.paused) video.pause(); }
-    else if (video.getAttribute("src")) void video.play().catch((error) => {
+    else if (video.getAttribute("src") && (loop || !video.ended)) void video.play().catch((error) => {
       if (!cancelled && !interrupted(error)) callbacks.current.onError?.();
     });
     return () => { cancelled = true; };
