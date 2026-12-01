@@ -347,6 +347,7 @@ export function PetWindow() {
   const readAlpha = alphaReader.current ??= createPetAlphaReader();
   const squash = useRef<Animation | null>(null);
   const oneShotKeys = useRef(new Set<string>());
+  const failedKeys = useRef(new Set<string>());
   const tensionSurface = useRef<HTMLElement | null>(null);
 
   const hitSeedRef = useRef<{ pulse: number; roll: number }>({ pulse: -1, roll: 0 });
@@ -584,15 +585,22 @@ export function PetWindow() {
     if (!behaviorRef.current || !asset || (!asset.animations.includes(entry) && !isBuiltinHurtEntry(entry))) {
       return Promise.resolve("failed" as const);
     }
+    const peekPulse = presetPulse ?? pulseRef.current + 1;
+    const key = petImageFrame(asset.id, entry, false, facing === "right", peekPulse, owner === "hit").key;
+    if (failedKeys.current.has(key)) {
+      return Promise.resolve("failed" as const);
+    }
     behaviorRevision.current += 1;
     facingRef.current = facing;
     setBehaviorFacing(facing);
     autoAction.current = owner === "auto" ? entry : null;
     targetEntry.current = entry;
-    const pulse = presetPulse ?? bumpPulse();
-    if (presetPulse !== undefined) activeHitPulse.current = presetPulse;
-    else activeHitPulse.current = null;
-    const key = petImageFrame(asset.id, entry, false, facing === "right", pulse, owner === "hit").key;
+    if (presetPulse !== undefined) {
+      activeHitPulse.current = presetPulse;
+    } else {
+      bumpPulse();
+      activeHitPulse.current = null;
+    }
     if (oneShotKeys.current.size >= 64) {
       const oldest = oneShotKeys.current.values().next().value;
       if (oldest !== undefined) oneShotKeys.current.delete(oldest);
@@ -660,7 +668,7 @@ export function PetWindow() {
     const completed = playBehavior(entry, facingRef.current, owner, onReady, presetPulse);
     const revision = behaviorRevision.current;
     void completed.then((outcome) => {
-      if (presetPulse !== undefined && activeHitPulse.current === presetPulse) {
+      if (presetPulse !== undefined && (activeHitPulse.current === presetPulse || outcome === "failed")) {
         activeHitPulse.current = null;
         hitPulseRef.current += 1;
         setHitPulse(hitPulseRef.current);
@@ -698,6 +706,14 @@ export function PetWindow() {
     const preloadedSprite = pickHitAnimation(asset, restingRef.current, roll);
     const entry = (activeEvent ? null : preloadedSprite) ?? pickHitAnimation(asset, activeEvent ?? targetEntry.current, roll);
     if (!entry || activeEvent === entry) return;
+    if (entry === preloadedSprite && activeHitPulse.current === null) {
+      const spriteHitKey = petImageFrame(asset.id, entry, false, false, hitPulseRef.current, true).key;
+      if (failedKeys.current.has(spriteHitKey)) {
+        hitPulseRef.current += 1;
+        setHitPulse(hitPulseRef.current);
+        return;
+      }
+    }
     window.clearTimeout(eventTimer.current);
     void petActionDuration(asset.id, entry);
     eventEntryRef.current = entry;
@@ -747,6 +763,7 @@ export function PetWindow() {
       if (appearanceKey.current !== key) {
         appearanceKey.current = key;
         oneShotKeys.current.clear();
+        failedKeys.current.clear();
         clearHurtExpression();
         cancelBehaviorPlayback();
         behaviorRef.current = profile;
@@ -1596,6 +1613,14 @@ export function PetWindow() {
             : pickPetHitEntry(behaviorRef.current, "left", restingRef.current, roll))
           ?? pickPetHitEntry(behaviorRef.current, hitEdge, targetEntry.current);
         if (hitClip) {
+          const hitKey = latestAsset.current
+            ? petImageFrame(latestAsset.current.id, hitClip, false, facingRef.current === "right", hitPulseRef.current, true).key
+            : "";
+          if (hitKey && failedKeys.current.has(hitKey)) {
+            hitPulseRef.current += 1;
+            setHitPulse(hitPulseRef.current);
+            return;
+          }
           window.clearTimeout(dragHitTimer);
           heldWallHit = { edge: hitEdge, speed: effectiveSpeed, clip: hitClip, at: now };
           activeHitPulse.current = hitPulseRef.current;
@@ -2136,8 +2161,16 @@ export function PetWindow() {
                    }}
                   onEnded={() => onBehaviorEnded(frame)}
                   onError={() => {
+                    if (failedKeys.current.size >= 64) {
+                      const oldest = failedKeys.current.values().next().value;
+                      if (oldest !== undefined) failedKeys.current.delete(oldest);
+                    }
+                    failedKeys.current.add(frame.key);
                     playback.failed(frame.key);
-                    if (behavior && frame.key === targetFrame?.key && frame.entry === eventEntry) setEventEntry(null);
+                    if (frame.key === targetFrame?.key && frame.entry === eventEntry) {
+                      eventEntryRef.current = null;
+                      setEventEntry(null);
+                    }
                   }}
                 />
               );

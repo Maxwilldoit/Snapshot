@@ -14,15 +14,37 @@ export function needsBlobMedia(src: string): boolean {
 
 type Entry = { users: number; url: Promise<string>; objectUrl: string | null };
 
+let cachedFetch: typeof fetch | null = null;
 const entries = new Map<string, Entry>();
 
+function isWebmMedia(src: string, blob: Blob): boolean {
+  return /^video\/webm\b/i.test(blob.type) || /(?:^|[./]|%2f)[^/?#]+\.webm(?:$|[?#])/i.test(src);
+}
+
+function readBlobAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error ?? new Error("Media blob read failed"));
+    reader.readAsDataURL(blob);
+  });
+}
+
 /**
- * 取一个能直接播的地址：需要时 fetch 成 Blob 再给 object URL，同一地址共用一份。
- * 用完调 release；最后一个用的人松手时撤销 object URL。取不到 Blob 时退回原地址，
- * 让 <video>/<audio> 照常报错走原来的降级。direct 为 true 时不用等，直接用原地址。
+ * 取一个能直接播的地址：Linux WebKitGTK 下 WebM（尤指 >2MB 尾部 Cues 的碰撞动画）走 `blob:`
+ * 会触发 `webkitwebsrc` + `queue2` 多段 Range 寻址错位导致 `matroskademux` 报错拒播，
+ * 转为 `data:` 地址后由 `GstDataURISrc` 内存直读且保持画布读取同源干净；音效文件仍走 `blob:`。
+ * 同一地址共用一份，最后一个用的人松手时释放缓存与对象地址；失败时退回原地址走原有降级。
  */
 export function acquireMediaUrl(src: string): { url: Promise<string>; direct: boolean; release: () => void } {
   if (!needsBlobMedia(src)) return { url: Promise.resolve(src), direct: true, release: () => {} };
+  if (cachedFetch !== fetch) {
+    for (const stale of entries.values()) {
+      if (stale.objectUrl) URL.revokeObjectURL(stale.objectUrl);
+    }
+    entries.clear();
+    cachedFetch = fetch;
+  }
   let entry = entries.get(src);
   if (!entry) {
     const created: Entry = { users: 0, url: Promise.resolve(src), objectUrl: null };
@@ -31,8 +53,12 @@ export function acquireMediaUrl(src: string): { url: Promise<string>; direct: bo
         if (!response.ok) throw new Error(String(response.status));
         return response.blob();
       })
-      .then((blob) => {
+      .then(async (blob) => {
         if (entries.get(src) !== created) return src;
+        if (isWebmMedia(src, blob)) {
+          const dataUrl = await readBlobAsDataUrl(blob);
+          return entries.get(src) === created ? dataUrl : src;
+        }
         created.objectUrl = URL.createObjectURL(blob);
         return created.objectUrl;
       })
