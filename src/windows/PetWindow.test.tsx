@@ -2356,4 +2356,54 @@ describe("桌宠：DSH 动作交互", () => {
     expect(shownVideo(container).media.loop).toBe(false);
     expect(firstClick.loop).toBe(false);
   });
+
+  it("后台预加载的受击视频解码失败时，撞墙不会卡死在坏帧并推进下一轮预加载", async () => {
+    const monitor = {
+      name: "test", scaleFactor: 1,
+      position: { x: 0, y: 0 }, size: { width: 1000, height: 800 },
+      workArea: { position: { x: 0, y: 0 }, size: { width: 1000, height: 740 } },
+    };
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(2);
+    vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(640);
+    vi.spyOn(HTMLVideoElement.prototype, "videoHeight", "get").mockReturnValue(360);
+
+    const { container } = await renderPet(whale, { petGravity: true }, { x: 300, y: 300 }, monitor);
+    await loadPetVideos();
+    const pet = container.querySelector(".pet-window")!;
+    expect(shownVideo(container).file).toBe("待机呼吸休闲.webm");
+
+    // 模拟后台隐藏预加载的受击视频在碰撞前发生解码错误
+    const hitVideos = () => [...container.querySelectorAll<HTMLVideoElement>("video")]
+      .filter((v) => v.hidden && decodeURIComponent(v.src).includes("__builtin_hit__"));
+    expect(hitVideos().length).toBeGreaterThan(0);
+    await act(async () => {
+      for (const hiddenHit of hitVideos()) fireEvent.error(hiddenHit);
+    });
+    expect(hitVideos().length).toBe(0);
+
+    // 高速向左拖拽撞击左边界并停稳松手：不应卡死在已失败的受击帧，松手回待机且立即刷新下一轮预加载受击片
+    await act(async () => {
+      fireEvent.pointerDown(pet, { button: 0, clientX: 20, clientY: 20, screenX: 300, screenY: 300, pointerId: 51 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 10, clientY: 20, screenX: 140, screenY: 300, pointerId: 51 });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+    await act(async () => {
+      fireEvent.pointerMove(window, { clientX: 0, clientY: 20, screenX: -40, screenY: 300, pointerId: 51 });
+    });
+    await elapse(250);
+    await act(async () => {
+      fireEvent.pointerUp(window, { pointerId: 51 });
+    });
+    await elapse(120);
+    await loadPetVideos();
+    expect(shownVideo(container).file).toBe("待机呼吸休闲.webm");
+    expect(hitVideos().length).toBeGreaterThan(0);
+  });
 });

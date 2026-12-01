@@ -47,17 +47,23 @@ describe("PetMedia", () => {
     expect(container.querySelector("video")).toBeNull();
   });
 
-  it("on Linux plays media:// WebM through a Blob URL and revokes it on unmount", async () => {
+  it("on Linux plays media:// WebM through an in-memory data URL and releases cache on unmount", async () => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)");
     // Node 22's undici Response doesn't take jsdom's Blob as a body, so stub just what the code reads
-    vi.stubGlobal("fetch", vi.fn(async () =>
-      ({ ok: true, status: 200, blob: async () => new Blob(["webm"], { type: "video/webm" }) }) as unknown as Response));
-    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:pet-idle");
-    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    let calls = 0;
+    const fetchMock = vi.fn(async () =>
+      ({ ok: true, status: 200, blob: async () => new Blob([`webm-${++calls}`], { type: "video/webm" }) }) as unknown as Response);
+    vi.stubGlobal("fetch", fetchMock);
     const { container, unmount } = render(<PetMedia src="media://localhost/pet%2Fone%2Fidle.webm" entry="idle.webm" playing={false} />);
-    await waitFor(() => expect(container.querySelector("video")?.getAttribute("src")).toBe("blob:pet-idle"));
+    await waitFor(() => expect(container.querySelector("video")?.getAttribute("src")).toMatch(/^data:video\/webm;base64,/));
+    const firstSrc = container.querySelector("video")?.getAttribute("src");
     unmount();
-    expect(revoke).toHaveBeenCalledWith("blob:pet-idle");
+
+    const second = render(<PetMedia src="media://localhost/pet%2Fone%2Fidle.webm" entry="idle.webm" playing={false} />);
+    await waitFor(() => expect(second.container.querySelector("video")?.getAttribute("src")).toMatch(/^data:video\/webm;base64,/));
+    expect(second.container.querySelector("video")?.getAttribute("src")).not.toBe(firstSrc);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    second.unmount();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
