@@ -166,7 +166,6 @@ export function AnnotateWindow() {
   /** 颜色/粗细弹层：只在画笔、荧光笔时出现，悬浮在工具下方，不占版面 */
   const [styleOpen, setStyleOpen] = useState(false);
   const [styleX, setStyleX] = useState<number | null>(null);
-  const [pill, setPill] = useState<{ x: number; width: number; animate: boolean } | null>(null);
   const [done, setDone] = useState(false);
   const [title, setTitle] = useState("");
   // 工具栏放工具，来源应用名写进窗口标题（调度中心、窗口菜单里看得到）
@@ -1063,15 +1062,6 @@ export function AnnotateWindow() {
     );
   }
 
-  // 工具栏选中底色：一块底色在工具之间滑动，而不是逐个按钮闪
-  useLayoutEffect(() => {
-    const group = toolsRef.current;
-    const button = group?.querySelector<HTMLElement>(`[data-tool="${tool}"]`);
-    if (!group || !button) return;
-    const next = { x: button.offsetLeft, width: button.offsetWidth };
-    setPill((current) => (current && current.x === next.x && current.width === next.width ? current : { ...next, animate: current != null && !reducedMotion() }));
-  }, [tool, ready]);
-
   // 导出和「已保存」确认这一小会儿只拦操作（各命令自己看 busy），不把整条工具栏变灰，免得闪一下
   const locked = !ready;
   void historyTick;
@@ -1106,13 +1096,6 @@ export function AnnotateWindow() {
     <div ref={rootRef} className={`annotate-root${isMac ? " is-mac" : ""}${busy ? " is-busy" : ""}`}>
       <header className="annotate-toolbar" data-tauri-drag-region>
         <div className="annotate-group is-tools" role="group" aria-label={t("标注工具")} ref={toolsRef}>
-          {pill ? (
-            <span
-              className={`annotate-pill${pill.animate ? " is-moving" : ""}`}
-              aria-hidden="true"
-              style={{ width: pill.width, transform: `translateX(${pill.x}px)` }}
-            />
-          ) : null}
           {toolButton("select", t("选择"), <MousePointer2 aria-hidden="true" />)}
           <span className="annotate-sep" aria-hidden="true" />
           {toolButton("arrow", t("箭头"), <MoveUpRight aria-hidden="true" />)}

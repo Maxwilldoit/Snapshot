@@ -157,6 +157,24 @@ describe("截图标注：工具", () => {
     expect(button("画笔").title).toBe("画笔  7 / P");
   });
 
+  it("工具栏选中态不渲染胶囊底色滑块，也不铺背景阴影", async () => {
+    const styles = (await import("../styles.css?raw")).default;
+    await editor();
+    render(<style>{styles}</style>);
+    const group = screen.getByRole("group", { name: "标注工具" });
+    expect(group.querySelector(".annotate-pill")).toBeNull();
+
+    const active = button("箭头");
+    expect(active.className).toContain("is-on");
+    expect(getComputedStyle(active).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    expect(getComputedStyle(active).boxShadow).toBe("none");
+
+    fireEvent.click(button("矩形"));
+    expect(group.querySelector(".annotate-pill")).toBeNull();
+    expect(getComputedStyle(button("矩形")).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    expect(getComputedStyle(button("矩形")).boxShadow).toBe("none");
+  });
+
   it("颜色/粗细弹层只被画笔和荧光笔唤起，悬浮不占版面；换工具、点画布或 Esc 收起", async () => {
     const { canvas } = await editor();
     const pop = () => screen.queryByRole("dialog", { name: "颜色和粗细" });
