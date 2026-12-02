@@ -378,6 +378,10 @@ video.pet-alpha-mask { position: absolute; width: 1px; height: 1px; opacity: 0; 
 .annotate-size input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent), 0 1px 3px rgba(0, 0, 0, 0.28); }
 .annotate-size-preview { display: grid; place-items: center; flex: 0 0 16px; width: 16px; height: 16px; }
 .annotate-size-preview span { display: block; border-radius: 50%; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.25); }
+.annotate-size-preview span.is-mosaic {
+  width: 16px; height: 16px; border-radius: 3px;
+  background: repeating-conic-gradient(#7f848d 0 25%, #cfd3da 0 50%) 0 0 / calc(var(--mosaic-step, 3.5px) * 2) calc(var(--mosaic-step, 3.5px) * 2);
+}
 .annotate-stage {
   position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center;
   padding: 16px; overflow: hidden;
