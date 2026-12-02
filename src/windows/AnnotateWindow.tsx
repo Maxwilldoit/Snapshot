@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, Crop, Grid2x2, Highlighter, MousePointer2, PenLine, Redo2, Undo2 } from "lucide-react";
+import { Check, Crop, Highlighter, MousePointer2, PenLine, Redo2, Undo2 } from "lucide-react";
 import { localizeMessage, useI18n, useWindowTitle } from "../lib/i18n";
 import {
   COLORS,
@@ -104,6 +104,52 @@ function storeBrushStyle(brush: BrushTool, style: BrushStyle) {
   }
 }
 
+const MOSAIC_SIZE_STORAGE = "snapshot.annotate.mosaic";
+function loadMosaicSize(): Size {
+  try {
+    const raw = window.localStorage?.getItem(MOSAIC_SIZE_STORAGE);
+    if (!raw) return SIZE_DEFAULT;
+    return clampSize(Number(JSON.parse(raw)));
+  } catch {
+    return SIZE_DEFAULT;
+  }
+}
+function storeMosaicSize(size: Size) {
+  try {
+    window.localStorage?.setItem(MOSAIC_SIZE_STORAGE, JSON.stringify(size));
+  } catch {
+    // 存不了就只在这次窗口里生效
+  }
+}
+
+/** 马赛克图标：4×4 深浅交错像素格，一眼看出是打码本身 */
+function MosaicIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <defs>
+        <clipPath id="an-mosaic-clip">
+          <rect x="2" y="2" width="12" height="12" rx="2" />
+        </clipPath>
+      </defs>
+      <g clipPath="url(#an-mosaic-clip)">
+        {[0, 1, 2, 3].flatMap((row) =>
+          [0, 1, 2, 3].map((col) => (
+            <rect
+              key={`${row}-${col}`}
+              x={2 + col * 3}
+              y={2 + row * 3}
+              width="3"
+              height="3"
+              fill="currentColor"
+              fillOpacity={(row + col) % 2 === 0 ? 1 : 0.28}
+            />
+          )),
+        )}
+      </g>
+    </svg>
+  );
+}
+
 /**
  * 截后标注：选择、画笔、荧光笔、马赛克、裁剪。
  * - 画笔（默认黑色）与荧光笔（默认黄色）各自独立记忆颜色与粗细，点击工具唤起悬浮弹层；
@@ -150,9 +196,10 @@ export function AnnotateWindow() {
     pen: loadBrushStyle("pen"),
     highlight: loadBrushStyle("highlight"),
   }));
+  const [mosaicSize, setMosaicSize] = useState<Size>(loadMosaicSize);
   /** 拖粗细滑杆时实时改选中的对象，松手才记一步撤销 */
   const sizeBefore = useRef<Shape[] | null>(null);
-  /** 颜色/粗细弹层：只在画笔、荧光笔时出现，悬浮在工具下方，不占版面 */
+  /** 样式弹层：画笔/荧光笔调颜色和粗细，马赛克单独调粗细，悬浮在工具下方 */
   const [styleOpen, setStyleOpen] = useState(false);
   const [styleX, setStyleX] = useState<number | null>(null);
   const [done, setDone] = useState(false);
@@ -466,7 +513,7 @@ export function AnnotateWindow() {
     const id = nextId.current++;
     const shape: Shape =
       tool === "mosaic"
-        ? { id, type: "mosaic", size: SIZE_DEFAULT, x: point.x, y: point.y, w: 0, h: 0 }
+        ? { id, type: "mosaic", size: mosaicSize, x: point.x, y: point.y, w: 0, h: 0 }
         : { id, type: tool, ...brushStyles[tool], points: [point] };
     hoverRef.current = null;
     drag.current = { kind: "draw", id, before, anchor: point, pick: hit?.id ?? null };
@@ -678,6 +725,8 @@ export function AnnotateWindow() {
   }
 
   const activeBrush: BrushTool | null = tool === "pen" || tool === "highlight" ? tool : null;
+  const activeSizedTool: "pen" | "highlight" | "mosaic" | null =
+    tool === "pen" || tool === "highlight" || tool === "mosaic" ? tool : null;
 
   /** 颜色只更新当前这支笔（画笔或荧光笔）自己的记忆；若正好选中了同类笔迹，也同步改它 */
   function applyColor(value: string) {
@@ -692,17 +741,22 @@ export function AnnotateWindow() {
     commit(shapesRef.current, replace(shapesRef.current, { ...shape, color: value }));
   }
 
-  /** 粗细只更新当前这支笔自己的记忆；拖动滑杆时实时改到同类选中笔迹上，松手才记一步撤销 */
+  /** 粗细只更新当前工具（画笔/荧光笔/马赛克）各自的独立记忆；拖动滑杆时实时改到同类选中项上，松手才记一步撤销 */
   function applySize(value: number) {
-    if (busy || !activeBrush) return;
+    if (busy || !activeSizedTool) return;
     const next = clampSize(value);
-    setBrushStyles((current) => {
-      const updated = { ...current[activeBrush], size: next };
-      storeBrushStyle(activeBrush, updated);
-      return { ...current, [activeBrush]: updated };
-    });
+    if (activeSizedTool === "mosaic") {
+      setMosaicSize(next);
+      storeMosaicSize(next);
+    } else {
+      setBrushStyles((current) => {
+        const updated = { ...current[activeSizedTool], size: next };
+        storeBrushStyle(activeSizedTool, updated);
+        return { ...current, [activeSizedTool]: updated };
+      });
+    }
     const shape = shapeById(selectedRef.current);
-    if (!shape || shape.type !== activeBrush || shape.size === next) return;
+    if (!shape || shape.type !== activeSizedTool || shape.size === next) return;
     if (!sizeBefore.current) sizeBefore.current = shapesRef.current;
     setShapes(replace(shapesRef.current, { ...shape, size: next }));
   }
@@ -717,16 +771,17 @@ export function AnnotateWindow() {
     if (busy || drag.current || cropDrag.current) return;
     endSize();
     setTool(next);
-    if (fromClick && next === tool && (next === "pen" || next === "highlight")) {
+    const hasPop = next === "pen" || next === "highlight" || next === "mosaic";
+    if (fromClick && next === tool && hasPop) {
       setStyleOpen((open) => !open);
     } else {
-      setStyleOpen(next === "pen" || next === "highlight");
+      setStyleOpen(hasPop);
     }
     if (canvasRef.current) {
       canvasRef.current.style.cursor = next === "crop" ? "crosshair" : "";
       if (next === "crop") canvasRef.current.focus({ preventScroll: true });
     }
-    // 只有「选择」或与目标笔刷同类的选中项保留选中，避免画笔与荧光笔互相串改颜色
+    // 只有「选择」或与目标工具同类的选中项保留选中，避免不同工具互相串改参数
     if (next !== "select" && shapeById(selectedRef.current)?.type !== next) {
       select(null);
       if (hoverRef.current) {
@@ -874,7 +929,7 @@ export function AnnotateWindow() {
     const onDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (stylePopRef.current?.contains(target)) return;
-      if (target instanceof Element && target.closest("[data-tool='pen'], [data-tool='highlight']")) return;
+      if (target instanceof Element && target.closest("[data-tool='pen'], [data-tool='highlight'], [data-tool='mosaic']")) return;
       setStyleOpen(false);
     };
     window.addEventListener("pointerdown", onDown, true);
@@ -921,10 +976,18 @@ export function AnnotateWindow() {
   };
   const selectedShape = shapes.find((shape) => shape.id === selectedId);
   const editableStroke = activeBrush && selectedShape?.type === activeBrush ? selectedShape : null;
+  const editableSized = activeSizedTool && selectedShape?.type === activeSizedTool ? selectedShape : null;
   const shownColor = editableStroke ? editableStroke.color : activeBrush ? brushStyles[activeBrush].color : DEFAULT_PEN_COLOR;
-  const shownSize = editableStroke ? editableStroke.size : activeBrush ? brushStyles[activeBrush].size : SIZE_DEFAULT;
+  const shownSize = editableSized
+    ? editableSized.size
+    : activeSizedTool === "mosaic"
+      ? mosaicSize
+      : activeSizedTool
+        ? brushStyles[activeSizedTool].size
+        : SIZE_DEFAULT;
   /** 粗细预览点：跟着粗细线性变大，最细时也看得见 */
   const dot = (value: number, base: number, max: number) => Math.min(max, base + strokeWidth(value, 1));
+  const mosaicPreviewStep = `${(2.4 + (shownSize - SIZE_MIN) * 0.36).toFixed(2)}px`;
 
   return (
     <div ref={rootRef} className={`annotate-root${isMac ? " is-mac" : ""}${busy ? " is-busy" : ""}`}>
@@ -934,7 +997,7 @@ export function AnnotateWindow() {
           <span className="annotate-sep" aria-hidden="true" />
           {toolButton("pen", t("画笔"), <PenLine aria-hidden="true" />)}
           {toolButton("highlight", t("荧光笔"), <Highlighter aria-hidden="true" />)}
-          {toolButton("mosaic", t("马赛克"), <Grid2x2 aria-hidden="true" />)}
+          {toolButton("mosaic", t("马赛克"), <MosaicIcon />)}
           <span className="annotate-sep" aria-hidden="true" />
           {toolButton("crop", t("裁剪"), <Crop aria-hidden="true" />)}
         </div>
@@ -966,31 +1029,35 @@ export function AnnotateWindow() {
           </button>
         </div>
       </header>
-      {styleOpen && activeBrush && (
+      {styleOpen && activeSizedTool && (
         <div
           ref={stylePopRef}
           className="annotate-pop"
           role="dialog"
-          aria-label={t("颜色和粗细")}
+          aria-label={activeBrush ? t("颜色和粗细") : t("粗细")}
           style={{ left: styleX ?? undefined, visibility: styleX == null ? "hidden" : undefined }}
         >
-          <div className="annotate-swatches" role="radiogroup" aria-label={t("颜色")}>
-            {COLORS.map((value) => (
-              <button
-                key={value}
-                type="button"
-                role="radio"
-                aria-checked={shownColor === value}
-                aria-label={colorNames[value]}
-                title={colorNames[value]}
-                className={`annotate-swatch${shownColor === value ? " is-on" : ""}`}
-                style={{ background: value }}
-                disabled={locked}
-                onClick={() => applyColor(value)}
-              />
-            ))}
-          </div>
-          <span className="annotate-sep" aria-hidden="true" />
+          {activeBrush ? (
+            <>
+              <div className="annotate-swatches" role="radiogroup" aria-label={t("颜色")}>
+                {COLORS.map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={shownColor === value}
+                    aria-label={colorNames[value]}
+                    title={colorNames[value]}
+                    className={`annotate-swatch${shownColor === value ? " is-on" : ""}`}
+                    style={{ background: value }}
+                    disabled={locked}
+                    onClick={() => applyColor(value)}
+                  />
+                ))}
+              </div>
+              <span className="annotate-sep" aria-hidden="true" />
+            </>
+          ) : null}
           <div className="annotate-size">
             <input
               type="range"
@@ -1007,9 +1074,16 @@ export function AnnotateWindow() {
               onBlur={endSize}
             />
             <span className="annotate-size-preview" aria-hidden="true">
-              <span
-                style={{ width: dot(shownSize, 3, 16), height: dot(shownSize, 3, 16), background: shownColor }}
-              />
+              {activeBrush ? (
+                <span
+                  style={{ width: dot(shownSize, 3, 16), height: dot(shownSize, 3, 16), background: shownColor }}
+                />
+              ) : (
+                <span
+                  className="is-mosaic"
+                  style={{ "--mosaic-step": mosaicPreviewStep } as CSSProperties}
+                />
+              )}
             </span>
           </div>
         </div>
