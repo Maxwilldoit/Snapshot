@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, Circle, Crop, Highlighter, MousePointer2, MoveUpRight, PenLine, Redo2, Square, Type, Undo2 } from "lucide-react";
+import { Check, Crop, Grid2x2, Highlighter, MousePointer2, PenLine, Redo2, Undo2 } from "lucide-react";
 import { localizeMessage, useI18n, useWindowTitle } from "../lib/i18n";
 import {
   COLORS,
-  MOSAIC,
+  DEFAULT_HIGHLIGHT_COLOR,
+  DEFAULT_PEN_COLOR,
   SIZE_DEFAULT,
   SIZE_MAX,
   SIZE_MIN,
@@ -14,27 +15,21 @@ import {
   cropBounds,
   handleAt,
   isTooSmall,
-  lineHeight,
   moveShape,
-  nextStep,
   resizeShape,
-  snapAngle,
   squareFrom,
   strokeWidth,
-  supportsMosaic,
   topHit,
-  type DrawTool,
+  type BrushTool,
   type Handle,
   type Point,
   type Rect,
   type Shape,
   type Size,
-  type TextShape,
   type Tool,
   type Viewport,
 } from "../lib/annotate/model";
-import { renderScene, textFont, textMeasurer, isLightColor } from "../lib/annotate/render";
-import { fontSize } from "../lib/annotate/model";
+import { renderScene } from "../lib/annotate/render";
 
 /** 有标注时第一次按 Esc 只提示，这么久内再按一次才放弃并关闭 */
 const ESC_CONFIRM_MS = 2000;
@@ -43,7 +38,7 @@ const HISTORY_LIMIT = 100;
 const MOTION = { appear: 140, fade: 120, handles: 120, toast: 140 };
 /** 保存成功后，按钮打勾 + 提示停留这么久再收起窗口 */
 const DONE_MS = 450;
-/** 点中对象的容差、把手的抓取半径（屏幕像素）：细箭头、小把手也好抓 */
+/** 点中对象的容差、把手的抓取半径（屏幕像素） */
 const HIT_SLOP = 8;
 const HANDLE_REACH = 11;
 /** 拖拽小于这么多屏幕像素算误点，不留下对象 */
@@ -61,67 +56,64 @@ type Drag =
   | { kind: "draw"; id: number; before: Shape[]; anchor: Point; pick: number | null }
   | { kind: "move"; id: number; before: Shape[]; start: Point; origin: Shape; moved: boolean }
   | { kind: "resize"; id: number; before: Shape[]; handle: Handle; origin: Shape; moved: boolean };
-type Editing = { id: number; isNew: boolean; before: Shape[] };
 /** 标注始终用原图坐标；裁剪只收紧取景框，所以裁完还能接着裁、撤销一步退回上一个取景框 */
 type EditState = { shapes: Shape[]; view: Viewport };
 type AnnotationSession = { id: number; title: string; imageData: string };
 type Toast = { text: string; key: number; leaving: boolean };
+type BrushStyle = { color: string; size: Size };
 
-/** 工具栏从左到右的顺序：数字键 1–9 按这个顺序，字母键是同一组工具的助记别名 */
-const TOOL_ORDER: Tool[] = ["select", "arrow", "rect", "ellipse", "text", "step", "pen", "highlight", "crop"];
-const TOOL_LETTERS: Record<string, Tool> = { v: "select", a: "arrow", r: "rect", o: "ellipse", p: "pen", h: "highlight", t: "text", n: "step", c: "crop" };
+/** 工具栏从左到右的顺序：数字键 1–5 按这个顺序，字母键是同一组工具的助记别名 */
+const TOOL_ORDER: Tool[] = ["select", "pen", "highlight", "mosaic", "crop"];
+const TOOL_LETTERS: Record<string, Tool> = { v: "select", p: "pen", h: "highlight", m: "mosaic", c: "crop" };
 const letterOf = (tool: Tool) => Object.keys(TOOL_LETTERS).find((letter) => TOOL_LETTERS[letter] === tool)!.toUpperCase();
 /** 按物理键位认数字（数字行和小键盘都行），AZERTY 之类不按 ⇧ 也出数字的键盘照样能用 */
 const toolForKey = (event: KeyboardEvent): Tool | undefined => {
-  const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code ?? "")?.[1] ?? (/^[1-9]$/.test(event.key) ? event.key : undefined);
+  const digit = /^(?:Digit|Numpad)([1-5])$/.exec(event.code ?? "")?.[1] ?? (/^[1-5]$/.test(event.key) ? event.key : undefined);
   if (digit) return TOOL_ORDER[Number(digit) - 1];
   return TOOL_LETTERS[event.key.toLowerCase()];
 };
 
-/** 粗细记在本机，下次打开标注还是上次的粗细 */
-const SIZE_STORAGE = "snapshot.annotate.size";
-const loadSize = () => {
-  try {
-    const stored = window.localStorage?.getItem(SIZE_STORAGE);
-    return stored == null ? SIZE_DEFAULT : clampSize(Number(stored));
-  } catch {
-    return SIZE_DEFAULT;
-  }
+/** 画笔与荧光笔各自独立记忆颜色和粗细（画笔默认黑色，荧光笔默认黄色） */
+const STYLE_STORAGE: Record<BrushTool, string> = {
+  pen: "snapshot.annotate.pen",
+  highlight: "snapshot.annotate.highlight",
 };
-const storeSize = (value: number) => {
+const DEFAULT_STYLE: Record<BrushTool, BrushStyle> = {
+  pen: { color: DEFAULT_PEN_COLOR, size: SIZE_DEFAULT },
+  highlight: { color: DEFAULT_HIGHLIGHT_COLOR, size: SIZE_DEFAULT },
+};
+function loadBrushStyle(brush: BrushTool): BrushStyle {
+  const fallback = DEFAULT_STYLE[brush];
   try {
-    window.localStorage?.setItem(SIZE_STORAGE, String(value));
+    const raw = window.localStorage?.getItem(STYLE_STORAGE[brush]);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<BrushStyle>;
+    const color = typeof parsed.color === "string" && (COLORS as readonly string[]).includes(parsed.color)
+      ? parsed.color
+      : fallback.color;
+    return { color, size: clampSize(Number(parsed.size)) };
+  } catch {
+    return fallback;
+  }
+}
+function storeBrushStyle(brush: BrushTool, style: BrushStyle) {
+  try {
+    window.localStorage?.setItem(STYLE_STORAGE[brush], JSON.stringify(style));
   } catch {
     // 存不了就只在这次窗口里生效
   }
-};
-
-function StepIcon() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" className="an-glyph">
-      <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
-      <path d="M7 5.6 8.4 4.8v6.4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
 }
 
 /**
- * 截后标注：箭头、方框、椭圆、画笔、荧光笔、文字、编号。马赛克是颜色里的一格：
- * 选中它时，方框/椭圆打码整块，画笔/荧光笔沿笔迹打码；箭头、文字、编号照旧用上一次的真颜色。
- *
- * 只有一条规则：**拖 = 画，点 = 选**。
- * - 画图工具按下就画新的一笔，哪怕起点压在别的标注上（从箭头尖再拉一支、在方框边上再框一个都行）；
- *   只点一下不拖，才选中下面那个标注。选中后，它的把手和本身可以直接拖着改。
- * - 画完不自动选中：下一笔不会误拖到上一笔，颜色粗细也只管下一笔。
- * - 「选择」工具（V）只选不画。文字、编号是点一下就放的工具；文字工具点在文字上是改字。
- * - 正在打字时键盘全归输入框：单键工具、Delete、方向键、⌘Z、⌘C 都按文字编辑来；Esc / 回车收起输入框并保留文字。
- * 关闭用窗口自己的关闭键（或 Esc / ⌘W），工具栏里不重复一个「关闭」。
+ * 截后标注：选择、画笔、荧光笔、马赛克、裁剪。
+ * - 画笔（默认黑色）与荧光笔（默认黄色）各自独立记忆颜色与粗细，点击工具唤起悬浮弹层；
+ * - 马赛克是独立工具（M / 4），直接拉框打码，不与笔刷颜色混杂；
+ * - 遵循「拖 = 画，点 = 选」：按下拖出新的一笔/马赛克块，只点一下则选中下面的标注。
  */
 export function AnnotateWindow() {
   const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const textRef = useRef<HTMLTextAreaElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stylePopRef = useRef<HTMLDivElement | null>(null);
   const original = useRef<HTMLImageElement | null>(null);
@@ -138,7 +130,7 @@ export function AnnotateWindow() {
   const toolsRef = useRef<HTMLDivElement | null>(null);
   // 只在屏幕上的动效状态：放在 ref 里，由逐帧绘制读取，不触发 React 重渲染
   const hoverRef = useRef<number | null>(null);
-  const appearRef = useRef(new Map<number, { start: number; pop: boolean }>());
+  const appearRef = useRef(new Map<number, { start: number }>());
   const ghostsRef = useRef<Array<{ shape: Shape; index: number; start: number }>>([]);
   const selectionAnim = useRef<{ id: number; start: number } | null>(null);
   const frameRef = useRef(0);
@@ -149,18 +141,15 @@ export function AnnotateWindow() {
   const shapesRef = useRef<Shape[]>([]);
   const [selectedId, setSelectedState] = useState<number | null>(null);
   const selectedRef = useRef<number | null>(null);
-  const [editing, setEditingState] = useState<Editing | null>(null);
-  const editingRef = useRef<Editing | null>(null);
-  const [draft, setDraft] = useState("");
   const [historyTick, setHistoryTick] = useState(0);
   const [ready, setReady] = useState(false);
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
   const [display, setDisplay] = useState<{ width: number; height: number } | null>(null);
-  const [tool, setTool] = useState<Tool>("arrow");
-  /** 当前颜色，可能是马赛克；`lastColor` 是最近一次选的真颜色，给不能打码的工具用 */
-  const [color, setColor] = useState<string>(COLORS[0]);
-  const [lastColor, setLastColor] = useState<string>(COLORS[0]);
-  const [size, setSize] = useState<Size>(loadSize);
+  const [tool, setTool] = useState<Tool>("pen");
+  const [brushStyles, setBrushStyles] = useState<Record<BrushTool, BrushStyle>>(() => ({
+    pen: loadBrushStyle("pen"),
+    highlight: loadBrushStyle("highlight"),
+  }));
   /** 拖粗细滑杆时实时改选中的对象，松手才记一步撤销 */
   const sizeBefore = useRef<Shape[] | null>(null);
   /** 颜色/粗细弹层：只在画笔、荧光笔时出现，悬浮在工具下方，不占版面 */
@@ -168,7 +157,6 @@ export function AnnotateWindow() {
   const [styleX, setStyleX] = useState<number | null>(null);
   const [done, setDone] = useState(false);
   const [title, setTitle] = useState("");
-  // 工具栏放工具，来源应用名写进窗口标题（调度中心、窗口菜单里看得到）
   useWindowTitle(title ? t("标注 · {app}", { app: title }) : t("标注截图"));
   const [toast, setToast] = useState<Toast | null>(null);
   const [busy, setBusy] = useState(false);
@@ -195,10 +183,6 @@ export function AnnotateWindow() {
     selectedRef.current = id;
     setSelectedState(id);
   };
-  const setEditing = (next: Editing | null) => {
-    editingRef.current = next;
-    setEditingState(next);
-  };
   /** 被删掉的淡出，被恢复的淡入：只做视觉，状态立即生效，连按撤销也不会被拖慢 */
   const animateDiff = (before: Shape[], after: Shape[]) => {
     if (reducedMotion()) return;
@@ -209,7 +193,7 @@ export function AnnotateWindow() {
       if (!kept.has(shape.id)) ghostsRef.current.push({ shape, index, start: now });
     });
     ghostsRef.current = ghostsRef.current.slice(-40);
-    for (const shape of after) if (!had.has(shape.id)) appearRef.current.set(shape.id, { start: now, pop: false });
+    for (const shape of after) if (!had.has(shape.id)) appearRef.current.set(shape.id, { start: now });
   };
 
   /** 一步可撤销的编辑：记下编辑前的样子，新的编辑让重做失效 */
@@ -244,8 +228,7 @@ export function AnnotateWindow() {
     setShapesState([]);
     selectedRef.current = null;
     setSelectedState(null);
-    editingRef.current = null;
-    setEditingState(null);
+    setStyleOpen(false);
     setDone(false);
     setBusy(false);
     hoverRef.current = null;
@@ -269,7 +252,7 @@ export function AnnotateWindow() {
         if (!canvas) return;
         canvas.width = img.naturalWidth;
         canvas.height = img.naturalHeight;
-        // 截图是按屏幕像素密度拍的：粗细、字号按逻辑点换算，Retina 上看起来和普通屏一样大
+        // 截图是按屏幕像素密度拍的：粗细按逻辑点换算，Retina 上看起来和普通屏一样大
         ratioRef.current = Math.max(1, window.devicePixelRatio || 1);
         original.current = img;
         view.current = { x: 0, y: 0, width: img.naturalWidth, height: img.naturalHeight };
@@ -337,11 +320,6 @@ export function AnnotateWindow() {
     return width > 0 ? canvas.width / width : 1;
   };
 
-  const measure = () => {
-    const ctx = canvasRef.current?.getContext("2d");
-    return ctx && typeof ctx.measureText === "function" ? textMeasurer(ctx, ratioRef.current) : undefined;
-  };
-
   // 逐帧绘制：读 ref 里的最新对象，拖拽时不经过 React，一帧最多画一次；有动效时继续下一帧
   const paint = () => {
     frameRef.current = 0;
@@ -358,7 +336,6 @@ export function AnnotateWindow() {
       return value;
     };
     const alpha = new Map<number, number>();
-    const scale = new Map<number, number>();
     for (const [id, item] of appearRef.current) {
       const value = progress(item.start, MOTION.appear);
       if (value >= 1) {
@@ -366,7 +343,6 @@ export function AnnotateWindow() {
         continue;
       }
       alpha.set(id, easeOut(value));
-      if (item.pop) scale.set(id, 0.6 + 0.4 * easeOut(value));
     }
     const ghosts = ghostsRef.current
       .map((ghost) => ({ ...ghost, value: progress(ghost.start, MOTION.fade) }))
@@ -384,11 +360,9 @@ export function AnnotateWindow() {
       shapes: shapesRef.current,
       ratio: ratioRef.current,
       selectedId,
-      hiddenId: editingRef.current?.id ?? null,
       pixelsPerScreenPixel: screenScale(),
       hoverId: drag.current ? null : hoverRef.current,
       alpha,
-      scale,
       ghosts: ghosts.map((ghost) => ({ shape: ghost.shape, index: ghost.index, alpha: 1 - easeOut(ghost.value) })),
       selectionProgress,
     });
@@ -425,7 +399,7 @@ export function AnnotateWindow() {
   // 对象、选中或尺寸变化时重画
   useEffect(() => {
     if (ready) schedule();
-  }, [shapes, selectedId, editing, ready, display]);
+  }, [shapes, selectedId, ready, display]);
 
   function canvasPoint(event: React.PointerEvent<HTMLCanvasElement> | React.MouseEvent<HTMLCanvasElement>) {
     const canvas = canvasRef.current!;
@@ -444,46 +418,11 @@ export function AnnotateWindow() {
 
   /** 把手的抓取半径：一般 11px；对象很小时收窄，免得想拖边线移动却抓到了角 */
   const handleReach = (shape: Shape, unit: number) => {
-    const size =
-      shape.type === "arrow" ? Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1)
-      : "w" in shape ? Math.min(shape.w, shape.h)
-      : Infinity;
+    const size = shape.type === "mosaic" ? Math.min(shape.w, shape.h) : Infinity;
     return Math.min(HANDLE_REACH * unit, Math.max(6 * unit, size * 0.4));
   };
   const shapeById = (id: number | null) => (id == null ? null : shapesRef.current.find((shape) => shape.id === id) ?? null);
   const replace = (list: Shape[], next: Shape) => list.map((shape) => (shape.id === next.id ? next : shape));
-
-  // ---------- 文字 ----------
-
-  function startEditing(shape: TextShape, isNew: boolean, before: Shape[]) {
-    setEditing({ id: shape.id, isNew, before });
-    setDraft(shape.text);
-    select(shape.id);
-  }
-
-  /** 回车或点别处：把输入框里的字落成对象；清空了就删掉这个文字 */
-  function commitText(): Shape[] {
-    const current = editingRef.current;
-    if (!current) return shapesRef.current;
-    setEditing(null);
-    const text = (textRef.current?.value ?? draft).replace(/\s+$/, "");
-    const shape = shapeById(current.id) as TextShape | null;
-    let next: Shape[];
-    if (!shape || !text.trim()) {
-      next = shapesRef.current.filter((item) => item.id !== current.id);
-      select(null);
-    } else {
-      next = replace(shapesRef.current, { ...shape, text });
-    }
-    const previous = current.before.find((item) => item.id === current.id);
-    const unchanged = !current.isNew && shape && JSON.stringify(previous) === JSON.stringify({ ...shape, text });
-    // 新建的文字没打字就点走了：等于没发生过，不占一步撤销
-    if (unchanged || (current.isNew && (!shape || !text.trim()))) setShapes(current.before);
-    else commit(current.before, next);
-    // 和其他工具一样：落好就不留选中
-    select(null);
-    return shapesRef.current;
-  }
 
   // ---------- 指针 ----------
 
@@ -492,10 +431,6 @@ export function AnnotateWindow() {
     setStyleOpen(false);
     endSize();
     escArmedAt.current = 0;
-    if (editingRef.current) {
-      commitText();
-      return;
-    }
     const point = canvasPoint(event);
     const unit = screenScale();
     const ratio = ratioRef.current;
@@ -517,7 +452,7 @@ export function AnnotateWindow() {
       drag.current = { kind: "resize", id: selected.id, before, handle, origin: selected, moved: false };
       return;
     }
-    const hit = topHit(before, point, HIT_SLOP * unit, ratio, measure());
+    const hit = topHit(before, point, HIT_SLOP * unit, ratio);
     if (selected && hit?.id === selected.id) {
       drag.current = { kind: "move", id: selected.id, before, start: point, origin: selected, moved: false };
       return;
@@ -529,29 +464,10 @@ export function AnnotateWindow() {
     }
     select(null);
     const id = nextId.current++;
-    const base = { id, color: colorFor(tool), size };
-    if (tool === "text") {
-      // 不让这次按下的默认行为（mousedown 把焦点挪到 body）把刚弹出的输入框失焦收掉
-      event.preventDefault();
-      if (hit?.type === "text") {
-        startEditing(hit, false, before);
-        return;
-      }
-      const shape: TextShape = { ...base, type: "text", x: point.x, y: point.y - lineHeight(size, ratio) / 2, text: "" };
-      setShapes([...before, shape]);
-      startEditing(shape, true, before);
-      return;
-    }
-    if (tool === "step") {
-      if (!reducedMotion()) appearRef.current.set(id, { start: performance.now(), pop: true });
-      commit(before, [...before, { ...base, type: "step", x: point.x, y: point.y, n: nextStep(before) }]);
-      return;
-    }
-    const drawTool = tool as Exclude<DrawTool, "text" | "step">;
     const shape: Shape =
-      drawTool === "arrow" ? { ...base, type: "arrow", x1: point.x, y1: point.y, x2: point.x, y2: point.y }
-      : drawTool === "pen" || drawTool === "highlight" ? { ...base, type: drawTool, points: [point] }
-      : { ...base, type: drawTool, x: point.x, y: point.y, w: 0, h: 0 };
+      tool === "mosaic"
+        ? { id, type: "mosaic", size: SIZE_DEFAULT, x: point.x, y: point.y, w: 0, h: 0 }
+        : { id, type: tool, ...brushStyles[tool], points: [point] };
     hoverRef.current = null;
     drag.current = { kind: "draw", id, before, anchor: point, pick: hit?.id ?? null };
     setLive([...before, shape]);
@@ -567,7 +483,7 @@ export function AnnotateWindow() {
     const unit = screenScale();
     const selected = shapeById(selectedRef.current);
     const handle = selected ? handleAt(selected, point, handleReach(selected, unit)) : null;
-    const hit = handle ? null : topHit(shapesRef.current, point, HIT_SLOP * unit, ratioRef.current, measure());
+    const hit = handle ? null : topHit(shapesRef.current, point, HIT_SLOP * unit, ratioRef.current);
     // 画图工具下按下去是画，不是选：只有「选择」工具才给悬停细框，免得看着像要被拖走
     const onSelected = hit != null && hit.id === selected?.id;
     const hoverId = tool === "select" ? hit?.id ?? null : null;
@@ -580,7 +496,6 @@ export function AnnotateWindow() {
       : handle === "ne" || handle === "sw" ? "nesw-resize"
       : handle || onSelected ? "move"
       : tool === "select" ? (hit ? "move" : "default")
-      : tool === "text" ? "text"
       : "crosshair";
   }
 
@@ -601,17 +516,22 @@ export function AnnotateWindow() {
     if (!shape) return;
     if (current.kind === "draw") {
       let next: Shape = shape;
-      if (shape.type === "arrow") {
-        const end = event.shiftKey ? snapAngle(current.anchor, point) : point;
-        next = { ...shape, x2: end.x, y2: end.y };
-      } else if (shape.type === "pen" || shape.type === "highlight") {
+      if (shape.type === "mosaic") {
+        const end = event.shiftKey ? squareFrom(current.anchor, point) : point;
+        next = {
+          ...shape,
+          x: Math.min(current.anchor.x, end.x),
+          y: Math.min(current.anchor.y, end.y),
+          w: Math.abs(end.x - current.anchor.x),
+          h: Math.abs(end.y - current.anchor.y),
+        };
+      } else {
         // 快速划动时一帧里会合并好几个点，全取上，线条不会变成折线
         const native = event.nativeEvent as PointerEvent;
-        const extra = typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents().map((item) => canvasPoint(item as unknown as React.PointerEvent<HTMLCanvasElement>)) : [];
+        const extra = typeof native.getCoalescedEvents === "function"
+          ? native.getCoalescedEvents().map((item) => canvasPoint(item as unknown as React.PointerEvent<HTMLCanvasElement>))
+          : [];
         next = { ...shape, points: [...shape.points, ...(extra.length ? extra : [point])] };
-      } else if (shape.type === "rect" || shape.type === "ellipse") {
-        const end = event.shiftKey ? squareFrom(current.anchor, point) : point;
-        next = { ...shape, x: Math.min(current.anchor.x, end.x), y: Math.min(current.anchor.y, end.y), w: Math.abs(end.x - current.anchor.x), h: Math.abs(end.y - current.anchor.y) };
       }
       setLive(replace(shapesRef.current, next));
     } else if (current.kind === "move") {
@@ -702,17 +622,10 @@ export function AnnotateWindow() {
     schedule();
   }
 
-  function onDoubleClick(event: React.MouseEvent<HTMLCanvasElement>) {
-    if (!ready || busy || tool === "crop") return;
-    const hit = topHit(shapesRef.current, canvasPoint(event), HIT_SLOP * screenScale(), ratioRef.current, measure());
-    if (hit?.type === "text") startEditing(hit, false, shapesRef.current);
-  }
-
   // ---------- 编辑命令 ----------
 
   function undo() {
     endSize();
-    if (editingRef.current) commitText();
     if (!ready || busy || drag.current || cropDrag.current || !past.current.length) return;
     const previous = past.current[past.current.length - 1];
     past.current = past.current.slice(0, -1);
@@ -726,7 +639,6 @@ export function AnnotateWindow() {
 
   function redo() {
     endSize();
-    if (editingRef.current) commitText();
     if (!ready || busy || drag.current || cropDrag.current || !future.current.length) return;
     const next = future.current[future.current.length - 1];
     future.current = future.current.slice(0, -1);
@@ -765,53 +677,57 @@ export function AnnotateWindow() {
     commit(shapesRef.current, replace(shapesRef.current, moveShape(shape, dx, dy)));
   }
 
-  /** 这个工具下一笔用的颜色：马赛克只给能打码的工具，其余用最近的真颜色 */
-  function colorFor(kind: Tool | Shape["type"]) {
-    return color === MOSAIC && !supportsMosaic(kind) ? lastColor : color;
-  }
+  const activeBrush: BrushTool | null = tool === "pen" || tool === "highlight" ? tool : null;
 
-  /** 颜色：用于下一笔，也立即改到选中的那个（选中的不能打码时，马赛克那格是灰的） */
+  /** 颜色只更新当前这支笔（画笔或荧光笔）自己的记忆；若正好选中了同类笔迹，也同步改它 */
   function applyColor(value: string) {
-    if (busy) return;
+    if (busy || !activeBrush) return;
+    setBrushStyles((current) => {
+      const updated = { ...current[activeBrush], color: value };
+      storeBrushStyle(activeBrush, updated);
+      return { ...current, [activeBrush]: updated };
+    });
     const shape = shapeById(selectedRef.current);
-    if (value === MOSAIC && !(shape ? supportsMosaic(shape.type) : supportsMosaic(tool) || tool === "select")) return;
-    setColor(value);
-    if (value !== MOSAIC) setLastColor(value);
-    if (!shape || shape.color === value) return;
-    const next = { ...shape, color: value } as Shape;
-    if (editingRef.current?.id === shape.id) setShapes(replace(shapesRef.current, next));
-    else commit(shapesRef.current, replace(shapesRef.current, next));
+    if (!shape || shape.type !== activeBrush || shape.color === value) return;
+    commit(shapesRef.current, replace(shapesRef.current, { ...shape, color: value }));
   }
 
-  /** 粗细：拖动时实时改到选中的那个，一次拖动只占一步撤销（见 endSize） */
+  /** 粗细只更新当前这支笔自己的记忆；拖动滑杆时实时改到同类选中笔迹上，松手才记一步撤销 */
   function applySize(value: number) {
-    if (busy) return;
+    if (busy || !activeBrush) return;
     const next = clampSize(value);
-    setSize(next);
-    storeSize(next);
+    setBrushStyles((current) => {
+      const updated = { ...current[activeBrush], size: next };
+      storeBrushStyle(activeBrush, updated);
+      return { ...current, [activeBrush]: updated };
+    });
     const shape = shapeById(selectedRef.current);
-    if (!shape || shape.size === next) return;
-    if (editingRef.current?.id !== shape.id && !sizeBefore.current) sizeBefore.current = shapesRef.current;
-    setShapes(replace(shapesRef.current, { ...shape, size: next } as Shape));
+    if (!shape || shape.type !== activeBrush || shape.size === next) return;
+    if (!sizeBefore.current) sizeBefore.current = shapesRef.current;
+    setShapes(replace(shapesRef.current, { ...shape, size: next }));
   }
+
   function endSize() {
     const before = sizeBefore.current;
     sizeBefore.current = null;
     if (before && before !== shapesRef.current) commit(before, shapesRef.current);
   }
 
-  function chooseTool(next: Tool) {
+  function chooseTool(next: Tool, fromClick = false) {
     if (busy || drag.current || cropDrag.current) return;
-    if (editingRef.current) commitText();
     endSize();
     setTool(next);
-    setStyleOpen(next === "pen" || next === "highlight");
+    if (fromClick && next === tool && (next === "pen" || next === "highlight")) {
+      setStyleOpen((open) => !open);
+    } else {
+      setStyleOpen(next === "pen" || next === "highlight");
+    }
     if (canvasRef.current) {
       canvasRef.current.style.cursor = next === "crop" ? "crosshair" : "";
       if (next === "crop") canvasRef.current.focus({ preventScroll: true });
     }
-    // 画笔/荧光笔带着弹层来：留着选中，弹层里改颜色/粗细直接落到选中的那个上
-    if (next !== "select" && next !== "pen" && next !== "highlight") {
+    // 只有「选择」或与目标笔刷同类的选中项保留选中，避免画笔与荧光笔互相串改颜色
+    if (next !== "select" && shapeById(selectedRef.current)?.type !== next) {
       select(null);
       if (hoverRef.current) {
         hoverRef.current = null;
@@ -827,7 +743,7 @@ export function AnnotateWindow() {
     const canvas = canvasRef.current;
     const frame = view.current;
     if (!canvas || !ready || !original.current || !frame) throw new Error(t("截图尚未加载完成"));
-    const list = editingRef.current ? commitText() : shapesRef.current;
+    const list = shapesRef.current;
     const output = document.createElement("canvas");
     output.width = canvas.width;
     output.height = canvas.height;
@@ -906,15 +822,6 @@ export function AnnotateWindow() {
     if (event.isComposing) return;
     const command = isMac ? event.metaKey : event.ctrlKey;
     const key = event.key.toLowerCase();
-    // 正在打字：只有存/关窗口这几个整窗命令穿过来，其余（⌘Z、Delete、方向键、单键）都归输入框
-    if (event.target instanceof HTMLTextAreaElement) {
-      if (command && (key === "s" || key === "w")) {
-        event.preventDefault();
-        if (key === "w") void close();
-        else void finish();
-      }
-      return;
-    }
     // 粗细滑杆有焦点时，方向键、Home/End 归滑杆
     if (event.target instanceof HTMLInputElement && /^(Arrow|Home$|End$|Page)/.test(event.key)) return;
     const step = (event.shiftKey ? 10 : 1) * ratioRef.current;
@@ -945,13 +852,6 @@ export function AnnotateWindow() {
     } else if (event.key.startsWith("Arrow") && selectedRef.current != null) {
       event.preventDefault();
       nudge(event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0, event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0);
-    } else if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
-      // 回车只用来改选中的文字；保存用 ⌘S 或「保存」按钮，免得画完顺手一按就把窗口收了
-      const selected = shapeById(selectedRef.current);
-      if (selected?.type === "text") {
-        event.preventDefault();
-        startEditing(selected, false, shapesRef.current);
-      }
     } else if (!event.shiftKey && toolForKey(event)) {
       event.preventDefault();
       chooseTool(toolForKey(event)!);
@@ -968,7 +868,7 @@ export function AnnotateWindow() {
     if (!styleOpen) endSize();
   }, [styleOpen]);
 
-  // 点到弹层外面就收起（工具按钮自己的点击不算外面，不然切画笔/荧光笔会先收再开）
+  // 点到弹层外面就收起（工具按钮自己的点击由 chooseTool 处理，不在这里重复拦截）
   useEffect(() => {
     if (!styleOpen) return;
     const onDown = (event: PointerEvent) => {
@@ -999,69 +899,6 @@ export function AnnotateWindow() {
     return () => window.removeEventListener("resize", place);
   }, [styleOpen, tool, ready]);
 
-  // 输入框一出现就拿到焦点（等这次按下的默认行为过去，不然焦点会被画布抢走）
-  const editingId = editing?.id ?? null;
-  useLayoutEffect(() => {
-    if (editingId == null) return;
-    const focus = () => {
-      const area = textRef.current;
-      if (!area || document.activeElement === area) return;
-      area.focus();
-      area.setSelectionRange(area.value.length, area.value.length);
-    };
-    focus();
-    const timer = window.setTimeout(focus, 0);
-    return () => window.clearTimeout(timer);
-  }, [editingId]);
-
-  // 输入框跟着字变宽变高
-  const editingShape = editing ? (shapes.find((shape) => shape.id === editing.id) as TextShape | undefined) : undefined;
-  useLayoutEffect(() => {
-    const area = textRef.current;
-    if (!area) return;
-    area.style.width = "1px";
-    area.style.height = "1px";
-    area.style.width = `${area.scrollWidth + 4}px`;
-    area.style.height = `${area.scrollHeight}px`;
-  }, [draft, editingShape?.size, display]);
-
-  function textEditor() {
-    const canvas = canvasRef.current;
-    if (!editingShape || !canvas) return null;
-    const unit = screenScale();
-    const ratio = ratioRef.current;
-    const font = fontSize(editingShape.size, ratio) / unit;
-    const light = isLightColor(editingShape.color);
-    return (
-      <textarea
-        ref={textRef}
-        className={`annotate-text${light ? " is-light" : ""}`}
-        aria-label={t("文字")}
-        value={draft}
-        rows={1}
-        wrap="off"
-        spellCheck={false}
-        style={{
-          left: canvas.offsetLeft + (editingShape.x - (view.current?.x ?? 0)) / unit,
-          top: canvas.offsetTop + (editingShape.y - (view.current?.y ?? 0)) / unit,
-          font: textFont(editingShape, ratio).replace(/[\d.]+px/, `${font}px`),
-          lineHeight: `${lineHeight(editingShape.size, ratio) / unit}px`,
-          color: editingShape.color,
-        }}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => commitText()}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          // 回车落字（⇧回车换行）；Esc 也只是收起输入框，打好的字留着
-          if ((event.key === "Enter" && !event.shiftKey) || event.key === "Escape") {
-            event.preventDefault();
-            commitText();
-          }
-        }}
-      />
-    );
-  }
-
   // 导出和「已保存」确认这一小会儿只拦操作（各命令自己看 busy），不把整条工具栏变灰，免得闪一下
   const locked = !ready;
   void historyTick;
@@ -1074,7 +911,7 @@ export function AnnotateWindow() {
       title={`${label}  ${TOOL_ORDER.indexOf(value) + 1} / ${letterOf(value)}`}
       aria-pressed={tool === value}
       disabled={locked}
-      onClick={() => chooseTool(value)}
+      onClick={() => chooseTool(value, true)}
     >
       {icon}
     </button>
@@ -1083,14 +920,11 @@ export function AnnotateWindow() {
     "#ff3b30": t("红色"), "#ffcc00": t("黄色"), "#34c759": t("绿色"), "#007aff": t("蓝色"), "#1d1d1f": t("黑色"), "#ffffff": t("白色"),
   };
   const selectedShape = shapes.find((shape) => shape.id === selectedId);
-  // 弹层和工具栏那一格都显示「这一下会用什么」：选中的就看它，没选中就看当前工具
-  const target: Tool | Shape["type"] = selectedShape?.type ?? tool;
-  const shownColor = selectedShape?.color ?? colorFor(tool);
-  const shownSize = selectedShape?.size ?? size;
-  const mosaicAllowed = supportsMosaic(target) || target === "select";
+  const editableStroke = activeBrush && selectedShape?.type === activeBrush ? selectedShape : null;
+  const shownColor = editableStroke ? editableStroke.color : activeBrush ? brushStyles[activeBrush].color : DEFAULT_PEN_COLOR;
+  const shownSize = editableStroke ? editableStroke.size : activeBrush ? brushStyles[activeBrush].size : SIZE_DEFAULT;
   /** 粗细预览点：跟着粗细线性变大，最细时也看得见 */
   const dot = (value: number, base: number, max: number) => Math.min(max, base + strokeWidth(value, 1));
-  const swatchFill = (value: string) => (value === MOSAIC ? undefined : value);
 
   return (
     <div ref={rootRef} className={`annotate-root${isMac ? " is-mac" : ""}${busy ? " is-busy" : ""}`}>
@@ -1098,14 +932,9 @@ export function AnnotateWindow() {
         <div className="annotate-group is-tools" role="group" aria-label={t("标注工具")} ref={toolsRef}>
           {toolButton("select", t("选择"), <MousePointer2 aria-hidden="true" />)}
           <span className="annotate-sep" aria-hidden="true" />
-          {toolButton("arrow", t("箭头"), <MoveUpRight aria-hidden="true" />)}
-          {toolButton("rect", t("矩形"), <Square aria-hidden="true" />)}
-          {toolButton("ellipse", t("椭圆"), <Circle aria-hidden="true" />)}
-          {toolButton("text", t("文字"), <Type aria-hidden="true" />)}
-          {toolButton("step", t("编号"), <StepIcon />)}
-          <span className="annotate-sep" aria-hidden="true" />
           {toolButton("pen", t("画笔"), <PenLine aria-hidden="true" />)}
           {toolButton("highlight", t("荧光笔"), <Highlighter aria-hidden="true" />)}
+          {toolButton("mosaic", t("马赛克"), <Grid2x2 aria-hidden="true" />)}
           <span className="annotate-sep" aria-hidden="true" />
           {toolButton("crop", t("裁剪"), <Crop aria-hidden="true" />)}
         </div>
@@ -1137,7 +966,7 @@ export function AnnotateWindow() {
           </button>
         </div>
       </header>
-      {styleOpen && (tool === "pen" || tool === "highlight") && (
+      {styleOpen && activeBrush && (
         <div
           ref={stylePopRef}
           className="annotate-pop"
@@ -1160,17 +989,6 @@ export function AnnotateWindow() {
                 onClick={() => applyColor(value)}
               />
             ))}
-            <button
-              type="button"
-              role="radio"
-              aria-checked={shownColor === MOSAIC}
-              aria-label={t("马赛克")}
-              title={mosaicAllowed ? t("马赛克") : t("马赛克只能用于矩形、椭圆、画笔和荧光笔")}
-              aria-disabled={!mosaicAllowed}
-              className={`annotate-swatch is-mosaic${shownColor === MOSAIC ? " is-on" : ""}`}
-              disabled={locked}
-              onClick={() => applyColor(MOSAIC)}
-            />
           </div>
           <span className="annotate-sep" aria-hidden="true" />
           <div className="annotate-size">
@@ -1190,8 +1008,7 @@ export function AnnotateWindow() {
             />
             <span className="annotate-size-preview" aria-hidden="true">
               <span
-                className={shownColor === MOSAIC ? "is-mosaic" : undefined}
-                style={{ width: dot(shownSize, 3, 16), height: dot(shownSize, 3, 16), background: swatchFill(shownColor) }}
+                style={{ width: dot(shownSize, 3, 16), height: dot(shownSize, 3, 16), background: shownColor }}
               />
             </span>
           </div>
@@ -1210,7 +1027,6 @@ export function AnnotateWindow() {
           onPointerUp={onPointerUp}
           onPointerCancel={cancelDrag}
           onPointerLeave={onPointerLeave}
-          onDoubleClick={onDoubleClick}
           onContextMenu={(event) => event.preventDefault()}
         />
         {tool === "crop" && (
@@ -1218,7 +1034,6 @@ export function AnnotateWindow() {
             {t("松开即裁剪，可继续裁剪剩下的画面；方向键调整右下角，Shift 加方向键调整左上角。")}
           </p>
         )}
-        {textEditor()}
         {toast ? (
           <div key={toast.key} className={`annotate-status${toast.leaving ? " is-leaving" : ""}`} role="status">
             {toast.text}
