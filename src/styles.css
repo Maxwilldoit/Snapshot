@@ -306,14 +306,6 @@ video.pet-alpha-mask { position: absolute; width: 1px; height: 1px; opacity: 0; 
 }
 .annotate-root.is-mac .annotate-toolbar { padding-left: 84px; }
 .annotate-group { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
-/* 选中工具的底色是一块滑块，切换时滑过去（160ms），不是逐个按钮闪 */
-.annotate-group.is-tools { position: relative; }
-.annotate-group.is-tools > .an-btn { position: relative; z-index: 1; }
-.annotate-pill {
-  position: absolute; top: 50%; left: 0; z-index: 0; height: 26px; margin-top: -13px; border-radius: 6px;
-  background: var(--fill2); pointer-events: none;
-}
-.annotate-pill.is-moving { transition: transform 160ms cubic-bezier(0.25, 0.8, 0.3, 1), width 160ms cubic-bezier(0.25, 0.8, 0.3, 1); }
 .annotate-group.is-actions { gap: 4px; }
 .annotate-group .annotate-sep { margin: 0 4px; }
 .annotate-sep { flex: 0 0 auto; width: 0.5px; height: 18px; margin: 0 6px; background: var(--sep); }
@@ -332,9 +324,10 @@ video.pet-alpha-mask { position: absolute; width: 1px; height: 1px; opacity: 0; 
 .an-btn.is-icon { width: 30px; padding: 0; }
 .an-btn svg { width: 16px; height: 16px; stroke-width: 1.6; }
 .an-btn svg.an-glyph { stroke-width: initial; }
-.an-btn.is-on { background: var(--fill2); color: var(--accent); }
-/* 有滑块时选中按钮自己不再铺底色，悬停也不叠一层 */
-.annotate-group.is-tools > .an-btn.is-on, .annotate-group.is-tools > .an-btn.is-on:hover:not(:disabled) { background: none; }
+/* 选中态只保留图标着色，不加背景底色或阴影 */
+.an-btn.is-on,
+.an-btn.is-on:hover:not(:disabled),
+.an-btn.is-on:active:not(:disabled) { background: none; box-shadow: none; color: var(--accent); }
 .annotate-group.is-tools > .an-btn:active:not(:disabled) svg { transform: scale(0.92); }
 .an-btn svg { transition: transform 90ms ease-out; }
 /* 保存成功：图标换成对勾轻轻落定，按钮保持原宽 */
