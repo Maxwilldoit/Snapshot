@@ -18,7 +18,11 @@
 set -euo pipefail
 
 prefix=/opt/snapshot-build/pipewire-1.0.5
-pool=http://archive.ubuntu.com/ubuntu/pool/main/p/pipewire
+pools=(
+  "https://mirrors.edge.kernel.org/ubuntu/pool/main/p/pipewire"
+  "http://azure.archive.ubuntu.com/ubuntu/pool/main/p/pipewire"
+  "http://archive.ubuntu.com/ubuntu/pool/main/p/pipewire"
+)
 debs=(
   "libspa-0.2-dev_1.0.5-1_amd64.deb 6c99d162e23e13cacf8bc3edc312c60545281078398e52e34dc5ebb4209649dc"
   "libpipewire-0.3-dev_1.0.5-1_amd64.deb c0b34ed6a34391a94c0711966dbea9b6b5a98758d88813824c05d6662e0b60c9"
@@ -34,7 +38,18 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 for entry in "${debs[@]}"; do
   read -r name sha <<<"$entry"
-  curl -fsSL --retry 3 -o "$work/$name" "$pool/$name"
+  fetched=0
+  for pool in "${pools[@]}"; do
+    if curl -fsSL --connect-timeout 15 --max-time 60 --retry 2 --retry-all-errors -o "$work/$name" "$pool/$name"; then
+      fetched=1
+      break
+    fi
+    echo "warn: failed to fetch $name from $pool, trying next mirror..." >&2
+  done
+  if [[ "$fetched" -ne 1 ]]; then
+    echo "error: could not download $name from any Ubuntu archive mirror" >&2
+    exit 1
+  fi
   echo "$sha  $work/$name" | sha256sum -c --quiet
   dpkg-deb -x "$work/$name" "$work/root"
 done
