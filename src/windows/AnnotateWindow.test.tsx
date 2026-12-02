@@ -201,53 +201,70 @@ describe("截图标注：精简工具栏与独立笔刷", () => {
     expect((screen.getByRole("slider", { name: "粗细" }) as HTMLInputElement).value).toBe("9");
   });
 
-  it("颜色/粗细弹层只被画笔和荧光笔唤起；再点同一工具、换工具、点画布或按 Esc 收起", async () => {
+  it("颜色/粗细弹层只被画笔、荧光笔和马赛克唤起；马赛克弹层只调粗细不带色板", async () => {
     const { canvas } = await editor();
-    const pop = () => screen.queryByRole("dialog", { name: "颜色和粗细" });
-    expect(pop()).toBeNull();
-    for (const letter of ["m", "v", "c"]) {
+    const brushPop = () => screen.queryByRole("dialog", { name: "颜色和粗细" });
+    const mosaicPop = () => screen.queryByRole("dialog", { name: "粗细" });
+    expect(brushPop()).toBeNull();
+    expect(mosaicPop()).toBeNull();
+    for (const letter of ["v", "c"]) {
       key({ key: letter });
-      expect(pop()).toBeNull();
+      expect(brushPop()).toBeNull();
+      expect(mosaicPop()).toBeNull();
     }
     key({ key: "p" });
-    expect(pop()).toBeTruthy();
+    expect(brushPop()).toBeTruthy();
     // 鼠标再点一次当前激活的画笔即可收起弹层，再点重开
     fireEvent.click(button("画笔"));
-    expect(pop()).toBeNull();
+    expect(brushPop()).toBeNull();
     fireEvent.click(button("画笔"));
-    expect(pop()).toBeTruthy();
+    expect(brushPop()).toBeTruthy();
     // 画笔 ↔ 荧光笔互切保持打开
     key({ key: "h" });
-    expect(pop()).toBeTruthy();
+    expect(brushPop()).toBeTruthy();
+    // 切到马赛克：弹层变为纯「粗细」调节，不含颜色单选组
+    key({ key: "m" });
+    expect(brushPop()).toBeNull();
+    expect(mosaicPop()).toBeTruthy();
+    expect(screen.queryByRole("radiogroup", { name: "颜色" })).toBeNull();
+    expect(screen.getByRole("slider", { name: "粗细" })).toBeTruthy();
     // Esc 收起
     key({ key: "Escape" });
-    expect(pop()).toBeNull();
+    expect(mosaicPop()).toBeNull();
     // 点画布开始画自动收起
     fireEvent.click(button("荧光笔"));
-    expect(pop()).toBeTruthy();
+    expect(brushPop()).toBeTruthy();
     fireEvent.pointerDown(canvas, { button: 0, clientX: 10, clientY: 10 });
     fireEvent.pointerUp(canvas);
-    expect(pop()).toBeNull();
-    // 切到马赛克自动收起
-    fireEvent.click(button("画笔"));
-    expect(pop()).toBeTruthy();
-    key({ key: "m" });
-    expect(pop()).toBeNull();
+    expect(brushPop()).toBeNull();
   });
 
-  it("马赛克是顶栏独立拉框工具（⇧ 正方形），真改写原图像素并支持四角缩放与撤销", async () => {
+  it("马赛克是顶栏独立像素格图标工具（⇧ 正方形），独立记忆颗粒粗细并支持四角缩放与撤销", async () => {
     const { context, drag, click, calls } = await editor();
+    expect(button("马赛克").querySelectorAll("rect").length).toBeGreaterThanOrEqual(16);
     key({ key: "m" });
     expect(pressed("马赛克")).toBe(true);
+    // 把马赛克粗细调到 8（mosaicBlock(8, 1) = 18px 一块），不影响画笔粗细 4
+    const slider = screen.getByRole("slider", { name: "粗细" }) as HTMLInputElement;
+    expect(slider.value).toBe("4");
+    fireEvent.change(slider, { target: { value: "8" } });
+    fireEvent.pointerUp(slider);
     drag([10, 5], [30, 20]);
     const lastPut = () => context.putImageData.mock.calls.at(-1)!;
     const [region, x, y] = lastPut();
     expect([x, y, region.width, region.height]).toEqual([20, 10, 40, 30]);
     const pixel = (px: number, py: number) => Array.from(region.data.slice((py * region.width + px) * 4, (py * region.width + px) * 4 + 4));
-    expect(pixel(0, 0)).toEqual(pixel(9, 9));
-    expect(pixel(0, 0)).not.toEqual(pixel(10, 0));
+    expect(pixel(0, 0)).toEqual(pixel(17, 17));
+    expect(pixel(0, 0)).not.toEqual(pixel(18, 0));
+
+    // 画笔自己的粗细仍是 4，没被马赛克的 8 影响
+    key({ key: "p" });
+    expect((screen.getByRole("slider", { name: "粗细" }) as HTMLInputElement).value).toBe("4");
+    key({ key: "Escape" });
 
     // 点中马赛克块后拖右下角放大，⇧ 约束正方形
+    key({ key: "m" });
+    key({ key: "Escape" });
     click(20, 12);
     drag([30, 20], [40, 22], { shiftKey: true });
     const [, sx, sy] = lastPut();
@@ -260,6 +277,12 @@ describe("截图标注：精简工具栏与独立笔刷", () => {
     }));
     const exported = context.putImageData.mock.calls.slice(before);
     expect(exported.map((call) => [call[1], call[2], call[0].width, call[0].height])).toContainEqual([20, 10, 60, 60]);
+
+    // 重新打开窗口：马赛克自己的粗细 8 仍然保留
+    cleanup();
+    await editor();
+    key({ key: "m" });
+    expect((screen.getByRole("slider", { name: "粗细" }) as HTMLInputElement).value).toBe("8");
   });
 
   it("点选画笔笔迹可单独改色/改粗细并撤销；切到荧光笔不会误改画笔笔迹", async () => {
