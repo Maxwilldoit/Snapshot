@@ -28,6 +28,15 @@ describe("pet action labels", () => {
     ["makima_video/makima_lollipop.webm", "轻晃棒棒糖"],
     ["makima_video/makima_clap.webm", "轻拍鼓掌"],
     ["makima_video/makima_headpat.webm", "温柔摸头"],
+    ["yamada_clerk_video/yamada_clerk_video_barcode_scan.webm", "扫码收银"],
+    ["yamada_clerk_video/yamada_clerk_video_warm_can_coffee.webm", "热罐咖啡贴脸"],
+    ["yamada_clerk_video/碰撞回应-轻扶头巾定神.webm", "碰撞回应-轻扶头巾定神"],
+    ["yamada_video/yamada_video_black_coffee.webm", "酷饮黑咖啡"],
+    ["yamada_video/yamada_video_tease_beckon.webm", "勾手眨眼"],
+    ["yamada_video/碰撞回应-扶正滑落皮衣.webm", "碰撞回应-扶正滑落皮衣"],
+    ["hoop_23_video/hoop_23_video_crossover.webm", "体前胯下变向"],
+    ["hoop_23_video/hoop_23_video_spin_ball.webm", "指尖转球"],
+    ["hoop_23_video/碰撞回应-双肘护球稳住.webm", "碰撞回应-双肘护球稳住"],
   ])("translates %s", (entry, expected) => {
     expect(entryLabel(entry)).toBe(expected);
   });
