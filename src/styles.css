@@ -306,14 +306,6 @@ video.pet-alpha-mask { position: absolute; width: 1px; height: 1px; opacity: 0; 
 }
 .annotate-root.is-mac .annotate-toolbar { padding-left: 84px; }
 .annotate-group { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
-/* 选中工具的底色是一块滑块，切换时滑过去（160ms），不是逐个按钮闪 */
-.annotate-group.is-tools { position: relative; }
-.annotate-group.is-tools > .an-btn { position: relative; z-index: 1; }
-.annotate-pill {
-  position: absolute; top: 50%; left: 0; z-index: 0; height: 26px; margin-top: -13px; border-radius: 6px;
-  background: var(--fill2); pointer-events: none;
-}
-.annotate-pill.is-moving { transition: transform 160ms cubic-bezier(0.25, 0.8, 0.3, 1), width 160ms cubic-bezier(0.25, 0.8, 0.3, 1); }
 .annotate-group.is-actions { gap: 4px; }
 .annotate-group .annotate-sep { margin: 0 4px; }
 .annotate-sep { flex: 0 0 auto; width: 0.5px; height: 18px; margin: 0 6px; background: var(--sep); }
@@ -331,10 +323,10 @@ video.pet-alpha-mask { position: absolute; width: 1px; height: 1px; opacity: 0; 
 .an-btn:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 0; }
 .an-btn.is-icon { width: 30px; padding: 0; }
 .an-btn svg { width: 16px; height: 16px; stroke-width: 1.6; }
-.an-btn svg.an-glyph { stroke-width: initial; }
-.an-btn.is-on { background: var(--fill2); color: var(--accent); }
-/* 有滑块时选中按钮自己不再铺底色，悬停也不叠一层 */
-.annotate-group.is-tools > .an-btn.is-on, .annotate-group.is-tools > .an-btn.is-on:hover:not(:disabled) { background: none; }
+/* 选中态只保留图标着色，不加背景底色或阴影 */
+.an-btn.is-on,
+.an-btn.is-on:hover:not(:disabled),
+.an-btn.is-on:active:not(:disabled) { background: none; box-shadow: none; color: var(--accent); }
 .annotate-group.is-tools > .an-btn:active:not(:disabled) svg { transform: scale(0.92); }
 .an-btn svg { transition: transform 90ms ease-out; }
 /* 保存成功：图标换成对勾轻轻落定，按钮保持原宽 */
@@ -359,10 +351,6 @@ video.pet-alpha-mask { position: absolute; width: 1px; height: 1px; opacity: 0; 
   .annotate-pop { background: var(--win); }
 }
 .annotate-pop .annotate-size { width: 160px; }
-/* 马赛克那一格：灰色小方块，一看就是「打码」 */
-.annotate-swatch.is-mosaic, .annotate-size-preview .is-mosaic {
-  background: repeating-conic-gradient(#8e939b 0 25%, #d5d8dd 0 50%) 0 0 / 6px 6px;
-}
 .annotate-swatches { display: flex; gap: 8px; }
 .annotate-swatch {
   width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; cursor: default;
@@ -370,8 +358,6 @@ video.pet-alpha-mask { position: absolute; width: 1px; height: 1px; opacity: 0; 
 }
 .annotate-swatch:active { transform: scale(0.9); }
 .annotate-swatch.is-on { box-shadow: 0 0 0 2px var(--pop), 0 0 0 3.5px var(--accent); }
-.annotate-swatch[aria-disabled="true"] { opacity: 0.3; }
-.annotate-swatch[aria-disabled="true"]:active { transform: none; }
 /* 粗细：一条线性滑杆，右边是实际粗细的预览点 */
 .annotate-size { display: flex; align-items: center; gap: 10px; height: 24px; }
 .annotate-size input {
@@ -392,6 +378,10 @@ video.pet-alpha-mask { position: absolute; width: 1px; height: 1px; opacity: 0; 
 .annotate-size input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent), 0 1px 3px rgba(0, 0, 0, 0.28); }
 .annotate-size-preview { display: grid; place-items: center; flex: 0 0 16px; width: 16px; height: 16px; }
 .annotate-size-preview span { display: block; border-radius: 50%; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.25); }
+.annotate-size-preview span.is-mosaic {
+  width: 16px; height: 16px; border-radius: 3px;
+  background: repeating-conic-gradient(#7f848d 0 25%, #cfd3da 0 50%) 0 0 / calc(var(--mosaic-step, 3.5px) * 2) calc(var(--mosaic-step, 3.5px) * 2);
+}
 .annotate-stage {
   position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center;
   padding: 16px; overflow: hidden;
@@ -407,14 +397,6 @@ video.pet-alpha-mask { position: absolute; width: 1px; height: 1px; opacity: 0; 
   position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%);
 }
 /* 图片加载好后直接完整显示：入场缩放/淡入在窗口刚出现时会被看成闪烁，不做入场动画 */
-/* 正在输入的文字：直接用标注的字体和颜色写在图上，虚线框提示还在编辑 */
-.annotate-text {
-  position: absolute; z-index: 2; min-width: 24px; margin: 0; padding: 0; border: 0; overflow: hidden; resize: none;
-  background: transparent; outline: 1px dashed color-mix(in srgb, var(--accent) 80%, transparent); outline-offset: 3px;
-  white-space: pre; caret-color: currentColor; user-select: text; animation: an-fade-in 90ms ease-out both;
-  text-shadow: 0 0 1px #fff, 0 0 1px #fff, 0 0 2px #fff, 0 0 2px #fff;
-}
-.annotate-text.is-light { text-shadow: 0 0 1px #000, 0 0 1px #000, 0 0 2px #000, 0 0 2px #000; }
 .annotate-status {
   position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: calc(100% - 48px);
   padding: 6px 12px; border-radius: 8px; background: var(--toast); color: var(--on-toast);
@@ -425,7 +407,6 @@ video.pet-alpha-mask { position: absolute; width: 1px; height: 1px; opacity: 0; 
 .annotate-status.is-leaving { animation: an-toast-out 140ms ease-in both; }
 @keyframes an-toast-in { from { opacity: 0; transform: translateX(-50%) translateY(6px) scale(0.98); } to { opacity: 1; transform: translateX(-50%); } }
 @keyframes an-toast-out { from { opacity: 1; transform: translateX(-50%); } to { opacity: 0; transform: translateX(-50%) translateY(4px); } }
-@keyframes an-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .annotate-root *, .annotate-root *::before, .annotate-root *::after { animation: none !important; transition: none !important; }
 }

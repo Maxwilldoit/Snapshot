@@ -59,7 +59,7 @@ describe("interface language", () => {
     expect(translate("en", "润色 Prompt")).toBe("Enhance Prompt");
     expect(translate("en", "桌面伴侣")).toBe("Pets");
     expect(translate("en", "素材库")).toBe("Pet Gallery");
-    expect(translate("en", "编号")).toBe("Counter");
+    expect(translate("en", "马赛克")).toBe("Pixelate");
   });
 
   it("translates common native errors, including interpolated details", () => {
