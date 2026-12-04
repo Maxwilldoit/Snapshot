@@ -401,6 +401,25 @@ export function auditRepository(rootDir = process.cwd()) {
     }
   }
 
+  // 11. Persisting in-memory state must roll back on write failure. Writing `&self.<field>` means memory
+  // was mutated first, so the write must sit in `if let Err`/`match` that restores that field.
+  // (Writing a local and assigning `self.<field>` only after success is the other accepted pattern.)
+  for (const file of rustFiles) {
+    const text = fs.readFileSync(file, "utf8").split("#[cfg(test)]")[0];
+    for (const match of text.matchAll(/write_json_atomic\(\s*&self\.\w+\s*,\s*&self\.(\w+)\s*\)/g)) {
+      const field = match[1];
+      const before = text.slice(Math.max(0, match.index - 40), match.index);
+      const after = text.slice(match.index + match[0].length, match.index + match[0].length + 400);
+      const guarded = /(?:if\s+let\s+Err\([^)]*\)\s*=|match)\s*$/.test(before);
+      const restores = new RegExp(`self\\.${field}(?:\\s*=[^=]|\\.(?:insert|remove|push|truncate|clear|retain|extend)\\()`).test(after);
+      if (!guarded || !restores) {
+        findings.push(
+          `${rel(file)}:${lineOf(text, match.index)} write_json_atomic(&self.${field}) after mutating memory must restore self.${field} on Err (or write a local and commit after success)`,
+        );
+      }
+    }
+  }
+
   // 10. Relative markdown link integrity
   const mdFiles = walkFiles(
     rootDir,
