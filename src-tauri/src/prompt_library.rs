@@ -224,4 +224,26 @@ mod tests {
         assert_eq!(list[0].title, "你是一名审阅者，请逐条列出问题。");
         assert!(library.save(input(None, "空", "  \n ")).is_err());
     }
+
+    #[test]
+    fn legacy_saved_prompts_json_remains_readable() {
+        let dir = TestDir::new();
+        fs::create_dir_all(&dir.0).unwrap();
+        let path = dir.0.join("saved-prompts.json");
+        let legacy = r#"[
+            {
+                "id": "saved-prompt-1",
+                "title": "Code review",
+                "content": "List concrete defects only.",
+                "createdAt": 1700000000000,
+                "updatedAt": 1700000005000,
+                "retiredExtraField": true
+            }
+        ]"#;
+        fs::write(&path, legacy).unwrap();
+        let library = PromptLibrary::load(path);
+        assert_eq!(library.prompts.len(), 1);
+        assert_eq!(library.prompts[0].id, "saved-prompt-1");
+        assert_eq!(library.prompts[0].title, "Code review");
+    }
 }
