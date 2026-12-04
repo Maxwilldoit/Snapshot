@@ -794,4 +794,28 @@ mod tests {
         assert_eq!(added.kind, "image");
         assert_eq!(history.lock().entries.len(), 2);
     }
+
+    #[test]
+    fn legacy_clipboard_history_json_remains_readable() {
+        let dir = TestDir::new();
+        fs::create_dir_all(&dir.0).unwrap();
+        let path = dir.0.join("clipboard-history.json");
+        let legacy = r#"[
+            {
+                "id": "clip-1",
+                "createdAt": 1700000000000,
+                "kind": "text",
+                "text": "hello world",
+                "width": 0,
+                "height": 0,
+                "hash": "abc123",
+                "retiredExtraField": "ignored"
+            }
+        ]"#;
+        fs::write(&path, legacy).unwrap();
+        let history = ClipboardHistory::load(path, dir.0.join("clipboard-history"));
+        assert_eq!(history.entries.len(), 1);
+        assert_eq!(history.entries[0].id, "clip-1");
+        assert_eq!(history.entries[0].text, "hello world");
+    }
 }

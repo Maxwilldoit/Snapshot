@@ -106,7 +106,7 @@ Adapted from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) and
 | Launch at login | ✓ | ✓ | ✓ |
 | Global shortcuts | ✓ | ✓ | Depends on desktop session |
 
-Features your OS doesn't support stay neatly out of the way. Windows has the most real-device coverage so far; remaining hardware checks live in [docs/pending-device-verification.md](docs/pending-device-verification.md).
+Features your OS doesn't support stay neatly out of the way.
 
 ## Install
 
@@ -144,7 +144,7 @@ Windows and macOS work out of the box. On Linux, install whichever tools match t
 | `xdotool` | Restoring minimized windows and scrolling capture |
 | StatusNotifierHost | System tray (GNOME needs the AppIndicator extension) |
 
-See [scripts/linux/README.md](scripts/linux/README.md) for distro notes and build packages.
+See [scripts/linux/install-deps.sh](scripts/linux/install-deps.sh) for Debian/Ubuntu build packages.
 
 </details>
 
@@ -183,7 +183,7 @@ npm run check:unused       # Knip dead-code report
 npm audit --audit-level=moderate
 ```
 
-For quick UI iteration, `npm run dev` (optionally with `?demo`) runs a browser preview backed by mock data so you won't touch real app files. Capture, recording, and permission changes still need native smoke checks. See [AGENTS.md](AGENTS.md), [DESIGN.md](DESIGN.md), and [docs/SIMPLIFY.md](docs/SIMPLIFY.md) for the code map and workflow rules.
+For quick UI iteration, `npm run dev` (optionally with `?demo`) runs a browser preview backed by mock data so you won't touch real app files. Capture, recording, and permission changes still need native smoke checks.
 
 ### Local macOS signing
 
