@@ -193,6 +193,45 @@ test("rejects new persisted struct fields without #[serde(default)] and retired 
   }
 });
 
+test("rejects persisting mutated memory without rollback, accepts restore and write-then-commit", () => {
+  const dir = makeMinimalFixture(({ write }) => {
+    write(
+      "src-tauri/src/store.rs",
+      [
+        "impl Store {",
+        "    fn bad(&mut self) -> Result<(), String> {",
+        "        self.items.push(1);",
+        "        write_json_atomic(&self.path, &self.items)?;",
+        "        Ok(())",
+        "    }",
+        "    fn restored(&mut self) -> Result<(), String> {",
+        "        let before = self.items.clone();",
+        "        self.items.push(1);",
+        "        if let Err(error) = write_json_atomic(&self.path, &self.items) {",
+        "            self.items = before;",
+        "            return Err(error);",
+        "        }",
+        "        Ok(())",
+        "    }",
+        "    fn committed(&mut self) -> Result<(), String> {",
+        "        let next = vec![1];",
+        "        write_json_atomic(&self.path, &next)?;",
+        "        self.items = next;",
+        "        Ok(())",
+        "    }",
+        "}",
+      ].join("\n"),
+    );
+  });
+  try {
+    const findings = auditRepository(dir).filter((f) => f.includes("write_json_atomic"));
+    assert.equal(findings.length, 1);
+    assert.match(findings[0], /store\.rs:4 .*self\.items/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("rejects dead IPC commands, upward lib imports, unlabelled icon buttons, and missing CI runners", () => {
   const dir = makeMinimalFixture(({ write }) => {
     write(
