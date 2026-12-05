@@ -420,6 +420,25 @@ export function auditRepository(rootDir = process.cwd()) {
     }
   }
 
+  // 12. Tauri refuses to build when the NPM packages and the Rust crate differ in major.minor.
+  // check.yml never runs `tauri build`, so a one-sided bump (e.g. a Dependabot npm PR) would pass CI
+  // and only break `tauri dev` and the release workflow.
+  const npmLockPath = path.join(rootDir, "package-lock.json");
+  const cargoLockPath = path.join(rootDir, "src-tauri", "Cargo.lock");
+  if (fs.existsSync(npmLockPath) && fs.existsSync(cargoLockPath)) {
+    const npmLock = JSON.parse(fs.readFileSync(npmLockPath, "utf8"));
+    const crate = fs.readFileSync(cargoLockPath, "utf8").match(/\[\[package\]\]\nname = "tauri"\nversion = "(\d+\.\d+)\.\d+/);
+    for (const pkg of ["@tauri-apps/api", "@tauri-apps/cli"]) {
+      const version = npmLock.packages?.[`node_modules/${pkg}`]?.version;
+      const majorMinor = version?.match(/^(\d+\.\d+)\./)?.[1];
+      if (crate && majorMinor && majorMinor !== crate[1]) {
+        findings.push(
+          `package-lock.json: ${pkg} ${version} must share major.minor with the tauri crate ${crate[1]}.x in src-tauri/Cargo.lock; upgrade both together`,
+        );
+      }
+    }
+  }
+
   // 10. Relative markdown link integrity
   const mdFiles = walkFiles(
     rootDir,
