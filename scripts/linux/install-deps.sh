@@ -14,7 +14,7 @@ if [[ "$(uname -s)" != "Linux" ]]; then
 fi
 
 if ! command -v apt-get >/dev/null 2>&1; then
-  echo "error: apt-get not found. On Fedora/Arch see scripts/linux/README.md for package names." >&2
+  echo "error: apt-get not found. Install Tauri v2 Linux prerequisites (https://v2.tauri.app/start/prerequisites/#linux) plus ffmpeg, xdotool, and rsvg-convert." >&2
   exit 1
 fi
 
