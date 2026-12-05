@@ -106,7 +106,7 @@
 | 开机启动 | ✓ | ✓ | ✓ |
 | 全局快捷键 | ✓ | ✓ | 取决于桌面环境 |
 
-不支持的系统能力会自动隐藏，不会报错卡壳。目前 Windows 跑过的真机测试最全，各端还在持续补测的项目记在 [docs/pending-device-verification.md](docs/pending-device-verification.md)。
+不支持的系统能力会自动隐藏，不会报错卡壳。
 
 ## 下载安装
 
@@ -144,7 +144,7 @@ Windows 和 macOS 开箱即用；Linux 如果要用到录屏、录音或长截�
 | `xdotool` | 还原最小化窗口、滚动长截图 |
 | StatusNotifierHost | 系统托盘图标（GNOME 需要装 AppIndicator 扩展） |
 
-更多发行版说明和构建依赖见 [scripts/linux/README.md](scripts/linux/README.md)。
+构建依赖清单见 [scripts/linux/install-deps.sh](scripts/linux/install-deps.sh)。
 
 </details>
 
@@ -183,7 +183,7 @@ npm run check:unused       # Knip 检查无用代码
 npm audit --audit-level=moderate
 ```
 
-只调 UI 可以跑 `npm run dev`（地址后面加 `?demo` 会装一套演示数据），不用动真实数据；真机截图、录屏和权限相关改动还是要跑桌面端实测。更多协作约定和代码导览见 [AGENTS.md](AGENTS.md)、[DESIGN.md](DESIGN.md) 和 [docs/SIMPLIFY.md](docs/SIMPLIFY.md)。
+只调 UI 可以跑 `npm run dev`（地址后面加 `?demo` 会装一套演示数据），不用动真实数据；真机截图、录屏和权限相关改动还是要跑桌面端实测。
 
 ### macOS 本地签名
 
