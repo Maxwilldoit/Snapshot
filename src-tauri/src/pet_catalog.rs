@@ -1,5 +1,6 @@
 //! 公开素材目录只提供数据。下载按目录中的大小和 SHA-256 校验后，复用本地 ZIP 导入。
 use super::*;
+use crate::storage::{replace_file, Durability};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -39,18 +40,12 @@ impl PetCatalogCache {
         self.snapshot.lock().assets.clone()
     }
 
-    fn store(&self, assets: &[PetCatalogAsset]) {
-        self.snapshot.lock().assets = Some(assets.to_vec());
-        let payload = serde_json::to_vec(&PetCatalog {
-            version: 1,
-            assets: assets.to_vec(),
+    fn store(&self, catalog: &PetCatalog) {
+        let mut snapshot = self.snapshot.lock();
+        let _ = replace_file(&self.path, Durability::Cache, |out| {
+            Ok(serde_json::to_writer(out, catalog)?)
         });
-        if let Ok(payload) = payload {
-            if let Some(parent) = self.path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::write(&self.path, payload);
-        }
+        snapshot.assets = Some(catalog.assets.clone());
     }
 }
 
@@ -229,7 +224,7 @@ async fn load_catalog(state: &AppState, refresh: bool) -> Result<Vec<PetCatalogA
         }
     }
     let catalog = read_catalog().await?;
-    state.pet_catalog_cache.store(&catalog.assets);
+    state.pet_catalog_cache.store(&catalog);
     Ok(catalog.assets)
 }
 
@@ -239,7 +234,7 @@ pub(crate) fn preload(app: AppHandle) {
         match read_catalog().await {
             Ok(catalog) => {
                 if let Some(state) = app.try_state::<AppState>() {
-                    state.pet_catalog_cache.store(&catalog.assets);
+                    state.pet_catalog_cache.store(&catalog);
                 }
                 let _ = app.emit("pet-catalog-changed", &catalog.assets);
             }
@@ -412,7 +407,7 @@ mod tests {
         fs::remove_file(&path).ok();
         let cache = PetCatalogCache::new(path.clone());
         assert!(cache.get().is_none());
-        cache.store(&parse(&sample()).unwrap().assets);
+        cache.store(&parse(&sample()).unwrap());
         assert_eq!(
             PetCatalogCache::new(path.clone()).get().unwrap()[0].id,
             "test-pet"

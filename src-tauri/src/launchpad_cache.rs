@@ -1,5 +1,6 @@
 //! 可丢弃的本机应用缓存；扫描锁与读取锁分开，后台刷新不阻塞已有清单。
 use crate::launchpad::InstalledApp;
+use crate::storage::{replace_file, Durability};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -76,24 +77,13 @@ impl CatalogCache {
             apps: Some(apps.clone()),
             refreshed: Some(Instant::now()),
         };
-        let stored = DiskCatalog {
-            version: 1,
-            apps: apps.clone(),
-        };
-        // 原子替换，缓存损坏或无法写入不影响启动；下次退回后台扫描。
-        let persist = || -> Result<(), Box<dyn std::error::Error>> {
-            if let Some(parent) = self.path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let temporary = self.path.with_extension("json.tmp");
-            fs::write(&temporary, serde_json::to_vec(&stored)?)?;
-            fs::rename(temporary, &self.path)?;
-            Ok(())
-        };
-        if let Err(error) = persist() {
+        let stored = DiskCatalog { version: 1, apps };
+        if let Err(error) = replace_file(&self.path, Durability::Cache, |out| {
+            Ok(serde_json::to_writer(out, &stored)?)
+        }) {
             eprintln!("snapshot: could not cache launchpad catalog: {error}");
         }
-        apps
+        stored.apps
     }
 }
 
