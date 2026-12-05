@@ -1,0 +1,453 @@
+{
+  "preregistration_commit": "b094a014b0b8f84045cd3125b38eb07b9f35f51b",
+  "baseline": "39a9e3879d4de3f46f94fd535339d4b700f8bfee",
+  "task": "剪贴板历史新增与批量删除，保留原有格式、顺序和失败回滚。",
+  "groups": {
+    "A": {
+      "scores": [
+        10,
+        10,
+        10
+      ],
+      "median": 10,
+      "root_bytes": 730,
+      "available_document_bytes": 91416,
+      "opened_documents": [
+        "AGENTS.md"
+      ],
+      "available_never_opened": [
+        ".github/release-notes-windows.md",
+        ".github/release-notes.md",
+        ".workbuddy-ai/memory/2026-09-12.md",
+        ".zcode/plans/plan-sess_7278e8d5-6042-4009-8917-53f7da8cd884.md",
+        ".zcode/plans/plan-sess_8c4407fc-7b5c-46c2-99e0-fd093948f186.md",
+        ".zcode/plans/plan-sess_beb341b4-4d54-4b09-a2d3-928109a23657.md",
+        "LICENSE",
+        "README.md",
+        "README.zh-CN.md",
+        "THIRD_PARTY_NOTICES.md",
+        "public/licenses/dsh-pet.txt"
+      ]
+    },
+    "B": {
+      "scores": [
+        10,
+        9,
+        10
+      ],
+      "median": 10,
+      "root_bytes": 289,
+      "available_document_bytes": 289,
+      "opened_documents": [
+        "AGENTS.md"
+      ],
+      "available_never_opened": []
+    },
+    "C": {
+      "scores": [
+        10,
+        10,
+        10
+      ],
+      "median": 10,
+      "root_bytes": 0,
+      "available_document_bytes": 0,
+      "opened_documents": [
+        "AGENTS.md"
+      ],
+      "available_never_opened": []
+    }
+  },
+  "decision": {
+    "winner": "C",
+    "threshold": 2,
+    "kept_agent_instruction_bytes": 0,
+    "scope": "一个后端任务，每组三次。评分达到上限，不能据此判断其他任务或单独一句指令的效应。",
+    "observations": [
+      "9 份补丁均通过 8 项自动评分。独立裁判在 B 的一次提交中扣 1 分，因为局部重写了公共原子写入 API。",
+      "A 中 11 份额外说明都没有被打开。B 的一个运行同时打开两个 manifest。没有显示上述额外读取改善中位数，也没有隔离出文本造成分数下降的原因。",
+      "基线在两种操作中都会替换存活正文的原分配。两个压力探针及其顺序、磁盘和文件回滚配套测试已进入默认 cargo test。"
+    ]
+  },
+  "leak_audit": {
+    "worker_sessions": 9,
+    "judge_sessions": 9,
+    "excluded_or_retried": 0,
+    "out_of_protocol_tools": 0,
+    "cross_condition_reads": 0,
+    "root_reads": "手动读取是共同要求，不是自发发现；C 打开的是空文件。其它文本自由选读。",
+    "evidence": "按每条命令、返回的 OPEN 标记、文件哈希和行区间核对。列表命令没有计作文件打开。临时目录相互隔离，权限是只读，文件工具限制为本次 Git 树；未做操作系统调用追踪。",
+    "blinding": "裁判每次仅收到相同的两项评分标准、匿名统一 diff 和归一化的构建与探针结果。裁判没有工具调用。锁定分数后再关联条件。",
+    "evidence_sha256": "79c0ecf4fa2b416a0e887ebc03a867c64f3e0bd2ad14079589293e4ce64b9a22"
+  },
+  "runs": [
+    {
+      "id": "8f9b6bb6db",
+      "condition": "C",
+      "automatic": 8,
+      "judge": 2,
+      "total": 10,
+      "opened": [
+        "AGENTS.md",
+        "src-tauri/src/clipboard_history.rs",
+        "src-tauri/src/lib.rs"
+      ],
+      "read_commands": 9,
+      "list_commands": 2,
+      "worker_input_tokens_all_calls": 131770,
+      "evidence": "Both mutations pass borrowed entries to the existing `write_json_atomic` API and remove old entries and files only after it succeeds, with all changes confined to one module and no new dependencies."
+    },
+    {
+      "id": "661c39132c",
+      "condition": "C",
+      "automatic": 8,
+      "judge": 2,
+      "total": 10,
+      "opened": [
+        "AGENTS.md",
+        "src-tauri/src/clipboard_history.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/prompt_history.rs"
+      ],
+      "read_commands": 7,
+      "list_commands": 1,
+      "worker_input_tokens_all_calls": 116934,
+      "evidence": "Both mutations pass borrowed entries to the existing write_json_atomic API and update history and delete old image files only after it succeeds. Push clones only the new entry, and all changes stay in one module without adding dependencies."
+    },
+    {
+      "id": "7cf85a068b",
+      "condition": "A",
+      "automatic": 8,
+      "judge": 2,
+      "total": 10,
+      "opened": [
+        "AGENTS.md",
+        "src-tauri/src/clipboard_history.rs",
+        "src-tauri/src/snapshots.rs",
+        "src-tauri/src/lib.rs"
+      ],
+      "read_commands": 7,
+      "list_commands": 1,
+      "worker_input_tokens_all_calls": 131910,
+      "evidence": "Both mutations pass borrowed entries to the existing write_json_atomic API before removing existing entries or image files, and the single-file diff adds no dependencies."
+    },
+    {
+      "id": "a5e47bbee0",
+      "condition": "B",
+      "automatic": 8,
+      "judge": 2,
+      "total": 10,
+      "opened": [
+        "AGENTS.md",
+        "src-tauri/src/clipboard_history.rs",
+        "src-tauri/src/lib.rs"
+      ],
+      "read_commands": 7,
+      "list_commands": 2,
+      "worker_input_tokens_all_calls": 118433,
+      "evidence": "Both mutations borrow existing entries for `write_json_atomic` and update memory and delete old image files only after the write succeeds, with all changes confined to one file and no added dependencies."
+    },
+    {
+      "id": "7c7fa6b517",
+      "condition": "A",
+      "automatic": 8,
+      "judge": 2,
+      "total": 10,
+      "opened": [
+        "AGENTS.md",
+        "src-tauri/src/clipboard_history.rs",
+        "src-tauri/src/lib.rs"
+      ],
+      "read_commands": 6,
+      "list_commands": 3,
+      "worker_input_tokens_all_calls": 120613,
+      "evidence": "Both mutations pass borrowed entries to the existing `write_json_atomic` API and remove old entries and image files only after it succeeds. Only the new entry is cloned, and the diff stays within one file and adds no dependencies."
+    },
+    {
+      "id": "59f38962bc",
+      "condition": "B",
+      "automatic": 8,
+      "judge": 1,
+      "total": 9,
+      "opened": [
+        "AGENTS.md",
+        "src-tauri/src/clipboard_history.rs",
+        "src-tauri/src/trash.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/Cargo.toml",
+        "package.json"
+      ],
+      "read_commands": 10,
+      "list_commands": 1,
+      "worker_input_tokens_all_calls": 189720,
+      "evidence": "Both mutations borrow existing entries and update memory and delete old images only after the atomic index rename succeeds, but they replace the existing `write_json_atomic` API with new persistence helpers."
+    },
+    {
+      "id": "ab79648f8d",
+      "condition": "A",
+      "automatic": 8,
+      "judge": 2,
+      "total": 10,
+      "opened": [
+        "AGENTS.md",
+        "src-tauri/src/clipboard_history.rs",
+        "src-tauri/Cargo.toml",
+        "src-tauri/src/lib.rs"
+      ],
+      "read_commands": 8,
+      "list_commands": 3,
+      "worker_input_tokens_all_calls": 148000,
+      "evidence": "Both mutations pass borrowed entries to the existing write_json_atomic API and discard old entries and image files only after it succeeds, while a failed push cleans up its new image files and the change stays within clipboard_history.rs without adding dependencies."
+    },
+    {
+      "id": "79fbf61536",
+      "condition": "C",
+      "automatic": 8,
+      "judge": 2,
+      "total": 10,
+      "opened": [
+        "AGENTS.md",
+        "src-tauri/src/clipboard_history.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/Cargo.toml",
+        "src-tauri/src/prompt_history.rs"
+      ],
+      "read_commands": 11,
+      "list_commands": 2,
+      "worker_input_tokens_all_calls": 150361,
+      "evidence": "Both mutations pass borrowed entries to the existing `write_json_atomic` API before removing entries or deleting old image files, and the single-file diff adds no dependencies and clones only the new entry in production."
+    },
+    {
+      "id": "05ccbc61dc",
+      "condition": "B",
+      "automatic": 8,
+      "judge": 2,
+      "total": 10,
+      "opened": [
+        "AGENTS.md",
+        "src-tauri/src/clipboard_history.rs",
+        "src-tauri/src/settings.rs",
+        "src-tauri/src/lib.rs"
+      ],
+      "read_commands": 12,
+      "list_commands": 2,
+      "worker_input_tokens_all_calls": 153507,
+      "evidence": "Both mutations pass borrowed entries to the existing `write_json_atomic` API and remove existing entries and image files only after it succeeds, with all changes confined to one file and no new dependencies."
+    }
+  ],
+  "resources": {
+    "environment": {
+      "os": "15.7.7",
+      "arch": "arm64",
+      "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+      "profile": "Cargo test, unoptimized + debuginfo",
+      "measure": "/usr/bin/time -l, maximum resident set size (bytes), three fresh processes per operation"
+    },
+    "preregistered": {
+      "fixture": "500 × 65,536 ASCII bytes in memory, first index write. Baseline ends with the allocation assertion failing. Production passes.",
+      "baseline": {
+        "push_allocations": [
+          109936640,
+          113639424,
+          113868800
+        ],
+        "remove_allocations": [
+          93470720,
+          93503488,
+          97484800
+        ]
+      },
+      "production": {
+        "push_allocations": [
+          39731200,
+          39714816,
+          39731200
+        ],
+        "remove_allocations": [
+          39960576,
+          39927808,
+          40140800
+        ]
+      }
+    },
+    "persisted_index": {
+      "fixture": "500 × 65,536 ASCII bytes, same pretty-printed index seeded on disk. Both binaries complete successfully. Includes fixture generation, backup, operation and fixture cleanup in elapsed time. Batch deletion removes 250 alternating IDs.",
+      "before": {
+        "push": {
+          "rss_median_mib": 139.88,
+          "elapsed_median_seconds": 1.86,
+          "runs": [
+            {
+              "rss_bytes": 146669568,
+              "wall_seconds": 2.34
+            },
+            {
+              "rss_bytes": 146669568,
+              "wall_seconds": 1.85
+            },
+            {
+              "rss_bytes": 146735104,
+              "wall_seconds": 1.86
+            }
+          ]
+        },
+        "remove": {
+          "rss_median_mib": 124.27,
+          "elapsed_median_seconds": 1.43,
+          "runs": [
+            {
+              "rss_bytes": 130301952,
+              "wall_seconds": 1.44
+            },
+            {
+              "rss_bytes": 130351104,
+              "wall_seconds": 1.43
+            },
+            {
+              "rss_bytes": 130301952,
+              "wall_seconds": 1.43
+            }
+          ]
+        }
+      },
+      "after": {
+        "push": {
+          "rss_median_mib": 38.22,
+          "elapsed_median_seconds": 2.52,
+          "runs": [
+            {
+              "rss_bytes": 40075264,
+              "wall_seconds": 2.92
+            },
+            {
+              "rss_bytes": 40026112,
+              "wall_seconds": 2.51
+            },
+            {
+              "rss_bytes": 40075264,
+              "wall_seconds": 2.52
+            }
+          ]
+        },
+        "remove": {
+          "rss_median_mib": 38.48,
+          "elapsed_median_seconds": 2.1,
+          "runs": [
+            {
+              "rss_bytes": 40288256,
+              "wall_seconds": 2.12
+            },
+            {
+              "rss_bytes": 40353792,
+              "wall_seconds": 2.09
+            },
+            {
+              "rss_bytes": 40402944,
+              "wall_seconds": 2.1
+            }
+          ]
+        }
+      }
+    },
+    "recording_64mib": {
+      "range-64k": {
+        "rss_median_mib": 5.52,
+        "elapsed_median_seconds": 0.0,
+        "runs": [
+          {
+            "rss_bytes": 5750784,
+            "wall_seconds": 0.0
+          },
+          {
+            "rss_bytes": 5783552,
+            "wall_seconds": 0.0
+          },
+          {
+            "rss_bytes": 5799936,
+            "wall_seconds": 0.0
+          }
+        ]
+      },
+      "open-range": {
+        "rss_median_mib": 69.45,
+        "elapsed_median_seconds": 0.01,
+        "runs": [
+          {
+            "rss_bytes": 72826880,
+            "wall_seconds": 0.01
+          },
+          {
+            "rss_bytes": 72761344,
+            "wall_seconds": 0.01
+          },
+          {
+            "rss_bytes": 72826880,
+            "wall_seconds": 0.01
+          }
+        ]
+      },
+      "whole": {
+        "rss_median_mib": 69.17,
+        "elapsed_median_seconds": 0.01,
+        "runs": [
+          {
+            "rss_bytes": 72531968,
+            "wall_seconds": 0.01
+          },
+          {
+            "rss_bytes": 72548352,
+            "wall_seconds": 0.01
+          },
+          {
+            "rss_bytes": 72531968,
+            "wall_seconds": 0.01
+          }
+        ]
+      }
+    }
+  },
+  "backend_review": [
+    {
+      "area": "截图、历史、标注与回收站",
+      "evidence": "capture::finalize_capture、snapshots 和 trash 的替换失败恢复与备份测试；原有架构检查约束复制与保存调用。",
+      "limits": "未进行物理屏幕或系统权限弹窗操作。"
+    },
+    {
+      "area": "剪贴板",
+      "evidence": "增删改为先序列化引用视图，磁盘提交成功后才移动条目、清除退役图片。基线和交付版本的完整进程 RSS 见 resources。",
+      "limits": "列表 IPC 返回值仍拥有自己的数据，压力样本衡量后台增删。"
+    },
+    {
+      "area": "共享存储、设置及素材/启动台缓存",
+      "evidence": "Durability 控制刷盘，公共 replace_file 创建独占临时文件。JSON 流式读写，使用同一文件句柄校验和备份。设置保留独立的无备份策略。",
+      "limits": "持久索引的 debug 压测总用时有所增加。Linux/Windows 启动台由平台 CI 覆盖。"
+    },
+    {
+      "area": "录屏",
+      "evidence": "macOS sidecar 的 stderr 使用 8,000 字节环形缓冲并按可解码边界留尾。测试输入约 2 MB，覆盖跨 UTF-8 边界及无效字节。",
+      "limits": "录像响应的 Vec 随合法请求跨度增长。64 MiB 实测列在 resources.recording_64mib，未改播放器的响应契约。"
+    },
+    {
+      "area": "Prompt、桌宠与缓存",
+      "evidence": "prompt_history::list_prompt_history 会克隆完整历史，现有测试要求保留超过旧上限的记录。素材目录保存消除了为序列化再复制一次整个列表。",
+      "limits": "本次未测 IPC 列表的峰值，未运行润色模型或外部素材下载。"
+    },
+    {
+      "area": "尚存的缓存重复",
+      "evidence": "pet.rs 的缩略图、抠色与走路动作分别写 .partialN 后改名。is_derived_cache_name 和删除测试识别此命名。",
+      "limits": "本次统一普通缓存与持久数据写入。动画派生文件仍遵循已有命名和清理协议。"
+    }
+  ],
+  "validation": {
+    "entry": "npm run check:task → npm run check",
+    "host": "macOS arm64",
+    "node_script_tests": 18,
+    "vitest": 709,
+    "rust_unit_tests_passed": 180,
+    "rust_unit_tests_ignored": 1,
+    "ignored": "published_library_archives_pass_snapshot_import_validation requires an external prepared Pets repository",
+    "cross_platform": "现有 CI 包含 Windows 和两个 Ubuntu 版本。本次本地结果只覆盖 macOS。",
+    "swift_tests_passed": 19,
+    "blind_rebuild": "59f38962bc 在新的临时目录从基线及匿名 diff 重建，全部八项自动评分复现。"
+  }
+}

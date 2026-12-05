@@ -1,0 +1,1148 @@
+{
+  "baseline": "39a9e3879d4de3f46f94fd535339d4b700f8bfee",
+  "unit": "UTF-8 文件字节。行号引用基线，字母拆分同一行的多个声明。文件夹和标题本身没有声明。",
+  "scope": "Git 管理的说明和规则，另外逐项扫描本机隐藏的 Agent 目录及第一方忽略目录。第三方依赖、构建产物和 Git 对象不是仓库维护指令。",
+  "classes": {
+    "R": "已由代码、类型、配置或旧版历史记录表达",
+    "M": "能由具体行为或工具核验",
+    "J": "依赖产品、任务或操作人的判断",
+    "读者": "面向用户或法律权利人，不从贡献者上下文推导删除"
+  },
+  "absent": [
+    "仓库内 SKILL.md 或 skills 包",
+    "Cursor、Copilot、Claude、Gemini、Windsurf 或嵌套 AGENTS 指令文件",
+    "独立的现行架构或规格 Markdown 文件"
+  ],
+  "files": [
+    {
+      "path": "AGENTS.md",
+      "bytes": 730,
+      "lines": 8,
+      "tracked": true,
+      "role": "仓库 Agent 根指令",
+      "action": "按消融门槛删除"
+    },
+    {
+      "path": "README.md",
+      "bytes": 15556,
+      "lines": 218,
+      "tracked": true,
+      "role": "英语使用与贡献指南",
+      "action": "精简维护者章节，保留安装、功能和署名"
+    },
+    {
+      "path": "README.zh-CN.md",
+      "bytes": 15188,
+      "lines": 218,
+      "tracked": true,
+      "role": "中文使用与贡献指南",
+      "action": "同英语版"
+    },
+    {
+      "path": ".github/release-notes.md",
+      "bytes": 4305,
+      "lines": 53,
+      "tracked": true,
+      "role": "发布给用户的变更、下载、安装与系统需求",
+      "action": "保留发布模板"
+    },
+    {
+      "path": ".github/release-notes-windows.md",
+      "bytes": 2264,
+      "lines": 34,
+      "tracked": true,
+      "role": "发布给 Windows 用户的变更、下载、安装与系统需求",
+      "action": "保留发布模板"
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 35149,
+      "lines": 674,
+      "tracked": true,
+      "role": "项目许可",
+      "action": "保留原文"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.md",
+      "bytes": 3106,
+      "lines": 55,
+      "tracked": true,
+      "role": "第三方代码、素材的权利及署名",
+      "action": "保留原文"
+    },
+    {
+      "path": "public/licenses/dsh-pet.txt",
+      "bytes": 1694,
+      "lines": 32,
+      "tracked": true,
+      "role": "随产品分发的许可",
+      "action": "保留原文"
+    },
+    {
+      "path": ".workbuddy-ai/memory/2026-09-12.md",
+      "bytes": 1212,
+      "lines": 17,
+      "tracked": false,
+      "role": "旧版 Swift 应用计划或历史 Agent 记忆",
+      "action": "移出工作副本，原件在本地可恢复归档"
+    },
+    {
+      "path": ".zcode/plans/plan-sess_7278e8d5-6042-4009-8917-53f7da8cd884.md",
+      "bytes": 4153,
+      "lines": 40,
+      "tracked": false,
+      "role": "旧版 Swift 应用计划或历史 Agent 记忆",
+      "action": "移出工作副本，原件在本地可恢复归档"
+    },
+    {
+      "path": ".zcode/plans/plan-sess_8c4407fc-7b5c-46c2-99e0-fd093948f186.md",
+      "bytes": 4949,
+      "lines": 71,
+      "tracked": false,
+      "role": "旧版 Swift 应用计划或历史 Agent 记忆",
+      "action": "移出工作副本，原件在本地可恢复归档"
+    },
+    {
+      "path": ".zcode/plans/plan-sess_beb341b4-4d54-4b09-a2d3-928109a23657.md",
+      "bytes": 3110,
+      "lines": 30,
+      "tracked": false,
+      "role": "旧版 Swift 应用计划或历史 Agent 记忆",
+      "action": "移出工作副本，原件在本地可恢复归档"
+    },
+    {
+      "path": ".tmp-simplify/contract-structure-before.txt",
+      "bytes": 3629,
+      "lines": 194,
+      "tracked": false,
+      "role": "历史检查输出",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": ".tmp-simplify/contract-sidebar-flash.txt",
+      "bytes": 3629,
+      "lines": 194,
+      "tracked": false,
+      "role": "历史检查输出",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": ".tmp-simplify/contract-interface-before.txt",
+      "bytes": 3629,
+      "lines": 194,
+      "tracked": false,
+      "role": "历史检查输出",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": ".tmp-simplify/contract-cleanup.txt",
+      "bytes": 3629,
+      "lines": 194,
+      "tracked": false,
+      "role": "历史检查输出",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": ".tmp-simplify/contract-structure-after.txt",
+      "bytes": 3629,
+      "lines": 194,
+      "tracked": false,
+      "role": "历史检查输出",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": ".tmp-simplify/contract-structure-final.txt",
+      "bytes": 3629,
+      "lines": 194,
+      "tracked": false,
+      "role": "历史检查输出",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": ".tmp-simplify/contract-interface-after.txt",
+      "bytes": 3629,
+      "lines": 194,
+      "tracked": false,
+      "role": "历史检查输出",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": ".tmp-simplify/contract-before.txt",
+      "bytes": 3646,
+      "lines": 195,
+      "tracked": false,
+      "role": "历史检查输出",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": ".tmp-simplify/timeline/out.txt",
+      "bytes": 3292,
+      "lines": 28,
+      "tracked": false,
+      "role": "历史检查输出",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": ".tmp-simplify/timeline/full-check.txt",
+      "bytes": 17905,
+      "lines": 325,
+      "tracked": false,
+      "role": "历史检查输出",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": ".tmp-simplify/timeline/build.txt",
+      "bytes": 3626,
+      "lines": 54,
+      "tracked": false,
+      "role": "历史检查输出",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": ".tmp-simplify/timeline/browser.txt",
+      "bytes": 1945,
+      "lines": 9,
+      "tracked": false,
+      "role": "历史检查输出",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": ".tmp-simplify/timeline/checks.txt",
+      "bytes": 226,
+      "lines": 9,
+      "tracked": false,
+      "role": "历史检查输出",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": "Snapshot-promo-mid-source/README.md",
+      "bytes": 1670,
+      "lines": 24,
+      "tracked": false,
+      "role": "宣传片工程说明",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": "Snapshot-promo-mid-source/fonts/OFL-Noto-CJK.txt",
+      "bytes": 14712,
+      "lines": 327,
+      "tracked": false,
+      "role": "宣传片工程许可或依赖清单",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": "Snapshot-promo-v26-source/requirements.txt",
+      "bytes": 23,
+      "lines": 2,
+      "tracked": false,
+      "role": "宣传片工程许可或依赖清单",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": "Snapshot-promo-v26-source/README.md",
+      "bytes": 6187,
+      "lines": 95,
+      "tracked": false,
+      "role": "宣传片工程说明",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": "Snapshot-promo-v26-source/fonts/OFL-Noto-CJK.txt",
+      "bytes": 14712,
+      "lines": 327,
+      "tracked": false,
+      "role": "宣传片工程许可或依赖清单",
+      "action": "本机独立工程或生成结果，未纳入上下文实验"
+    },
+    {
+      "path": ".claude/launch.json",
+      "bytes": 184,
+      "lines": 11,
+      "tracked": false,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": ".claude/settings.local.json",
+      "bytes": 2475,
+      "lines": 49,
+      "tracked": false,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": ".gitattributes",
+      "bytes": 90,
+      "lines": 5,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": ".github/dependabot.yml",
+      "bytes": 1275,
+      "lines": 38,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": ".github/workflows/check.yml",
+      "bytes": 2565,
+      "lines": 80,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": ".github/workflows/linux-packages.yml",
+      "bytes": 4145,
+      "lines": 103,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": ".github/workflows/release.yml",
+      "bytes": 9724,
+      "lines": 242,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": ".gitignore",
+      "bytes": 1620,
+      "lines": 64,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": ".nvmrc",
+      "bytes": 3,
+      "lines": 1,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "knip.json",
+      "bytes": 39,
+      "lines": 3,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "package.json",
+      "bytes": 1406,
+      "lines": 42,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "rust-toolchain.toml",
+      "bytes": 66,
+      "lines": 3,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "scripts/check-architecture.mjs",
+      "bytes": 23134,
+      "lines": 476,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "scripts/check-i18n.mjs",
+      "bytes": 5638,
+      "lines": 108,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "scripts/check.mjs",
+      "bytes": 1518,
+      "lines": 38,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "scripts/contract-snapshot.sh",
+      "bytes": 1961,
+      "lines": 38,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "scripts/i18n-usage.mjs",
+      "bytes": 1211,
+      "lines": 24,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "scripts/linux/check-env.sh",
+      "bytes": 3586,
+      "lines": 76,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "scripts/linux/check-glibc.sh",
+      "bytes": 891,
+      "lines": 17,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "scripts/linux/smoke-test.sh",
+      "bytes": 3044,
+      "lines": 83,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "scripts/node-gate.mjs",
+      "bytes": 380,
+      "lines": 8,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "scripts/tests/architecture-lint.mjs",
+      "bytes": 10279,
+      "lines": 288,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "scripts/tests/i18n-usage.mjs",
+      "bytes": 1400,
+      "lines": 29,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "scripts/tests/macos-signing.mjs",
+      "bytes": 2538,
+      "lines": 46,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "scripts/tests/node-gate.mjs",
+      "bytes": 606,
+      "lines": 16,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "scripts/windows/smoke-test.ps1",
+      "bytes": 2086,
+      "lines": 34,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "src-tauri/.taurignore",
+      "bytes": 354,
+      "lines": 6,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "src-tauri/Cargo.toml",
+      "bytes": 3729,
+      "lines": 104,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "src-tauri/capabilities/default.json",
+      "bytes": 637,
+      "lines": 18,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "src-tauri/tauri.conf.json",
+      "bytes": 3893,
+      "lines": 141,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "src-tauri/tauri.macos.conf.json",
+      "bytes": 291,
+      "lines": 14,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "tsconfig.json",
+      "bytes": 527,
+      "lines": 21,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    },
+    {
+      "path": "vite.config.ts",
+      "bytes": 1190,
+      "lines": 37,
+      "tracked": true,
+      "role": "可执行规则、测试或结构化配置",
+      "action": "已由相应解释器执行"
+    }
+  ],
+  "root_claims": [
+    {
+      "ref": "3a",
+      "kind": "R",
+      "subject": "截图、复制或标注、历史检索主流程",
+      "evidence": "capture::finalize_capture、annotate_save_copy、HistoryPage.test.tsx"
+    },
+    {
+      "ref": "3b",
+      "kind": "J",
+      "subject": "录屏、剪贴板、Prompt 和桌宠的产品职责范围",
+      "evidence": "部分模块边界已有架构检查，功能归属取决于产品决策"
+    },
+    {
+      "ref": "5a",
+      "kind": "J",
+      "subject": "优先选择直接、简单的实现",
+      "evidence": "无法单凭代码判断所有替代方案"
+    },
+    {
+      "ref": "5b",
+      "kind": "M",
+      "subject": "遵守已有模块依赖方向",
+      "evidence": "scripts/check-architecture.mjs 的 import、IPC、页面依赖检查及 Rust 可见性"
+    },
+    {
+      "ref": "5c",
+      "kind": "J",
+      "subject": "引入依赖或基础设施前核对两个 manifest",
+      "evidence": "构建读取 manifest。维护者是否先查过、项目是否需要一个新依赖，不能由构建结果判定"
+    },
+    {
+      "ref": "6a",
+      "kind": "J",
+      "subject": "避开一次性 shim 和兼容包装层",
+      "evidence": "兼容边界是否必要取决于调用方及旧数据"
+    },
+    {
+      "ref": "6b",
+      "kind": "M",
+      "subject": "持久化采用原子替换",
+      "evidence": "storage::replace_file、Durability 及失败留存测试"
+    },
+    {
+      "ref": "6c",
+      "kind": "M",
+      "subject": "已知 I/O 故障保住数据并可恢复",
+      "evidence": "storage 备份测试、clipboard_history::mutation_tests、settings 的 Windows 锁定文件测试"
+    },
+    {
+      "ref": "6d",
+      "kind": "J",
+      "subject": "判断其它操作系统故障应当退化到什么行为",
+      "evidence": "本次未将泛化判断编成语法禁令"
+    },
+    {
+      "ref": "7a",
+      "kind": "J",
+      "subject": "仅在布局和状态本身清楚时删说明",
+      "evidence": "需要人理解页面任务，本次没有变更界面"
+    },
+    {
+      "ref": "7b",
+      "kind": "M",
+      "subject": "保留键盘焦点",
+      "evidence": "ModelSettingsDialog.test.tsx、AnnotateWindow.test.tsx、HistoryPage.test.tsx 检查焦点及恢复"
+    },
+    {
+      "ref": "7c",
+      "kind": "M",
+      "subject": "具体错误可采取恢复操作",
+      "evidence": "HistoryPage.test.tsx 的删除失败、选区保留与重试交互"
+    },
+    {
+      "ref": "7d",
+      "kind": "J",
+      "subject": "对新错误选择适当的恢复动作",
+      "evidence": "恢复动作随故障与用户任务变化"
+    },
+    {
+      "ref": "8a",
+      "kind": "J",
+      "subject": "一次完整任务单独提交",
+      "evidence": "Git 能计数，无法推断任务语义是否完整"
+    },
+    {
+      "ref": "8b",
+      "kind": "M",
+      "subject": "Agent 交付分支以 codex/ 开头",
+      "evidence": "npm run check:task，scripts/tests/task-branch.mjs"
+    },
+    {
+      "ref": "8c",
+      "kind": "M",
+      "subject": "Agent 交付时保护 main",
+      "evidence": "交付入口拒绝 main 和 detached HEAD，本次另对比 main 基线。服务端分支保护属于远端设置"
+    },
+    {
+      "ref": "8d",
+      "kind": "M",
+      "subject": "交付前运行完整检查",
+      "evidence": "check:task 调用 npm run check；CI 分别执行 check:frontend 与平台矩阵 check:rust"
+    }
+  ],
+  "readme_claims": {
+    "applies_to": [
+      "README.md",
+      "README.zh-CN.md"
+    ],
+    "statements": [
+      {
+        "ref": "3,5",
+        "kind": "R",
+        "subject": "CI 徽章与双语入口",
+        "evidence": "GitHub 工作流、相对链接检查"
+      },
+      {
+        "ref": "7,9",
+        "kind": "R/J",
+        "subject": "产品功能与轻量等体验描述",
+        "evidence": "功能由 Tauri 命令实现，体验形容不构成开发约束"
+      },
+      {
+        "ref": "16–17,20–21,26–27,30–31",
+        "kind": "R",
+        "subject": "四幅界面图及功能说明",
+        "evidence": "对应页面和图像文件"
+      },
+      {
+        "ref": "38,42–57",
+        "kind": "R",
+        "subject": "玛奇玛目录导入、交互和动画预览",
+        "evidence": "素材目录及图像文件"
+      },
+      {
+        "ref": "63,65–66,70–79",
+        "kind": "R",
+        "subject": "大肥鱼来源、动作、手势与对应预览",
+        "evidence": "petBehavior、petThrowPhysics、素材图像与署名"
+      },
+      {
+        "ref": "83",
+        "kind": "读者",
+        "subject": "角色来源和媒介许可",
+        "evidence": "第三方声明"
+      },
+      {
+        "ref": "87",
+        "kind": "R",
+        "subject": "窗口、全屏和 X11 滚动截图，复制、历史及标注",
+        "evidence": "capture、snapshots、Linux scrolling"
+      },
+      {
+        "ref": "88",
+        "kind": "R",
+        "subject": "单窗口 MP4、默认目录与音频选项",
+        "evidence": "recording、各平台 recorder"
+      },
+      {
+        "ref": "89–90",
+        "kind": "R",
+        "subject": "图库、剪贴板、标注与回收站",
+        "evidence": "HistoryPage、AnnotateWindow、clipboard_history、trash"
+      },
+      {
+        "ref": "91–93",
+        "kind": "R",
+        "subject": "润色与凭证、伴侣素材、快捷键与托盘",
+        "evidence": "polish、pet、shortcuts、actions"
+      },
+      {
+        "ref": "99–109",
+        "kind": "M",
+        "subject": "逐平台能力矩阵和隐藏不可用项",
+        "evidence": "capabilities、OS adapters、pages-render.test.tsx；原生环境验证属于平台测试"
+      },
+      {
+        "ref": "113,117–120",
+        "kind": "R",
+        "subject": "安装包与 CPU 架构",
+        "evidence": "发布工作流和构建配置"
+      },
+      {
+        "ref": "124–126,131",
+        "kind": "M/J",
+        "subject": "首次打开、平台权限、授权失效后的操作",
+        "evidence": "签名方式和权限请求可核验；用户授权及恢复需要交互"
+      },
+      {
+        "ref": "138,142–147",
+        "kind": "R",
+        "subject": "Linux 可选依赖和安装命令",
+        "evidence": "scripts/linux 和平台适配器"
+      },
+      {
+        "ref": "153,155–156",
+        "kind": "M",
+        "subject": "素材容器、默认姿态、走路动作名及镜像",
+        "evidence": "pet、petNames、petWalk 及对应测试"
+      },
+      {
+        "ref": "157",
+        "kind": "M/J",
+        "subject": "GIF 边缘处理和 WebM 导出建议",
+        "evidence": "pet_key 测试，创作者选择编码方式"
+      },
+      {
+        "ref": "158",
+        "kind": "M",
+        "subject": "动画与压缩包限额",
+        "evidence": "pet 素材导入上限"
+      },
+      {
+        "ref": "159–160",
+        "kind": "R",
+        "subject": "可见边界、缩放以及 pet.json 基准画布",
+        "evidence": "pet_layout、petSize、petAutoScale"
+      },
+      {
+        "ref": "164a",
+        "kind": "R",
+        "subject": "Node 与 Rust 版本",
+        "evidence": "改链到 .nvmrc 与 rust-toolchain.toml"
+      },
+      {
+        "ref": "164b",
+        "kind": "M",
+        "subject": "平台依赖、macOS Swift 和 Linux 安装入口",
+        "evidence": "scripts/linux/install-deps.sh、scripts/build-recorder-sidecar.sh，保留读者安装入口"
+      },
+      {
+        "ref": "167–170",
+        "kind": "M",
+        "subject": "选择工具链、装依赖、调试与构建",
+        "evidence": "package.json 和锁文件；保留人工快速开始命令"
+      },
+      {
+        "ref": "179–183",
+        "kind": "R",
+        "subject": "五个验证命令及各自工作范围",
+        "evidence": "改为总入口和 package.json 链接，CI 执行检查"
+      },
+      {
+        "ref": "186a",
+        "kind": "R",
+        "subject": "浏览器 demo 数据与启动入口",
+        "evidence": "vite.config.ts、前端 demo 路径；保留读者的预览入口"
+      },
+      {
+        "ref": "186b",
+        "kind": "J",
+        "subject": "何时需要桌面环境真机验证",
+        "evidence": "人类联调注意事项，不加载为仓库指令"
+      },
+      {
+        "ref": "190a",
+        "kind": "R",
+        "subject": "默认签名、CI 临时签名选择",
+        "evidence": "scripts/tauri.mjs、scripts/tests/macos-signing.mjs"
+      },
+      {
+        "ref": "190b",
+        "kind": "J",
+        "subject": "多证书时的身份选择与避免覆盖授权",
+        "evidence": "维护者人工选择，保留操作说明"
+      },
+      {
+        "ref": "195–203",
+        "kind": "R",
+        "subject": "项目目录图与职责说明",
+        "evidence": "目录树和现有架构检查；删除图，其中硬件验证文档在基线已不存在"
+      },
+      {
+        "ref": "208a",
+        "kind": "M",
+        "subject": "标签触发发布",
+        "evidence": "发布工作流 on.push.tags，保留人工触发入口"
+      },
+      {
+        "ref": "208b",
+        "kind": "R",
+        "subject": "平台矩阵、冒烟测试、校验和、草稿 Release",
+        "evidence": "改链到 .github/workflows/release.yml"
+      },
+      {
+        "ref": "212–末",
+        "kind": "读者",
+        "subject": "作品权利、许可与署名",
+        "evidence": "保留"
+      }
+    ]
+  },
+  "local_agent_claims": {
+    ".workbuddy-ai/memory/2026-09-12.md": [
+      {
+        "ref": "5–6",
+        "kind": "R",
+        "subject": "过去提交、文件数和远端初态的记录"
+      },
+      {
+        "ref": "7",
+        "kind": "J",
+        "subject": "只适用于过去一次操作的授权"
+      },
+      {
+        "ref": "9–13",
+        "kind": "R",
+        "subject": "已执行的 Git 命令、历史结果和当时的远端配置"
+      },
+      {
+        "ref": "17",
+        "kind": "J",
+        "subject": "作者对长期习惯的推断及当次确认习惯"
+      }
+    ],
+    ".zcode/plans/plan-sess_7278e8d5-6042-4009-8917-53f7da8cd884.md": [
+      {
+        "ref": "3",
+        "kind": "J/R",
+        "subject": "旧任务范围、焦点与当时文件状态"
+      },
+      {
+        "ref": "5–10",
+        "kind": "M",
+        "subject": "录制过渡、失败与重入"
+      },
+      {
+        "ref": "12–17",
+        "kind": "M",
+        "subject": "桌宠控制与录制状态、初始目标"
+      },
+      {
+        "ref": "19–23",
+        "kind": "M",
+        "subject": "列表约束、复用、诊断与进程生命周期"
+      },
+      {
+        "ref": "25–28",
+        "kind": "M",
+        "subject": "草稿驻留范围与窗口生命周期"
+      },
+      {
+        "ref": "29",
+        "kind": "R",
+        "subject": "注释复述签名与生命周期"
+      },
+      {
+        "ref": "31–33",
+        "kind": "M",
+        "subject": "编译和空白检查"
+      },
+      {
+        "ref": "34",
+        "kind": "R/J",
+        "subject": "旧工程无测试 target 的陈述和当时验证取舍"
+      },
+      {
+        "ref": "38–39",
+        "kind": "J",
+        "subject": "当次刻意排除的工作"
+      },
+      {
+        "ref": "40",
+        "kind": "M",
+        "subject": "popover 不抢焦点"
+      }
+    ],
+    ".zcode/plans/plan-sess_8c4407fc-7b5c-46c2-99e0-fd093948f186.md": [
+      {
+        "ref": "3",
+        "kind": "M",
+        "subject": "目标窗口、复制格式与反馈"
+      },
+      {
+        "ref": "7,9–25",
+        "kind": "M",
+        "subject": "旧 NSView/NSPanel API、布局、拖动阈值、位置、回调"
+      },
+      {
+        "ref": "27,29–48",
+        "kind": "M",
+        "subject": "旧应用切换、目标跟踪、截取和生命周期"
+      },
+      {
+        "ref": "49,51",
+        "kind": "J",
+        "subject": "当次保留既有行为的范围"
+      },
+      {
+        "ref": "53",
+        "kind": "R",
+        "subject": "旧 API 已接受 PID"
+      },
+      {
+        "ref": "57–63",
+        "kind": "M",
+        "subject": "构建、启动、目标切换、复制、重开与快捷键验收"
+      },
+      {
+        "ref": "67–71",
+        "kind": "J",
+        "subject": "原型的五项范围取舍"
+      }
+    ],
+    ".zcode/plans/plan-sess_beb341b4-4d54-4b09-a2d3-928109a23657.md": [
+      {
+        "ref": "1",
+        "kind": "J",
+        "subject": "只处理旧 Swift 目录内的审查问题"
+      },
+      {
+        "ref": "3–4",
+        "kind": "M/J",
+        "subject": "焦点、点击阈值与原有注释风格"
+      },
+      {
+        "ref": "6–7",
+        "kind": "M",
+        "subject": "录制过渡与菜单"
+      },
+      {
+        "ref": "9–10",
+        "kind": "M",
+        "subject": "PID 生存期检查"
+      },
+      {
+        "ref": "12–13",
+        "kind": "M",
+        "subject": "随窗口隐藏保留草稿"
+      },
+      {
+        "ref": "15–16",
+        "kind": "M",
+        "subject": "列表错误原因"
+      },
+      {
+        "ref": "18–19",
+        "kind": "M",
+        "subject": "单元格标识与自动布局"
+      },
+      {
+        "ref": "21–22",
+        "kind": "J",
+        "subject": "旧代码风格选择"
+      },
+      {
+        "ref": "23",
+        "kind": "M",
+        "subject": "清理过期提示"
+      },
+      {
+        "ref": "24",
+        "kind": "R/J",
+        "subject": "未使用的回调与当时选取的最小改动"
+      },
+      {
+        "ref": "27–30",
+        "kind": "M",
+        "subject": "构建、安装、历史 harness 与交互验收"
+      }
+    ]
+  },
+  "historic_context": "三份计划指向已移除的 Sources/WindowSnap。M 表示该旧目标可测试，未将过时 UI、命令或相互矛盾的草稿持久化要求迁到现产品。旧远端操作也不构成当前授权。",
+  "runtime_prompts": {
+    "file": "src-tauri/src/polish.rs",
+    "file_bytes": 25644,
+    "template_bytes": {
+      "DEFAULT_PROMPT": 3360,
+      "DEFAULT_PROMPT_EN": 3618
+    },
+    "purpose": "应用发给用户所选润色模型的产品输入。各实验代码树相同，没有改写或比较此功能。",
+    "statements": [
+      {
+        "ref": "13/35",
+        "kind": "J",
+        "subject": "改写角色、只输出指令、任务边界"
+      },
+      {
+        "ref": "15/37,17/39",
+        "kind": "J",
+        "subject": "保持原意及扩展依据"
+      },
+      {
+        "ref": "20/42",
+        "kind": "J",
+        "subject": "语种及混写"
+      },
+      {
+        "ref": "21/43",
+        "kind": "J",
+        "subject": "目标、范围、阶段"
+      },
+      {
+        "ref": "22/44",
+        "kind": "M",
+        "subject": "保护块、路径等逐字保留；适合独立的润色输出对照测试"
+      },
+      {
+        "ref": "23/45",
+        "kind": "J",
+        "subject": "未知对象留给下游定位"
+      },
+      {
+        "ref": "24/46",
+        "kind": "J",
+        "subject": "保留上下文指代"
+      },
+      {
+        "ref": "25/47",
+        "kind": "J",
+        "subject": "区分事实和建议"
+      },
+      {
+        "ref": "26/48",
+        "kind": "J",
+        "subject": "术语选择"
+      },
+      {
+        "ref": "27/49",
+        "kind": "J",
+        "subject": "补充边界"
+      },
+      {
+        "ref": "28/50",
+        "kind": "J",
+        "subject": "依任务类型决定深度"
+      },
+      {
+        "ref": "29/51",
+        "kind": "M/J",
+        "subject": "外层格式和冗余内容"
+      },
+      {
+        "ref": "30/52",
+        "kind": "J",
+        "subject": "单条可执行结果及何时询问"
+      },
+      {
+        "ref": "31/53",
+        "kind": "J",
+        "subject": "决策类草稿的判断步骤"
+      },
+      {
+        "ref": "33/55",
+        "kind": "J",
+        "subject": "产出前复核"
+      }
+    ]
+  },
+  "public_template_claims": {
+    ".github/release-notes.md": [
+      {
+        "ref": "5–9,47",
+        "kind": "R",
+        "subject": "已发功能、平台适配、导入方式"
+      },
+      {
+        "ref": "11,17–27",
+        "kind": "R",
+        "subject": "按架构选择安装包与校验和"
+      },
+      {
+        "ref": "31–34",
+        "kind": "M/J",
+        "subject": "安装、签名与权限操作"
+      },
+      {
+        "ref": "38,42–45,51–53",
+        "kind": "R",
+        "subject": "可选依赖和系统要求"
+      }
+    ],
+    ".github/release-notes-windows.md": [
+      {
+        "ref": "3",
+        "kind": "J",
+        "subject": "该版发布次序"
+      },
+      {
+        "ref": "7–11,30",
+        "kind": "R",
+        "subject": "已发功能及素材入口"
+      },
+      {
+        "ref": "17–22,34",
+        "kind": "R",
+        "subject": "平台、架构、安装包和校验和"
+      },
+      {
+        "ref": "26,28",
+        "kind": "M/J",
+        "subject": "安装、运行时和签名提示"
+      }
+    ],
+    "license_files": {
+      "paths": [
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.md",
+        "public/licenses/dsh-pet.txt"
+      ],
+      "subject": "法律条款及来源、版权和资产归属记录，受众为获得软件或素材的人。保留原文。"
+    }
+  },
+  "maintainer_comments": [
+    {
+      "file": ".github/workflows/check.yml",
+      "ref": "1–8,41,54,61,63",
+      "kind": "M/J",
+      "subject": "push/PR 触发、四个 runner、工具链同步与共享检查入口可执行。历史上跨平台漏编的原因属于维护背景。",
+      "evidence": "工作流和 scripts/check-architecture.mjs 的 CI 矩阵与版本检查"
+    },
+    {
+      "file": "scripts/contract-snapshot.sh",
+      "ref": "2–4",
+      "kind": "M/J",
+      "subject": "同一接口的输出可逐字比较；一次变更是否宣称纯重构要由维护者判断。",
+      "evidence": "脚本生成 IPC、事件和数据类型等清单"
+    },
+    {
+      "file": ".github/dependabot.yml",
+      "ref": "1–2,11,28–29,33",
+      "kind": "M/J",
+      "subject": "更新频率、分组、数量与忽略范围由 YAML 执行；降低维护负担及生态兼容原因是选择依据。",
+      "evidence": "updates、groups、open-pull-requests-limit、ignore"
+    }
+  ]
+}
