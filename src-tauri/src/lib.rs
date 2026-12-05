@@ -23,6 +23,7 @@ mod recording;
 mod settings;
 mod shortcuts;
 mod snapshots;
+mod storage;
 mod tracker;
 mod trash;
 
@@ -46,7 +47,7 @@ use arboard::{Clipboard, ImageData};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use image::{ImageFormat, RgbaImage};
 use parking_lot::Mutex;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     borrow::Cow,
@@ -62,6 +63,7 @@ use std::{
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use storage::{json_backup_path, read_json_with_backup, write_cache_atomic, write_json_atomic};
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -236,111 +238,6 @@ pub(crate) fn truncate(value: &str, max: usize) -> String {
         return value.into();
     }
     value.chars().take(max).collect::<String>() + "…"
-}
-
-fn json_backup_path(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".bak");
-    path.with_file_name(name)
-}
-
-fn atomic_write_bytes(path: &Path, payload: &[u8]) -> Result<(), String> {
-    static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| "数据文件路径缺少文件名".to_string())?;
-    let (temporary, mut file) = loop {
-        let mut name = file_name.to_os_string();
-        name.push(format!(
-            ".{}.{}.tmp",
-            std::process::id(),
-            TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let candidate = path.with_file_name(name);
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => break (candidate, file),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error.to_string()),
-        }
-    };
-    use std::io::Write;
-    let result = file.write_all(payload).and_then(|_| file.sync_all());
-    drop(file);
-    let result = result.and_then(|_| fs::rename(&temporary, path));
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result.map_err(|error| error.to_string())
-}
-
-/// 缩略图等可重建缓存文件的无锁原子写入：同目录写临时文件再 rename，
-/// 避免并发 `media://` 请求读到半截文件，同时省去 `sync_all` 硬件刷盘阻塞截图主路径。
-pub(crate) fn write_cache_atomic(path: &Path, payload: &[u8]) -> Result<(), String> {
-    static CACHE_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| "数据文件路径缺少文件名".to_string())?;
-    let mut temp_name = file_name.to_os_string();
-    temp_name.push(format!(
-        ".{}.{}.tmp",
-        std::process::id(),
-        CACHE_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let temporary = path.with_file_name(temp_name);
-    fs::write(&temporary, payload).map_err(|error| error.to_string())?;
-    if let Err(error) = fs::rename(&temporary, path) {
-        let _ = fs::remove_file(&temporary);
-        return Err(error.to_string());
-    }
-    Ok(())
-}
-
-/// 写入 JSON 前保留上一份可解析的版本。替换本身通过同目录临时文件完成，
-/// 避免进程中断后只留下半截文件。
-pub(crate) fn write_json_atomic<T: Serialize + ?Sized>(
-    path: &Path,
-    value: &T,
-) -> Result<(), String> {
-    let payload = serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?;
-    if let Ok(previous) = fs::read(path) {
-        if serde_json::from_slice::<serde::de::IgnoredAny>(&previous).is_ok() {
-            if let Err(error) = atomic_write_bytes(&json_backup_path(path), &previous) {
-                eprintln!(
-                    "snapshot: could not preserve backup for {}: {error}",
-                    path.display()
-                );
-            }
-        }
-    }
-    atomic_write_bytes(path, &payload)
-}
-
-/// 主文件损坏时读取上一份有效备份，避免把历史静默显示为空。
-pub(crate) fn read_json_with_backup<T: DeserializeOwned>(path: &Path) -> Option<T> {
-    if let Ok(bytes) = fs::read(path) {
-        if let Ok(value) = serde_json::from_slice(&bytes) {
-            return Some(value);
-        }
-    }
-    let backup = json_backup_path(path);
-    let bytes = fs::read(&backup).ok()?;
-    let value = serde_json::from_slice(&bytes).ok()?;
-    eprintln!(
-        "snapshot: recovered {} from {}",
-        path.display(),
-        backup.display()
-    );
-    Some(value)
 }
 
 fn now_millis() -> u64 {
