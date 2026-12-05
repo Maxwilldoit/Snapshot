@@ -7,7 +7,7 @@ use super::*;
 use image::ImageReader;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::{io::Cursor, sync::OnceLock};
+use std::{collections::HashSet, io::Cursor, sync::OnceLock};
 
 /// 最多保留的条数；超出后从最旧的一端连同图片文件一起删。
 const MAX_ENTRIES: usize = 500;
@@ -112,14 +112,10 @@ impl ClipboardHistory {
             }
         }
 
-        let mut next = Vec::with_capacity(self.entries.len().min(MAX_ENTRIES) + 1);
-        next.push(entry.clone());
-        next.extend(self.entries.iter().cloned());
-        let evicted: Vec<_> = if next.len() > MAX_ENTRIES {
-            next.drain(MAX_ENTRIES..).collect()
-        } else {
-            Vec::new()
-        };
+        let keep = self.entries.len().min(MAX_ENTRIES - 1);
+        let mut next = Vec::with_capacity(keep + 1);
+        next.push(&entry);
+        next.extend(&self.entries[..keep]);
 
         if let Err(error) = write_json_atomic(&self.path, &next) {
             if image.is_some() {
@@ -128,32 +124,30 @@ impl ClipboardHistory {
             return Err(error);
         }
 
-        self.entries = next;
-        for old in evicted {
+        for old in self.entries.drain(keep..) {
             if old.kind == "image" {
                 remove_image_files(&self.dir, &old.id);
             }
         }
+        self.entries.insert(0, entry.clone());
         Ok(entry)
     }
 
     fn remove(&mut self, ids: &[String]) -> Result<(), String> {
-        let (removed, kept): (Vec<_>, Vec<_>) = self
-            .entries
-            .iter()
-            .cloned()
-            .partition(|item| ids.contains(&item.id));
-        if removed.is_empty() {
+        let ids: HashSet<_> = ids.iter().map(String::as_str).collect();
+        let keep = |entry: &ClipboardHistoryEntry| !ids.contains(entry.id.as_str());
+        let kept: Vec<_> = self.entries.iter().filter(|entry| keep(entry)).collect();
+        if kept.len() == self.entries.len() {
             return Ok(());
         }
-        // 先写新索引，成功后再提交内存并清理旧图片文件，保证写盘失败时内存与磁盘一致。
         write_json_atomic(&self.path, &kept)?;
-        self.entries = kept;
-        for item in &removed {
-            if item.kind == "image" {
-                remove_image_files(&self.dir, &item.id);
+        self.entries.retain(|entry| {
+            let retain = keep(entry);
+            if !retain && entry.kind == "image" {
+                remove_image_files(&self.dir, &entry.id);
             }
-        }
+            retain
+        });
         Ok(())
     }
 }
@@ -510,6 +504,9 @@ pub(crate) fn read_thumbnail(state: &AppState, id: &str) -> Result<Vec<u8>, Stri
     let _ = write_cache_atomic(&thumb, &encoded);
     Ok(encoded)
 }
+
+#[cfg(test)]
+mod mutation_tests;
 
 #[cfg(test)]
 mod tests {
