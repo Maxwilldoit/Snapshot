@@ -1,0 +1,148 @@
+{
+  "baseline": "cd68703985d41dc9a6428ff6ef3ec85d64845f4a",
+  "fixture": {
+    "name": "Snapshot-range64.mp4",
+    "bytes": 67108864,
+    "sha256": "f32f440d7538eabf2534612f7cf3ee20b188364ce6df2604aea8d7732b00057b",
+    "duration_seconds": 16,
+    "streams": [
+      "H.264 1280×720, 30 fps",
+      "AAC"
+    ],
+    "source": "16 seconds of snapshot-mid.MP4, with a 1,311,783-byte MP4 free box to reach exactly 64 MiB"
+  },
+  "environment": {
+    "os": "macOS 15.7.7 arm64",
+    "build": "Cargo dev profile, locked dependencies",
+    "cache": "warm",
+    "run_order": "fresh processes, alternating before/after pairs",
+    "metric": "median elapsed time and median per-process peak RSS from /usr/bin/time -l"
+  },
+  "rust_reader": {
+    "runs_per_cell": 10,
+    "elapsed_scope": "read_file_range including open, seek, allocation, read and release; scan consumes all 64 MiB",
+    "measurements": {
+      "first": {
+        "before": {
+          "peak_rss_mib": 69.281,
+          "elapsed_ms": 10.474
+        },
+        "after": {
+          "peak_rss_mib": 6.25,
+          "elapsed_ms": 0.226
+        }
+      },
+      "scan": {
+        "before": {
+          "peak_rss_mib": 69.281,
+          "elapsed_ms": 9.963
+        },
+        "after": {
+          "peak_rss_mib": 7.859,
+          "elapsed_ms": 5.645
+        }
+      },
+      "seek": {
+        "before": {
+          "peak_rss_mib": 5.266,
+          "elapsed_ms": 0.09
+        },
+        "after": {
+          "peak_rss_mib": 5.297,
+          "elapsed_ms": 0.096
+        }
+      }
+    },
+    "seek_range": "bytes=41943040-42008575"
+  },
+  "wkwebview_transfer": {
+    "runs_per_cell": 6,
+    "elapsed_scope": "fetch over media:// through WKWebView until arrayBuffer resolves, excluding window startup; each open-ended continuation is a separate request",
+    "rss_scope": "Tauri host process lifetime including startup; WebKit child processes excluded",
+    "measurements": {
+      "first": {
+        "before": {
+          "peak_rss_mib": 222.609,
+          "elapsed_ms": 74.0
+        },
+        "after": {
+          "peak_rss_mib": 95.977,
+          "elapsed_ms": 45.0
+        }
+      },
+      "scan": {
+        "before": {
+          "peak_rss_mib": 222.555,
+          "elapsed_ms": 75.0
+        },
+        "after": {
+          "peak_rss_mib": 98.578,
+          "elapsed_ms": 103.5
+        }
+      }
+    }
+  },
+  "protocol": {
+    "open_response_limit_bytes": 1048576,
+    "contiguous_responses": 64,
+    "reassembled_sha256_matches_file": true,
+    "checked_header_and_body_cases": 10
+  },
+  "playback": {
+    "src_fragment_seconds": 0.1,
+    "continuous_ended_seconds": 16,
+    "seeked_then_resumed_seconds": [
+      12.25,
+      2.25,
+      15.4
+    ],
+    "engines": {
+      "webkit": {
+        "transport": "Tauri media://, WKWebView",
+        "before_and_after_passed": true,
+        "request_count": {
+          "before": 1731,
+          "after": 1731
+        },
+        "open_ended_requests": {
+          "before": 0,
+          "after": 0
+        },
+        "largest_response_bytes": {
+          "before": 238137,
+          "after": 238137
+        }
+      },
+      "chromium": {
+        "transport": "headless Chrome 158 via loopback HTTP adapter forwarding the Rust media response",
+        "before_and_after_passed": true,
+        "request_count": {
+          "before": 14,
+          "after": 110
+        },
+        "open_ended_requests": {
+          "before": 14,
+          "after": 110
+        },
+        "largest_response_bytes": {
+          "before": 67108864,
+          "after": 1048576
+        }
+      }
+    }
+  },
+  "previous_sparse_fixture": {
+    "recreated_bytes": 67108864,
+    "sha256": "3b6a07d0d404fab4e23b6d34bc6696a6a312dd92821332385e5af7c01c421351",
+    "first": {
+      "before": {
+        "peak_rss_mib": 69.281,
+        "elapsed_ms": 10.205
+      },
+      "after": {
+        "peak_rss_mib": 6.25,
+        "elapsed_ms": 0.207
+      }
+    }
+  }
+}
