@@ -232,6 +232,34 @@ test("rejects persisting mutated memory without rollback, accepts restore and wr
   }
 });
 
+test("rejects Tauri NPM packages whose major.minor drifts from the Rust crate", () => {
+  const lock = (api, cli) =>
+    JSON.stringify({
+      packages: {
+        "node_modules/@tauri-apps/api": { version: api },
+        "node_modules/@tauri-apps/cli": { version: cli },
+      },
+    });
+  const cargoLock = '[[package]]\nname = "tauri"\nversion = "2.12.5"\n';
+  const aligned = makeMinimalFixture(({ write }) => {
+    write("package-lock.json", lock("2.12.4", "2.12.9"));
+    write("src-tauri/Cargo.lock", cargoLock);
+  });
+  const drifted = makeMinimalFixture(({ write }) => {
+    write("package-lock.json", lock("2.13.0", "2.13.0"));
+    write("src-tauri/Cargo.lock", cargoLock);
+  });
+  try {
+    assert.deepEqual(auditRepository(aligned).filter((f) => f.includes("tauri crate")), []);
+    const findings = auditRepository(drifted).filter((f) => f.includes("tauri crate"));
+    assert.equal(findings.length, 2);
+    assert.match(findings[0], /@tauri-apps\/api 2\.13\.0 .*2\.12\.x/);
+  } finally {
+    fs.rmSync(aligned, { recursive: true, force: true });
+    fs.rmSync(drifted, { recursive: true, force: true });
+  }
+});
+
 test("rejects dead IPC commands, upward lib imports, unlabelled icon buttons, and missing CI runners", () => {
   const dir = makeMinimalFixture(({ write }) => {
     write(
