@@ -80,8 +80,6 @@ fn into_response(result: Result<Media, String>) -> Response<Vec<u8>> {
     built.unwrap_or_default()
 }
 
-/// 录像单独一条路：文件可能几百 MB，按 Range 只读播放器要的那一段；
-/// 没有 Range（或解析不了）就整文件回 200。成品内容不再变，允许长期缓存。
 fn recording_response(
     app: &AppHandle,
     id: &str,
@@ -90,31 +88,42 @@ fn recording_response(
     let state = app.state::<AppState>();
     let range = range.and_then(|value| value.to_str().ok());
     match recording::read_range(&state, id, range) {
-        Ok((total, span, bytes)) => {
-            let builder = Response::builder()
-                .header(header::CONTENT_TYPE, "video/mp4")
-                .header(header::CONTENT_LENGTH, bytes.len().to_string())
-                .header(header::ACCEPT_RANGES, "bytes")
-                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-                .header(header::CACHE_CONTROL, "max-age=31536000, immutable");
-            let built = match span {
-                Some((start, end)) => builder
-                    .status(StatusCode::PARTIAL_CONTENT)
-                    .header(
-                        header::CONTENT_RANGE,
-                        format!("bytes {start}-{end}/{total}"),
-                    )
-                    .body(bytes),
-                None => builder.body(bytes),
-            };
-            built.unwrap_or_default()
-        }
-        Err(message) => Response::builder()
-            .status(StatusCode::NOT_FOUND)
-            .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-            .body(message.into_bytes())
-            .unwrap_or_default(),
+        Ok((total, span, bytes)) => recording_byte_response(total, span, bytes),
+        Err(message) => into_response(Err(message)),
     }
+}
+
+fn recording_byte_response(
+    total: u64,
+    span: recording::RecordingRange,
+    bytes: Vec<u8>,
+) -> Response<Vec<u8>> {
+    use recording::RecordingRange::{Full, Partial, Unsatisfiable};
+
+    let builder = Response::builder()
+        .header(header::CONTENT_TYPE, "video/mp4")
+        .header(header::CONTENT_LENGTH, bytes.len().to_string())
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+    let builder = match span {
+        Partial(start, end) => builder.status(StatusCode::PARTIAL_CONTENT).header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{end}/{total}"),
+        ),
+        Full => builder,
+        Unsatisfiable => {
+            return builder
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{total}"))
+                .header(header::CACHE_CONTROL, "no-store")
+                .body(bytes)
+                .unwrap_or_default();
+        }
+    };
+    builder
+        .header(header::CACHE_CONTROL, "max-age=31536000, immutable")
+        .body(bytes)
+        .unwrap_or_default()
 }
 
 fn serve(app: &AppHandle, path: &str) -> Result<Media, String> {
@@ -306,6 +315,29 @@ fn audio_mime(path: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recording_headers_describe_the_body_and_the_complete_file() {
+        use recording::RecordingRange::{Full, Partial, Unsatisfiable};
+
+        let response = recording_byte_response(10, Partial(2, 4), b"234".to_vec());
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 2-4/10");
+        assert_eq!(response.headers()[header::CONTENT_LENGTH], "3");
+        assert_eq!(response.headers()[header::ACCEPT_RANGES], "bytes");
+        assert_eq!(response.body(), b"234");
+
+        let response = recording_byte_response(10, Unsatisfiable, Vec::new());
+        assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes */10");
+        assert_eq!(response.headers()[header::CONTENT_LENGTH], "0");
+        assert!(response.body().is_empty());
+
+        let response = recording_byte_response(3, Full, b"123".to_vec());
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!response.headers().contains_key(header::CONTENT_RANGE));
+        assert_eq!(response.headers()[header::CONTENT_LENGTH], "3");
+    }
 
     #[test]
     fn audio_types_follow_the_import_filter() {
