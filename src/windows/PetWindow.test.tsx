@@ -1279,8 +1279,8 @@ describe("桌宠：超出基准画布时把窗口撑大", () => {
         };
         if (command === "load_settings") {
           return settingsWith({
-            id: "pet-hoop",
-            name: "hoop",
+            id: "pet-leap",
+            name: "leap",
             path: "",
             entry: idle.entry,
             animations: [idle.entry, dunk.entry],
