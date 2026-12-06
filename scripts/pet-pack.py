@@ -2,7 +2,7 @@
 """把共用一张大画布的桌宠 GIF 包裁成「平时一个基准画布，不够再单独放大」。
 
 适用的包：每个动作本来画在同一张坐标系里（为了迁就固定方窗，透明边补到一样大），
-人物的脚在每张图的同一个像素上。篮球扣篮包 hoop-23 就是这样：篮筐把画布撑到
+人物的脚在每张图的同一个像素上。带大范围特效或道具动作的包就是这样：大动作把画布撑到
 569×569，人只占下半截。
 
 脚本会：
@@ -16,7 +16,7 @@
 
 用法：
 
-    python3 scripts/pet-pack.py hoop-23-gifs.zip hoop-23-fitted.zip
+    python3 scripts/pet-pack.py raw-gifs.zip fitted-gifs.zip
     python3 scripts/pet-pack.py --self-test
 
 只依赖 Python 3 标准库。已经是各自动画自己的画布、只是要手写锚点的，不必跑这个脚本，
