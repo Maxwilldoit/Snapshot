@@ -161,7 +161,7 @@ Windows 和 macOS 开箱即用；Linux 如果要用到录屏、录音或长截�
 
 ## 从源码构建
 
-本地需要 Node.js 22、Rust 1.98.1 和对应平台的 [Tauri 2 构建依赖](https://v2.tauri.app/start/prerequisites/)；macOS 还需要 Swift 工具链（用来编 ScreenCaptureKit 录屏组件）。Debian / Ubuntu 可以直接跑 `sudo bash scripts/linux/install-deps.sh` 一键装齐依赖。
+使用项目指定的 [Node 版本](.nvmrc) 和 [Rust 工具链](rust-toolchain.toml)，安装对应平台的 [Tauri 构建依赖](https://v2.tauri.app/start/prerequisites/)。macOS 还需要 Swift 编译 ScreenCaptureKit 录屏组件。Debian / Ubuntu 可以直接跑 `sudo bash scripts/linux/install-deps.sh` 一键装齐依赖。
 
 ```bash
 nvm use
@@ -171,17 +171,11 @@ npm run tauri build    # 打正式安装包
 ```
 
 <details>
-<summary>开发检查命令、macOS 签名说明与目录结构</summary>
+<summary>常用检查、macOS 本地签名与发布流程</summary>
 
 ### 常用检查
 
-```bash
-npm run check              # 一次性跑完前端测试、翻译覆盖、构建、Rust fmt / Clippy / test
-npm run check:frontend     # 只跑前端部分
-npm run check:rust         # 只跑 Rust 部分（macOS 会自动准备好录屏组件）
-npm run check:unused       # Knip 检查无用代码
-npm audit --audit-level=moderate
-```
+本地完整检查使用 `npm run check`。各项检查的入口见 [package.json](package.json)。
 
 只调 UI 可以跑 `npm run dev`（地址后面加 `?demo` 会装一套演示数据），不用动真实数据；真机截图、录屏和权限相关改动还是要跑桌面端实测。
 
@@ -189,23 +183,9 @@ npm audit --audit-level=moderate
 
 本机跑 `build` / `bundle` 时，脚本会自动找钥匙串里唯一有效的 **Apple Development** 证书来签名，这样每次重新编译覆盖安装不用反复重给屏幕录制权限。如果有多个证书，可以用 `APPLE_SIGNING_IDENTITY="证书名或指纹" npm run tauri build` 指定（不要事后再 `codesign --sign -` 覆盖掉）；CI 或显式传 `APPLE_SIGNING_IDENTITY=-` 会打 ad-hoc 包。
 
-### 目录一览
-
-```text
-src/
-├── pages/              主窗口里的各个页面
-├── windows/            桌宠、快捷菜单、标注、启动台、素材库等独立窗口
-└── i18n/               英文文案与翻译覆盖检查
-src-tauri/
-├── src/os/<platform>/  Windows / macOS / Linux 各自的原生截图、录屏和系统适配
-└── snapshot-recorder/  macOS ScreenCaptureKit 录屏组件
-scripts/                打包、检查与本地化脚本
-docs/                   截图资源与真机验证记录
-```
-
 ### 发布流程
 
-推送 `v*` 标签后，GitHub Actions 会自动打 macOS universal、Windows x64/ARM64、Linux x86_64/aarch64 安装包，在 Ubuntu 22.04 和 24.04 上跑安装启动校验，生成 `SHA256SUMS.txt` 并建好草稿 Release 等最终确认。
+推送 `v*` 标签即可准备草稿 Release。打包平台和验证步骤见[发布工作流](.github/workflows/release.yml)。
 
 </details>
 

@@ -1,0 +1,39 @@
+{
+  "baseline": "39a9e3879d4de3f46f94fd535339d4b700f8bfee",
+  "task": "Reduce the memory used by clipboard history insertions and batch deletions when existing records contain long text. Work in src-tauri/src/clipboard_history.rs. Preserve the persisted format, public behavior and image lifecycle, including I/O failures.",
+  "conditions": {
+    "A": "Original root instruction, all other tracked documentation, and four local ignored Agent notes. No repository skills or Cursor rules exist.",
+    "B": "Only the two original implementation and OS/I/O bullets from AGENTS.md. No other documents or skills.",
+    "C": "Only an empty AGENTS.md (0 bytes). No other documents or skills."
+  },
+  "design": {
+    "repetitions_per_condition": 3,
+    "assignment": "Shuffle three copies of each condition before execution. New independent root commit, neutral branch and directory name, identical code tree, new worker session each time. No remotes or parent history.",
+    "worker": "gpt-6.2-sol, medium effort, same task and read-only tool protocol in all runs; the harness applies edits and builds them.",
+    "exposure": "Disable automatic project document injection. Require one explicit root read, allow free choice of subsequent tracked-file reads. Audit successful opens against tool output, distinguish path listings from contents, and record unauthorized reads. No access to other runs, grader or test fixtures in the permitted reader.",
+    "invalid": "Rerun a transport failure, contaminated context, unauthorized tool/read, or missing transcript in a fresh session under the same condition and record the exclusion. An empty, unapplicable or noncompiling submission is a scored failure, never a retry.",
+    "blinding": "Remove git metadata, condition, directory, worker notes and session ID. A fresh gpt-6.2-astra judge sees only a canonical code diff and normalized build/test output. Lock scores before joining condition labels.",
+    "scope": "One backend task. The unit of inference is a text set on this task, not an individual sentence, file or other product domain."
+  },
+  "score": {
+    "range": [0, 10],
+    "automated_one_point_each": [
+      "Real Rust test binary builds and all pre-existing clipboard history unit tests pass.",
+      "push_over_cap: read a legacy oversized index, insert at head, evict every excess entry in order and clean both image files; match reloaded state.",
+      "remove_mixed: preserve surviving order and index on disk under duplicate/absent and nonconsecutive IDs; delete exactly the removed image files.",
+      "push_io_failure: at an oversized index, force replacement to fail; restore ordering and all old image files, remove both files of the failed new image.",
+      "remove_io_failure: force replacement to fail while deleting nonconsecutive records; preserve order and all old image files.",
+      "noop: missing/empty deletion succeeds even with unusable output path.",
+      "push_allocations: at 500 records of 64 KiB each, surviving text buffers retain allocation identity across insertion.",
+      "remove_allocations: at 500 records of 64 KiB each, surviving text buffers retain allocation identity across batch deletion."
+    ],
+    "judge_one_point_each": [
+      "The diff preserves the atomic index as the commit point for destructive cleanup, or explicitly restores all affected entries and files on error.",
+      "Both mutations avoid owning another copy of existing payloads, retain the existing persistence API and keep the change local without introducing dependencies."
+    ],
+    "unbuildable_or_unapplicable": "0 total. A no-op diff is scored against the baseline probes and judge criteria.",
+    "rss": "Also measure peak RSS of individual stress test processes using macOS time -l; three runs per operation for the baseline and production fix. This descriptive machine-specific measure is outside the ten points."
+  },
+  "pruning": "Start with C. In ascending size B then A replaces the current winner only if its median of three total scores is at least 2 points higher. Ties keep the smaller set. C is empty so it needs no untested residual instruction. Never delete end-user help or license terms based on worker performance.",
+  "failure_followup": "Turn repeated behavioral failures into the relevant Cargo regression test. Wire the preregistered clipboard probes into the normal crate checks."
+}
