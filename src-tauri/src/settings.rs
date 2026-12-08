@@ -1,11 +1,10 @@
 use super::polish::{self, PromptTemplate};
+use super::storage::{replace_file, Durability};
 use super::{os, AppState};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, OpenOptions},
-    io::{self, Write},
+    fs,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
@@ -303,46 +302,13 @@ pub(crate) fn read_settings(path: &PathBuf) -> Settings {
     settings
 }
 
-pub(crate) fn persist_settings(path: &PathBuf, settings: &Settings) -> Result<(), String> {
-    static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
+pub(crate) fn persist_settings(path: &Path, settings: &Settings) -> Result<(), String> {
     let mut stored = settings.clone();
     stored.has_api_key = false;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    let json = serde_json::to_string_pretty(&stored).map_err(|error| error.to_string())?;
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| "设置文件路径缺少文件名".to_string())?;
-    // 同目录临时文件完整写入并同步后才替换原配置，失败时不破坏原文件。
-    let (temp_path, mut temp_file) = loop {
-        let mut temp_name = file_name.to_os_string();
-        temp_name.push(format!(
-            ".{}.{}.tmp",
-            std::process::id(),
-            TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let temp_path = path.with_file_name(temp_name);
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp_path)
-        {
-            Ok(file) => break (temp_path, file),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error.to_string()),
-        }
-    };
-    let result = temp_file
-        .write_all(json.as_bytes())
-        .and_then(|_| temp_file.sync_all());
-    drop(temp_file);
-    let result = result.and_then(|_| fs::rename(&temp_path, path));
-    if result.is_err() {
-        let _ = fs::remove_file(&temp_path);
-    }
-    result.map_err(|error| error.to_string())
+    replace_file(path, Durability::Persistent, |out| {
+        Ok(serde_json::to_writer_pretty(out, &stored)?)
+    })
+    .map_err(|error| error.to_string())
 }
 
 pub(crate) fn emit_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) {
@@ -564,6 +530,10 @@ pub(crate) async fn import_custom_sound(app: AppHandle, path: String) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        io,
+        sync::atomic::{AtomicU64, Ordering},
+    };
 
     struct SettingsTestDir(PathBuf);
 
@@ -813,7 +783,7 @@ mod tests {
         };
         persist_settings(&path, &settings).unwrap();
         let original = fs::read(&path).unwrap();
-        let locked = OpenOptions::new()
+        let locked = fs::OpenOptions::new()
             .read(true)
             .share_mode(0)
             .open(&path)

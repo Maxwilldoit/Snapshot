@@ -161,7 +161,7 @@ Have a favorite GIF or transparent WebM? Drag it straight onto the window (or pa
 
 ## Building from Source
 
-You'll need Node.js 22, Rust 1.98.1, the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform, and a Swift toolchain on macOS for the ScreenCaptureKit recorder. On Debian or Ubuntu, `sudo bash scripts/linux/install-deps.sh` installs the build and runtime packages in one go.
+Use the project’s [Node version](.nvmrc) and [Rust toolchain](rust-toolchain.toml). Install the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform and Swift on macOS for the ScreenCaptureKit recorder. On Debian or Ubuntu, `sudo bash scripts/linux/install-deps.sh` installs the build and runtime packages in one go.
 
 ```bash
 nvm use
@@ -171,17 +171,11 @@ npm run tauri build    # build release packages
 ```
 
 <details>
-<summary>Checks, macOS local signing, project layout &amp; releases</summary>
+<summary>Checks, macOS local signing &amp; releases</summary>
 
 ### Validation commands
 
-```bash
-npm run check              # frontend tests, i18n check, build, Rust fmt / Clippy / tests
-npm run check:frontend     # frontend only
-npm run check:rust         # Rust only (prepares the macOS recorder automatically)
-npm run check:unused       # Knip dead-code report
-npm audit --audit-level=moderate
-```
+Run the full suite with `npm run check`. Individual checks are listed in [package.json](package.json).
 
 For quick UI iteration, `npm run dev` (optionally with `?demo`) runs a browser preview backed by mock data so you won't touch real app files. Capture, recording, and permission changes still need native smoke checks.
 
@@ -189,23 +183,9 @@ For quick UI iteration, `npm run dev` (optionally with `?demo`) runs a browser p
 
 Local `build` / `bundle` runs automatically pick up the single valid **Apple Development** certificate in your Keychain so macOS keeps your Screen Recording authorization across rebuilds. If you have multiple identities, pass `APPLE_SIGNING_IDENTITY="certificate name or fingerprint" npm run tauri build` (don't re-sign afterwards with `codesign --sign -`). CI and explicit `APPLE_SIGNING_IDENTITY=-` produce ad-hoc bundles.
 
-### Project layout
-
-```text
-src/
-├── pages/              Main window pages
-├── windows/            Companion, quick menu, annotation, launchpad, and catalog windows
-└── i18n/               English UI messages and coverage checks
-src-tauri/
-├── src/os/<platform>/  Native capture, recording, input, and startup adapters
-└── snapshot-recorder/  macOS ScreenCaptureKit recorder
-scripts/                Build, packaging, and localization checks
-docs/                   Screenshots and hardware verification notes
-```
-
 ### Releases
 
-Pushing a `v*` tag triggers the release workflow, building macOS universal, Windows x64/ARM64, and Linux x86_64/aarch64 installers, smoke-testing the Linux packages on Ubuntu 22.04 and 24.04, generating `SHA256SUMS.txt`, and opening a draft GitHub release for final review.
+Push a `v*` tag to prepare a draft release. The [release workflow](.github/workflows/release.yml) defines the packages and verification steps.
 
 </details>
 

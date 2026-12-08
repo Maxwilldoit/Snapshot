@@ -679,39 +679,47 @@ fn recording_path(state: &AppState, id: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// 解析单段 Range（bytes=start-end / bytes=start- / bytes=-N）；多段或非法时返回 None，整文件回 200。
-/// 注意：Wry 的自定义协议响应器在单次回调末尾即调用 `WKURLSchemeTask::didFinish()`，
-/// 不能截断客户端请求的区间，否则 macOS `AVURLAsset` 对 >4MB 录像会视为提前 EOF 而中断播放或拖动。
-fn parse_range(header: &str, len: u64) -> Option<(u64, u64)> {
-    if len == 0 {
+const OPEN_RANGE_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecordingRange {
+    Full,
+    Partial(u64, u64), // inclusive
+    Unsatisfiable,
+}
+
+fn parse_range(header: &str, len: u64) -> Option<RecordingRange> {
+    let (unit, spec) = header.trim().split_once('=')?;
+    if !unit.eq_ignore_ascii_case("bytes") {
         return None;
     }
-    let spec = header.strip_prefix("bytes=")?;
     let (start, end) = spec.split_once('-')?;
     if start.is_empty() {
         let suffix: u64 = end.parse().ok()?;
-        if suffix == 0 {
-            return None;
+        if suffix == 0 || len == 0 {
+            return Some(RecordingRange::Unsatisfiable);
         }
-        Some((len.saturating_sub(suffix), len - 1))
+        Some(RecordingRange::Partial(len.saturating_sub(suffix), len - 1))
     } else {
         let start: u64 = start.parse().ok()?;
         let end: u64 = if end.is_empty() {
-            len - 1
+            // 仅开放区间分块。WebKit 拖动时会要求明确的结束位置，截短会被当成提前 EOF。
+            start.saturating_add(OPEN_RANGE_BYTES - 1)
         } else {
             end.parse().ok()?
         };
-        if start >= len || end < start {
+        if end < start {
             return None;
         }
-        Some((start, end.min(len - 1)))
+        if start >= len {
+            return Some(RecordingRange::Unsatisfiable);
+        }
+        Some(RecordingRange::Partial(start, end.min(len - 1)))
     }
 }
 
-/// 媒体协议返回的一段录像：(文件总长, 命中的字节区间, 字节)。区间为 None 表示整文件。
-type RecordingBytes = (u64, Option<(u64, u64)>, Vec<u8>);
+type RecordingBytes = (u64, RecordingRange, Vec<u8>);
 
-/// 读文件的一段（或全部）。返回 (总长, 区间, 字节)，媒体协议据此回 206/200。
 fn read_file_range(path: &Path, range: Option<&str>) -> Result<RecordingBytes, String> {
     use std::io::{Seek, SeekFrom};
     let mut file = fs::File::open(path).map_err(|_| "录像文件已被移动或删除".to_string())?;
@@ -719,19 +727,25 @@ fn read_file_range(path: &Path, range: Option<&str>) -> Result<RecordingBytes, S
         .metadata()
         .map_err(|error| format!("读取录像信息失败：{error}"))?
         .len();
-    if let Some((start, end)) = range.and_then(|header| parse_range(header, len)) {
-        file.seek(SeekFrom::Start(start))
-            .map_err(|error| format!("读取录像失败：{error}"))?;
-        let mut bytes = vec![0; (end - start + 1) as usize];
-        file.read_exact(&mut bytes)
-            .map_err(|error| format!("读取录像失败：{error}"))?;
-        Ok((len, Some((start, end)), bytes))
-    } else {
-        let mut bytes = Vec::with_capacity(len as usize);
-        file.read_to_end(&mut bytes)
-            .map_err(|error| format!("读取录像失败：{error}"))?;
-        Ok((len, None, bytes))
-    }
+    let range = range
+        .and_then(|header| parse_range(header, len))
+        .unwrap_or(RecordingRange::Full);
+    let read_error = |error| format!("读取录像失败：{error}");
+    let bytes = match range {
+        RecordingRange::Partial(start, end) => {
+            file.seek(SeekFrom::Start(start)).map_err(read_error)?;
+            let mut bytes = vec![0; (end - start + 1) as usize];
+            file.read_exact(&mut bytes).map_err(read_error)?;
+            bytes
+        }
+        RecordingRange::Full => {
+            let mut bytes = Vec::with_capacity(len as usize);
+            file.read_to_end(&mut bytes).map_err(read_error)?;
+            bytes
+        }
+        RecordingRange::Unsatisfiable => Vec::new(),
+    };
+    Ok((len, range, bytes))
 }
 
 /// 媒体协议用：按 id 取录像字节，支持 Range，播放器才能拖动进度条
@@ -904,22 +918,43 @@ mod tests {
 
     #[test]
     fn range_headers_cover_the_shapes_players_send() {
-        assert_eq!(super::parse_range("bytes=0-", 100), Some((0, 99)));
-        assert_eq!(super::parse_range("bytes=10-19", 100), Some((10, 19)));
-        assert_eq!(super::parse_range("bytes=-10", 100), Some((90, 99)));
-        assert_eq!(super::parse_range("bytes=95-500", 100), Some((95, 99)));
-        // 越界、空段、多段、非法：退回整文件
-        assert_eq!(super::parse_range("bytes=100-", 100), None);
-        assert_eq!(super::parse_range("bytes=-0", 100), None);
-        assert_eq!(super::parse_range("bytes=0-1,5-6", 100), None);
-        assert_eq!(super::parse_range("items=0-1", 100), None);
-        assert_eq!(super::parse_range("bytes=0-", 0), None);
-        let huge = 50 * 1024 * 1024;
-        assert_eq!(super::parse_range("bytes=0-", huge), Some((0, huge - 1)));
+        use super::RecordingRange::{Partial, Unsatisfiable};
+        use super::{parse_range, OPEN_RANGE_BYTES};
+
+        assert_eq!(parse_range("bytes=0-1", 100), Some(Partial(0, 1)));
+        assert_eq!(parse_range("bytes=0-", 100), Some(Partial(0, 99)));
+        assert_eq!(parse_range("bytes=10-19", 100), Some(Partial(10, 19)));
+        assert_eq!(parse_range("bytes=-10", 100), Some(Partial(90, 99)));
+        assert_eq!(parse_range("bytes=95-500", 100), Some(Partial(95, 99)));
+        assert_eq!(parse_range("bytes=100-", 100), Some(Unsatisfiable));
+        assert_eq!(parse_range("bytes=-0", 100), Some(Unsatisfiable));
+        assert_eq!(parse_range("bytes=0-", 0), Some(Unsatisfiable));
+        assert_eq!(parse_range("bytes=-10", 0), Some(Unsatisfiable));
+        assert_eq!(parse_range("bytes=0-1,5-6", 100), None);
+        assert_eq!(parse_range("items=0-1", 100), None);
+        let len = 64 * 1024 * 1024;
+        assert_eq!(
+            parse_range("Bytes=0-", len),
+            Some(Partial(0, OPEN_RANGE_BYTES - 1))
+        );
+        assert_eq!(
+            parse_range("bytes=0-8388607", len),
+            Some(Partial(0, 8388607))
+        );
+        assert_eq!(
+            parse_range("bytes=-8388608", len),
+            Some(Partial(len - 8388608, len - 1))
+        );
+        assert_eq!(
+            parse_range("bytes=18446744073709551613-", u64::MAX),
+            Some(Partial(u64::MAX - 2, u64::MAX - 1))
+        );
     }
 
     #[test]
     fn file_reads_return_the_requested_slice() {
+        use super::RecordingRange::{Full, Partial, Unsatisfiable};
+
         let path = std::env::temp_dir().join(format!(
             "snapshot-recording-range-{}-{}",
             std::process::id(),
@@ -928,17 +963,52 @@ mod tests {
         std::fs::write(&path, b"0123456789").unwrap();
         let (len, span, bytes) = super::read_file_range(&path, Some("bytes=2-5")).unwrap();
         assert_eq!(len, 10);
-        assert_eq!(span, Some((2, 5)));
+        assert_eq!(span, Partial(2, 5));
         assert_eq!(bytes, b"2345");
         let (len, span, bytes) = super::read_file_range(&path, Some("bytes=-3")).unwrap();
         assert_eq!(len, 10);
-        assert_eq!(span, Some((7, 9)));
+        assert_eq!(span, Partial(7, 9));
         assert_eq!(bytes, b"789");
         let (len, span, bytes) = super::read_file_range(&path, None).unwrap();
         assert_eq!(len, 10);
-        assert_eq!(span, None);
+        assert_eq!(span, Full);
         assert_eq!(bytes, b"0123456789");
+        let (len, span, bytes) = super::read_file_range(&path, Some("bytes=10-")).unwrap();
+        assert_eq!((len, span), (10, Unsatisfiable));
+        assert!(bytes.is_empty());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn open_ranges_resume_at_the_next_byte_through_the_last_short_chunk() {
+        use super::{read_file_range, RecordingRange::Partial, OPEN_RANGE_BYTES};
+
+        let len = 2 * OPEN_RANGE_BYTES + 37;
+        let original: Vec<_> = (0..len).map(|i| (i % 251) as u8).collect();
+        let path = std::env::temp_dir().join(format!(
+            "snapshot-recording-continuation-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        std::fs::write(&path, &original).unwrap();
+        let mut offset = 0;
+        for expected_len in [OPEN_RANGE_BYTES, OPEN_RANGE_BYTES, 37] {
+            let range = format!("bytes={offset}-");
+            let (total, span, bytes) = read_file_range(&path, Some(&range)).unwrap();
+            let next = offset + expected_len;
+            assert_eq!(total, len);
+            assert_eq!(span, Partial(offset, next - 1));
+            assert_eq!(bytes, original[offset as usize..next as usize]);
+            offset = next;
+        }
+        assert_eq!(offset, len);
+        // WebKit 可以用固定区间或后缀一次索取超过一块的数据。
+        for range in [format!("bytes=0-{}", len - 1), format!("bytes=-{len}")] {
+            let (total, span, bytes) = read_file_range(&path, Some(&range)).unwrap();
+            assert_eq!((total, span), (len, Partial(0, len - 1)));
+            assert_eq!(bytes, original);
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     /// Linux 测试报告里的环境：没有 ~/.config/user-dirs.dirs，dirs 拿不到下载目录。
