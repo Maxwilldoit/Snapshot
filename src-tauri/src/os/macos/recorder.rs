@@ -4,12 +4,11 @@
 //! stdin 收到 `q` 后收尾退出；异常原因写在 stderr。
 
 use crate::recording::RecordOptions;
-use parking_lot::Mutex;
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStderr, Command, Stdio},
-    sync::{mpsc, Arc},
+    sync::mpsc,
     thread,
     time::Duration,
 };
@@ -51,39 +50,60 @@ pub(crate) fn probe() -> Result<(), String> {
     }
 }
 
-/// 后台线程持续读 sidecar 的 stderr，避免管道写满，并在异常退出时把真实原因回传给 UI。
-fn capture_child_stderr(stderr: Option<ChildStderr>) -> Arc<Mutex<String>> {
-    let diagnostic = Arc::new(Mutex::new(String::new()));
-    if let Some(mut stderr) = stderr {
-        let destination = diagnostic.clone();
-        thread::spawn(move || {
-            let mut text = String::new();
-            let _ = stderr.read_to_string(&mut text);
-            if text.len() > 8_000 {
-                text = text.split_off(text.len() - 8_000);
+const DIAGNOSTIC_BYTES: usize = 8_000;
+
+fn read_diagnostic_tail(mut source: impl Read) -> String {
+    let mut tail = [0; DIAGNOSTIC_BYTES];
+    let mut next = 0;
+    let mut len = 0;
+    loop {
+        match source.read(&mut tail[next..]) {
+            Ok(0) => break,
+            Ok(n) => {
+                next = (next + n) % tail.len();
+                len = (len + n).min(tail.len());
             }
-            *destination.lock() = text;
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    if len == tail.len() {
+        tail.rotate_left(next);
+    }
+    let bytes = &tail[..len];
+    // A wrapped buffer can start in the middle of a UTF-8 character.
+    let start = bytes.iter().position(|b| b & 0xc0 != 0x80).unwrap_or(len);
+    String::from_utf8_lossy(&bytes[start..]).trim().to_owned()
+}
+
+fn capture_child_stderr(stderr: Option<ChildStderr>) -> mpsc::Receiver<String> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    if let Some(stderr) = stderr {
+        thread::spawn(move || {
+            let _ = sender.send(read_diagnostic_tail(stderr));
         });
     }
-    diagnostic
+    receiver
+}
+
+fn exit_diagnostic(receiver: &mpsc::Receiver<String>) -> String {
+    receiver
+        .recv_timeout(Duration::from_millis(100))
+        .unwrap_or_default()
 }
 
 /// 一次进行中的录制
 pub(crate) struct Recording {
     child: Child,
-    diagnostic: Arc<Mutex<String>>,
+    diagnostic: mpsc::Receiver<String>,
     output: PathBuf,
 }
 
 impl Recording {
-    fn diagnostic(&self) -> String {
-        self.diagnostic.lock().trim().to_string()
-    }
-
     /// sidecar 自己退出了（崩溃、权限被撤等）就返回原因
     pub(crate) fn exit_reason(&mut self) -> Option<String> {
         let status = self.child.try_wait().ok()??;
-        let detail = self.diagnostic();
+        let detail = exit_diagnostic(&self.diagnostic);
         Some(if detail.is_empty() {
             format!("录制进程意外退出（{status}）")
         } else {
@@ -117,9 +137,7 @@ impl Recording {
         if status.success() {
             return Ok(());
         }
-        // 给读 stderr 的线程一点时间把最后几行收进来
-        thread::sleep(Duration::from_millis(20));
-        let detail = self.diagnostic();
+        let detail = exit_diagnostic(&self.diagnostic);
         let message = if detail.is_empty() {
             format!("录制停止异常（{status}）")
         } else {
@@ -174,10 +192,7 @@ pub(crate) fn start_recording(
         let _ = sender.send(result);
 
         // 保持 stdout 管道打开并排空 FINISHED，避免 sidecar 收尾时遭遇 SIGPIPE。
-        let mut rest = String::new();
-        while reader.read_line(&mut rest).unwrap_or(0) > 0 {
-            rest.clear();
-        }
+        let _ = io::copy(&mut reader, &mut io::sink());
     });
 
     let line = match receiver.recv_timeout(Duration::from_secs(20)) {
@@ -210,7 +225,7 @@ pub(crate) fn start_recording(
     if let Some(message) = line.strip_prefix("ERROR ") {
         Err(message.to_string())
     } else if line.is_empty() {
-        let detail = diagnostic.lock().trim().to_string();
+        let detail = exit_diagnostic(&diagnostic);
         Err(if detail.is_empty() {
             "ScreenCaptureKit 录制组件启动后没有返回状态".into()
         } else {
@@ -218,5 +233,22 @@ pub(crate) fn start_recording(
         })
     } else {
         Err(format!("录制组件返回了未知状态：{line}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stderr_retains_the_tail_across_wraps_and_utf8_boundaries() {
+        let suffix = "界".repeat(2666) + "!";
+        let diagnostic = io::repeat(b'x')
+            .take(2_000_000)
+            .chain("前".as_bytes())
+            .chain(suffix.as_bytes());
+        assert_eq!(read_diagnostic_tail(diagnostic), suffix);
+        assert_eq!(read_diagnostic_tail("  磁盘已满\n".as_bytes()), "磁盘已满");
+        assert_eq!(read_diagnostic_tail(&b"device: \xff"[..]), "device: �");
     }
 }
