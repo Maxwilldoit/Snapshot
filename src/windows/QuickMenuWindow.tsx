@@ -318,10 +318,15 @@ export function QuickMenuWindow() {
       void runAction("capture", item.id).catch(() => {});
       return;
     }
+    if (recording.transitioning) return;
     showStatus({ kind: "busy", text: t("正在开始录 {app}…", { app: item.appName }) });
     try {
       const next = await startRecording(item.id);
       setRecording(next);
+      if (!next.active) {
+        showStatus(next.transitioning ? { kind: "busy", text: t("正在停止并保存录像…") } : null);
+        return;
+      }
       if (!directPicker) setView("menu");
       const message = next.message?.trim();
       showStatus({
@@ -334,10 +339,15 @@ export function QuickMenuWindow() {
   }
 
   async function startSystemRecording() {
+    if (recording.transitioning) return;
     showStatus({ kind: "busy", text: t("正在开始录 {app}…", { app: t("录制") }) });
     try {
       const next = await startRecording();
       setRecording(next);
+      if (!next.active) {
+        showStatus(next.transitioning ? { kind: "busy", text: t("正在停止并保存录像…") } : null);
+        return;
+      }
       const message = next.message?.trim();
       showStatus({
         kind: "ok",
@@ -481,7 +491,13 @@ export function QuickMenuWindow() {
             id: "record",
             label: t("录屏"),
             hint: shortcutHint("record"),
-            run: () => void (usesWaylandPortal ? startSystemRecording() : openPicker("record")),
+            run: () => {
+              if (recording.transitioning) {
+                showStatus({ kind: "busy", text: t("正在停止并保存录像…") });
+                return;
+              }
+              void (usesWaylandPortal ? startSystemRecording() : openPicker("record"));
+            },
           },
       {
         id: "markup",
