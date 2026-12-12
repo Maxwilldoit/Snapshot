@@ -375,6 +375,7 @@ html[data-surface="app"] .mw .prompt-summary:hover .prompt-preview-text { color:
 html[data-surface="app"] .mw .prompt-rule { font-size: 11px; color: var(--text3); }
 html[data-surface="app"] .mw .prompt-entry[open] { background: var(--stage); border-radius: 8px; border-bottom-color: transparent; }
 html[data-surface="app"] .mw .prompt-body { padding: 0 12px 14px 70px; gap: 16px; }
+html[data-surface="app"] .mw .prompt-body > .link { grid-column: 1 / -1; justify-self: end; font-size: 12px; }
 html[data-surface="app"] .mw .prompt-text pre { border: 0; border-radius: 6px; background: var(--group); box-shadow: 0 0 0 0.5px var(--sep); color: var(--text1); font-family: var(--font-sans); font-size: 13px; line-height: 1.55; }
 
 /* ---------- 放大查看：盖住右边内容区，侧栏还在 ---------- */

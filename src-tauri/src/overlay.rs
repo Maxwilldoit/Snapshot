@@ -65,6 +65,11 @@ fn place(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = display;
+        #[cfg(target_os = "linux")]
+        if !os::region_available() {
+            // Wayland owns placement. The compositor can still support manual drag.
+            return window.set_size(size);
+        }
         window.set_position(position)?;
         window.set_size(size)
     }
@@ -215,11 +220,13 @@ pub(crate) async fn pin_snapshot(app: AppHandle, id: String) -> Result<(), Strin
                 .and_then(|_| window.set_focus())
                 .map_err(|e| e.to_string());
         }
-        let monitor = display_at(app, pointer(app)?).or_else(|_| {
-            app.primary_monitor()
-                .map_err(|e| e.to_string())?
-                .ok_or_else(|| "找不到显示器".to_string())
-        })?;
+        let monitor = pointer(app)
+            .and_then(|point| display_at(app, point))
+            .or_else(|_| {
+                app.primary_monitor()
+                    .map_err(|e| e.to_string())?
+                    .ok_or_else(|| "找不到显示器".to_string())
+            })?;
         let area = monitor.work_area();
         let ratio = (area.size.width as f64 * 0.45 / record.width.max(1) as f64)
             .min(area.size.height as f64 * 0.55 / record.height.max(1) as f64)
