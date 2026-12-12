@@ -318,36 +318,63 @@ pub(crate) fn open_annotate_window(
     let _ = window.unmaximize();
     if let Some(monitor) = monitor {
         let area = monitor.work_area();
-        let x = (area.position.x as f64 + (area.size.width as f64 - width * scale) / 2.0)
-            .max(area.position.x as f64);
-        let y = (area.position.y as f64 + (area.size.height as f64 - height * scale) / 2.0)
-            .max(area.position.y as f64);
+        #[cfg(target_os = "windows")]
+        {
+            let _ = os::place_decorated_window(
+                &window,
+                (
+                    area.position.x,
+                    area.position.y,
+                    area.size.width,
+                    area.size.height,
+                ),
+                width,
+                height,
+                scale,
+            );
+        }
         #[cfg(target_os = "macos")]
         {
+            let (x, y) = centered_work_area_origin(
+                (
+                    area.position.x,
+                    area.position.y,
+                    area.size.width,
+                    area.size.height,
+                ),
+                (
+                    (width * scale).round().max(1.0) as u32,
+                    (height * scale).round().max(1.0) as u32,
+                ),
+            );
             // AppKit NSWindow 以左下角为 frame 原点：先定逻辑尺寸再设定顶左逻辑坐标，
             // 否则后调 set_size 会保持底边不动而导致顶边竖直偏移。
             let _ = window.set_size(LogicalSize::new(width, height));
             let _ = window.set_position(tauri::LogicalPosition::new(
-                (x / scale).round(),
-                (y / scale).round(),
+                (f64::from(x) / scale).round(),
+                (f64::from(y) / scale).round(),
             ));
-        }
-        #[cfg(target_os = "windows")]
-        {
-            // Win32 PerMonitorV2 下 LogicalSize、窗口边框与 minWidth/minHeight 均按当前所在屏 DPI 换算：
-            // 先把窗口移入目标屏并收敛到目标物理尺寸完成 WM_DPICHANGED 切换，再按目标屏 DPI 精确设定客户区逻辑尺寸与位置。
-            let pos = PhysicalPosition::new(x.round() as i32, y.round() as i32);
-            let _ = window.set_position(pos);
-            let _ = window.set_size(PhysicalSize::new(
-                (width * scale).round().max(1.0) as u32,
-                (height * scale).round().max(1.0) as u32,
-            ));
-            let _ = window.set_size(LogicalSize::new(width, height));
-            let _ = window.set_position(pos);
         }
         #[cfg(target_os = "linux")]
         {
-            let _ = window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+            let (x, y) = centered_work_area_origin(
+                (
+                    area.position.x,
+                    area.position.y,
+                    area.size.width,
+                    area.size.height,
+                ),
+                (
+                    (width * scale).round().max(1.0) as u32,
+                    (height * scale).round().max(1.0) as u32,
+                ),
+            );
+            if os::global_coordinates_available() {
+                let _ = window.set_position(tauri::LogicalPosition::new(
+                    (f64::from(x) / scale).round(),
+                    (f64::from(y) / scale).round(),
+                ));
+            }
             let _ = window.set_size(LogicalSize::new(width, height));
         }
     } else {
@@ -360,11 +387,23 @@ pub(crate) fn open_annotate_window(
     Ok(())
 }
 
+pub(crate) fn centered_work_area_origin(
+    (work_x, work_y, work_width, work_height): (i32, i32, u32, u32),
+    (outer_width, outer_height): (u32, u32),
+) -> (i32, i32) {
+    let dx = (i64::from(work_width) - i64::from(outer_width)).max(0) / 2;
+    let dy = (i64::from(work_height) - i64::from(outer_height)).max(0) / 2;
+    (
+        (i64::from(work_x) + dx).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+        (i64::from(work_y) + dy).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+    )
+}
+
 fn cursor_monitor(app: &AppHandle, window: &tauri::WebviewWindow) -> Option<tauri::Monitor> {
     #[cfg(target_os = "macos")]
     let point = os::cursor_position()?;
     #[cfg(not(target_os = "macos"))]
-    let point = app.cursor_position().ok().map(|p| (p.x, p.y))?;
+    let point = actions::native_cursor_position(app)?;
 
     let monitors = window.available_monitors().unwrap_or_default();
     #[cfg(target_os = "macos")]
@@ -676,7 +715,7 @@ mod blend_tests {
 
 #[cfg(test)]
 mod annotate_window_tests {
-    use super::annotate_window_logical_size;
+    use super::{annotate_window_logical_size, centered_work_area_origin};
 
     #[test]
     fn high_dpi_large_capture_stays_inside_the_work_area() {
@@ -725,6 +764,23 @@ mod annotate_window_tests {
         assert_eq!(
             annotate_window_logical_size(800, 2400, 1.0, 2560, 1440),
             (720.0, 900.0)
+        );
+    }
+
+    #[test]
+    fn centered_work_area_origin_accounts_for_decorated_outer_frame_without_taskbar_overlap() {
+        // Tall capture on 1920x920 work area (1.0x): client height is 872, Win32 decorated outer height is 872 + 39 = 911.
+        // Centering by outer size keeps bottom at 4 + 911 = 915 <= 920 (above taskbar), instead of 24 + 911 = 935.
+        let (client_w, client_h) = annotate_window_logical_size(1600, 1200, 1.0, 1920, 920);
+        let outer = (client_w as u32 + 16, client_h as u32 + 39);
+        let (x, y) = centered_work_area_origin((-1920, 0, 1920, 920), outer);
+        assert!(x >= -1920 && x + outer.0 as i32 <= 0);
+        assert!(y >= 0 && y + outer.1 as i32 <= 920);
+
+        // Even if custom OS chrome makes outer height exceed a tiny work area, top y never slips above work_y.
+        assert_eq!(
+            centered_work_area_origin((3840, 40, 1366, 700), (1400, 760)),
+            (3840, 40)
         );
     }
 }
