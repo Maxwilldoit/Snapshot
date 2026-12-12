@@ -199,7 +199,7 @@ export const copySnapshot = (id: string) => invoke<string>("copy_snapshot", { id
 export const annotateSnapshot = (id: string) => invoke<void>("annotate_snapshot", { id });
 
 /** 截图入库或被删后，后端广播一次，列表据此刷新 */
-export const onSnapshotsChanged = (callback: () => void) => listen("snapshots-changed", () => callback());
+export const onSnapshotsChanged = (callback: (record?: SnapshotRecord) => void) => listen<SnapshotRecord | null>("snapshots-changed", ({ payload }) => callback(payload ?? undefined));
 
 /** 录完一段或删掉录像后，后端广播一次，历史页据此刷新 */
 export const onRecordingsChanged = (callback: () => void) => listen("recordings-changed", () => callback());

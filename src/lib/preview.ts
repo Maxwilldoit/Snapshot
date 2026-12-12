@@ -484,7 +484,7 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       const record = snapshots[0];
       return record ? { id: 1, title: record.appName, imageData: demoSnapshotImage(record) } : null;
     }
-    case "annotate_save_copy":
+    case "commit_markup":
       return "已存入历史记录";
     case "list_capturable_windows":
       return demo
