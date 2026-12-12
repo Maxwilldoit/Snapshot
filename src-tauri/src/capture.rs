@@ -464,12 +464,13 @@ pub(crate) async fn commit_markup(
 }
 
 #[tauri::command]
-pub(crate) fn annotate_close(app: AppHandle, state: State<'_, AppState>, session_id: u64) {
+pub(crate) fn annotate_close(app: AppHandle, state: State<'_, AppState>, session_id: Option<u64>) {
     let mut current = state.annotate_session.lock();
-    if active_session(&current, session_id).is_err() {
-        return;
+    match (&*current, session_id) {
+        (Some(active), Some(id)) if active.id == id => *current = None,
+        (None, _) => {}
+        _ => return,
     }
-    *current = None;
     drop(current);
     if let Some(window) = app.get_webview_window("annotate") {
         let _ = window.hide();

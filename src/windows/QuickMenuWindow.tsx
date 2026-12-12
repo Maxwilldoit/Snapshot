@@ -3,7 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   authorizeScreenCapture,
   copyText,
-  getRecordingStatus, overlayStatus,
+  getRecordingStatus, overlayStatus, onOverlaysChanged,
   getShortcutConflicts,
   hideQuickMenu,
   loadSettings,
@@ -86,8 +86,10 @@ export function QuickMenuWindow() {
   const lastQuickMenuSize = useRef<{ width: number; height: number } | null>(null);
 
   const recordingRevision = useRef(0);
+  const overlayRevision = useRef(0);
   const refresh = useCallback(() => {
-    overlayStatus().then(setOverlays).catch(() => {});
+    const pinRev = ++overlayRevision.current;
+    overlayStatus().then((value) => value && pinRev === overlayRevision.current && setOverlays(value)).catch(() => {});
     loadSettings().then(setSettings).catch(() => {});
     platformCapabilities().then((value) => setCaps(value ?? null)).catch(() => {});
     const revision = ++recordingRevision.current;
@@ -141,6 +143,7 @@ export function QuickMenuWindow() {
       prefetchWindows();
     });
     const recordingListener = onRecordingChanged((next) => { ++recordingRevision.current; setRecording(next); });
+    const overlaysListener = onOverlaysChanged((next) => { ++overlayRevision.current; setOverlays(next); });
     const settingsListener = onSettingsChanged(setSettings);
     const focus = getCurrentWindow().onFocusChanged(({ payload }) => {
       setVisible(payload);
@@ -149,6 +152,7 @@ export function QuickMenuWindow() {
     return () => {
       void opened.then((unlisten) => unlisten()).catch(() => {});
       void recordingListener.then((off) => off()).catch(() => {});
+      void overlaysListener.then((off) => off()).catch(() => {});
       void settingsListener.then((unlisten) => unlisten()).catch(() => {});
       void focus.then((unlisten) => unlisten()).catch(() => {});
       // 自动收起那次 hideQuickMenu 还挂在计时器上。不撤掉的话，窗口已经关了它才触发，

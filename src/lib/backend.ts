@@ -128,6 +128,8 @@ export const historyStorage = () => invoke<{ trash: number; thumbnails: number; 
 export const clearThumbnails = () => invoke<void>("clear_thumbnails");
 export const pinSnapshot = (id: string) => invoke<void>("pin_snapshot", { id });
 export const overlayStatus = () => invoke<{ pinned: boolean; visible: boolean }>("overlay_status");
+export const onOverlaysChanged = (callback: (status: { pinned: boolean; visible: boolean }) => void) =>
+  listen<{ pinned: boolean; visible: boolean }>("overlays-changed", ({ payload }) => callback(payload));
 
 export const getRecordingStatus = () => invoke<RecordingStatus>("get_recording_status");
 
