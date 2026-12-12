@@ -43,7 +43,27 @@ fn pointer(app: &AppHandle) -> Result<(f64, f64), String> {
     }
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn contains_physical_point(
+    origin: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    (x, y): (f64, f64),
+) -> bool {
+    let left = f64::from(origin.x);
+    let top = f64::from(origin.y);
+    x >= left && x < left + f64::from(size.width) && y >= top && y < top + f64::from(size.height)
+}
+
 fn display_at(app: &AppHandle, (x, y): (f64, f64)) -> Result<tauri::Monitor, String> {
+    #[cfg(target_os = "linux")]
+    if let Ok(monitors) = app.available_monitors() {
+        if let Some(monitor) = monitors
+            .into_iter()
+            .find(|m| contains_physical_point(*m.position(), *m.size(), (x, y)))
+        {
+            return Ok(monitor);
+        }
+    }
     app.monitor_from_point(x, y)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "找不到显示器".into())
@@ -92,8 +112,15 @@ pub(crate) fn begin_region(app: &AppHandle, state: &AppState) -> Result<String, 
     }
     let (x, y) = pointer(app)?;
     let display = display_at(app, (x, y))?;
-    let monitor =
-        Monitor::from_point(x.floor() as i32, y.floor() as i32).map_err(|e| e.to_string())?;
+    // Linux X11 下 cursor_position 返回物理像素，而 xcap::Monitor::from_point 会再乘一次缩放倍率。
+    #[cfg(target_os = "linux")]
+    let (mx, my) = {
+        let scale = display.scale_factor().max(0.1);
+        ((x / scale).floor() as i32, (y / scale).floor() as i32)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let (mx, my) = (x.floor() as i32, y.floor() as i32);
+    let monitor = Monitor::from_point(mx, my).map_err(|e| e.to_string())?;
     let cursor = state.settings.lock().include_cursor;
     let (pixels, _, cursor_note) =
         capture::capture_monitor_image(monitor, cursor, &CaptureTrace::start())?;
@@ -202,13 +229,18 @@ pub(crate) async fn finish_region(
 
 #[tauri::command]
 pub(crate) fn show_overlay(window: WebviewWindow) -> Result<(), String> {
-    if !window.label().starts_with("pin-") && !window.label().starts_with("region-") {
+    let is_pin = window.label().starts_with("pin-");
+    if !is_pin && !window.label().starts_with("region-") {
         return Err("未知快捷键动作".into());
     }
     window
         .show()
         .and_then(|_| window.set_focus())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if is_pin {
+        emit_status(window.app_handle(), None);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -217,10 +249,12 @@ pub(crate) async fn pin_snapshot(app: AppHandle, id: String) -> Result<(), Strin
         let record = snapshots::find_record(state, &id)?;
         let label = format!("pin-{id}");
         if let Some(window) = app.get_webview_window(&label) {
-            return window
+            window
                 .show()
                 .and_then(|_| window.set_focus())
-                .map_err(|e| e.to_string());
+                .map_err(|e| e.to_string())?;
+            emit_status(app, None);
+            return Ok(());
         }
         let monitor = pointer(app)
             .and_then(|point| display_at(app, point))
@@ -247,42 +281,54 @@ pub(crate) async fn pin_snapshot(app: AppHandle, id: String) -> Result<(), Strin
             let _ = window.destroy();
             return Err(e.to_string());
         }
+        emit_status(app, None);
         Ok(())
     })
     .await
 }
 
 pub(crate) fn dismiss_pin(app: &AppHandle, id: &str) {
-    if let Some(window) = app.get_webview_window(&format!("pin-{id}")) {
+    let label = format!("pin-{id}");
+    if let Some(window) = app.get_webview_window(&label) {
         let _ = window.destroy();
+        emit_status(app, Some(&label));
     }
 }
 
-fn pins(app: &AppHandle) -> Vec<WebviewWindow> {
+fn pins(app: &AppHandle, excluding: Option<&str>) -> Vec<WebviewWindow> {
     app.webview_windows()
         .into_iter()
-        .filter_map(|(k, w)| k.starts_with("pin-").then_some(w))
+        .filter_map(|(k, w)| (k.starts_with("pin-") && Some(k.as_str()) != excluding).then_some(w))
         .collect()
+}
+
+fn status_value(app: &AppHandle, excluding: Option<&str>) -> Value {
+    let windows = pins(app, excluding);
+    json!({"pinned":!windows.is_empty(),"visible":windows.iter().any(|w|w.is_visible().unwrap_or(false))})
+}
+
+pub(crate) fn emit_status(app: &AppHandle, excluding: Option<&str>) {
+    let _ = app.emit("overlays-changed", status_value(app, excluding));
 }
 
 #[tauri::command]
 pub(crate) fn overlay_status(app: AppHandle) -> Value {
-    let windows = pins(&app);
-    json!({"pinned":!windows.is_empty(),"visible":windows.iter().any(|w|w.is_visible().unwrap_or(false))})
+    status_value(&app, None)
 }
 
 pub(crate) fn toggle_pins(app: &AppHandle) -> Result<String, String> {
-    let windows = pins(app);
+    let windows = pins(app, None);
     let hide = windows.iter().any(|w| w.is_visible().unwrap_or(false));
     for w in windows {
         (if hide { w.hide() } else { w.show() }).map_err(|e| e.to_string())?;
     }
+    emit_status(app, None);
     Ok(String::new())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::bounds;
+    use super::{bounds, contains_physical_point, PhysicalPosition, PhysicalSize};
     #[test]
     fn reverse_drag_hidpi_clipping_and_empty_region() {
         assert_eq!(
@@ -291,5 +337,26 @@ mod tests {
         );
         assert_eq!(bounds((10, 10), [0.5, 0.2, 0.5, 0.8]), None);
         assert_eq!(bounds((100, 200), [0., 0., f64::NAN, 1.]), None);
+    }
+
+    #[test]
+    fn physical_monitor_bounds_match_hidpi_and_negative_secondary_origins() {
+        let primary = (PhysicalPosition::new(0, 0), PhysicalSize::new(3840, 2160));
+        let left = (
+            PhysicalPosition::new(-1920, 180),
+            PhysicalSize::new(1920, 1080),
+        );
+        assert!(contains_physical_point(
+            primary.0,
+            primary.1,
+            (2400.0, 1400.0)
+        ));
+        assert!(!contains_physical_point(
+            primary.0,
+            primary.1,
+            (3840.0, 2160.0)
+        ));
+        assert!(contains_physical_point(left.0, left.1, (-1.0, 720.0)));
+        assert!(!contains_physical_point(left.0, left.1, (0.0, 720.0)));
     }
 }

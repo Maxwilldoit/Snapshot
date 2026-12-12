@@ -589,8 +589,12 @@ pub fn run() {
                     os::refresh_scroll_bounce(&webview);
                 }
             }
-            if window.label().starts_with("region-") && matches!(event, WindowEvent::Destroyed) {
-                overlay::discard(window.label());
+            if matches!(event, WindowEvent::Destroyed) {
+                if window.label().starts_with("region-") {
+                    overlay::discard(window.label());
+                } else if window.label().starts_with("pin-") {
+                    overlay::emit_status(window.app_handle(), Some(window.label()));
+                }
             }
             if matches!(window.label(), "main" | "pet-catalog") {
                 if let WindowEvent::CloseRequested { api, .. } = event {

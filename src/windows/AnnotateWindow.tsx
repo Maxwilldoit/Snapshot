@@ -172,6 +172,8 @@ export function AnnotateWindow() {
   const view = useRef<Viewport | null>(null);
   const cropDrag = useRef<{ anchor: Point; bounds: Rect } | null>(null);
   const sessionId = useRef<number | null>(null);
+  const loadingSession = useRef(false);
+  const queuedRequest = useRef<{ next: string | null } | null>(null);
   const past = useRef<EditState[]>([]);
   const future = useRef<EditState[]>([]);
   const escArmedAt = useRef(0);
@@ -269,6 +271,13 @@ export function AnnotateWindow() {
     cropDrag.current = null;
     view.current = null;
     sessionId.current = null;
+    loadingSession.current = true;
+    queuedRequest.current = null;
+    const takeQueuedRequest = (): { next: string | null } | null => {
+      const pending = queuedRequest.current;
+      queuedRequest.current = null;
+      return pending;
+    };
     original.current = null;
     past.current = [];
     future.current = [];
@@ -287,14 +296,28 @@ export function AnnotateWindow() {
     try {
       const session = await invoke<AnnotationSession | null>("get_annotate_session");
       if (version !== loadVersion.current) return;
+      loadingSession.current = false;
       setTitle(session?.title ?? "");
       if (!session) {
         const canvas = canvasRef.current;
         canvas?.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
         setStatus(t("没有待标注的截图"));
+        const pendingRequest = takeQueuedRequest();
+        if (pendingRequest && !pendingRequest.next) {
+          void close();
+        }
         return;
       }
       sessionId.current = session.id;
+      const pendingRequest = takeQueuedRequest();
+      if (pendingRequest) {
+        if (pendingRequest.next) {
+          void changeImage(pendingRequest.next);
+          return;
+        }
+        void close();
+        return;
+      }
       const img = new Image();
       // The native media protocol has a different origin. Request CORS before
       // assigning src so mosaic sampling and PNG export can read the canvas.
@@ -320,7 +343,14 @@ export function AnnotateWindow() {
       };
       img.src = session.imageData ?? markupUrl(session.id);
     } catch (error) {
-      if (version === loadVersion.current) setStatus(localizeMessage(error instanceof Error ? error.message : String(error)));
+      if (version === loadVersion.current) {
+        loadingSession.current = false;
+        setStatus(localizeMessage(error instanceof Error ? error.message : String(error)));
+        const pendingRequest = takeQueuedRequest();
+        if (pendingRequest && !pendingRequest.next) {
+          void close();
+        }
+      }
     }
   }, [t]);
 
@@ -867,10 +897,11 @@ export function AnnotateWindow() {
 
   async function close() {
     const id = sessionId.current;
-    if (id == null) return;
     await invoke("annotate_close", { sessionId: id });
     if (sessionId.current !== id) return;
     ++loadVersion.current;
+    loadingSession.current = false;
+    queuedRequest.current = null;
     sessionId.current = null;
     original.current = null;
     past.current = [];
@@ -886,6 +917,10 @@ export function AnnotateWindow() {
   const [discard, setDiscard] = useState<{ next: string | null } | null>(null);
   async function changeImage(next: string | null) {
     if (busy) return;
+    if (next && sessionId.current == null) {
+      if (loadingSession.current) queuedRequest.current = { next };
+      return;
+    }
     try {
       if (next) await invoke("annotate_snapshot", { id: next, replacing: sessionId.current });
       else await close();
@@ -898,12 +933,16 @@ export function AnnotateWindow() {
   const request = useRef<(next: string | null) => void>(() => {});
   request.current = (next) => {
     if (busy) return;
+    if (loadingSession.current && sessionId.current == null) {
+      queuedRequest.current = { next };
+      return;
+    }
     if (dirty() || drag.current || cropDrag.current) setDiscard({ next });
     else void changeImage(next);
   };
   useEffect(() => {
     const pending = listen<string | null>("markup-request", ({ payload }) => request.current(payload));
-    return () => { void pending.then((off) => off()); };
+    return () => { void pending.then((off) => off()).catch(() => {}); };
   }, []);
 
   function onEscape() {

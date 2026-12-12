@@ -17,7 +17,9 @@ function RegionWindow() {
   const start = useRef<Point | null>(null);
   const [pointer, setPointer] = useState<Point | null>(null);
   const [adjusting, setAdjusting] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const busy = useRef(false);
+  const shown = useRef(false);
   const origin = start.current;
   const box =
     origin && pointer
@@ -28,8 +30,8 @@ function RegionWindow() {
           height: Math.abs(pointer.y - origin.y),
         }
       : null;
-  const scaleX = (image.current?.naturalWidth ?? 0) / innerWidth;
-  const scaleY = (image.current?.naturalHeight ?? 0) / innerHeight;
+  const scaleX = loaded && innerWidth > 0 ? (image.current?.naturalWidth ?? 0) / innerWidth : 0;
+  const scaleY = loaded && innerHeight > 0 ? (image.current?.naturalHeight ?? 0) / innerHeight : 0;
   function commit(end: Point) {
     const from = start.current;
     if (busy.current || !from || !scaleX || !scaleY) return;
@@ -61,7 +63,7 @@ function RegionWindow() {
   });
   useEffect(() => {
     const cancel = () => {
-      if (!busy.current) void native.close();
+      if (shown.current && !busy.current) void native.close();
     };
     window.addEventListener("keydown", keyboard);
     window.addEventListener("blur", cancel);
@@ -103,7 +105,14 @@ function RegionWindow() {
         src={convertFileSrc("region/" + native.label, "media")}
         alt=""
         ref={image}
-        onLoad={() => void invoke("show_overlay").catch(() => native.close())}
+        onLoad={() => {
+          setLoaded(true);
+          void invoke("show_overlay")
+            .then(() => {
+              shown.current = true;
+            })
+            .catch(() => native.close());
+        }}
         onError={() => void native.close()}
       />
       {box ? (
@@ -134,8 +143,8 @@ function PinWindow() {
   useWindowTitle(t("桌面贴图"));
   const [locked, setLocked] = useState(false);
   const [opacity, setOpacity] = useState(1);
-  const ratio = useRef(1);
-  const zoom = useRef<{ edge: number; minimum: number } | null>(null);
+  const ratio = useRef(0);
+  const zoom = useRef<{ edge: number; initialLogical: number; dpr: number } | null>(null);
   const pending = useRef(0);
   useEffect(() => {
     const keyboard = (e: KeyboardEvent) => {
@@ -157,14 +166,24 @@ function PinWindow() {
           setOpacity((n) => Math.max(0.15, Math.min(1, n - event.deltaY * 0.003)));
           return;
         }
-        // 用长边的物理像素累积缩放。短边可以小于 72，细长贴图就不会在缩小时跳大。
+        // 用长边的物理像素累积缩放。短边可以小于 72，细长贴图就不会在缩小时跳大；
+        // 跨不同缩放倍率的显示器拖动后按当前像素比同步长边，避免滚轮第一下跳变。
         const r = ratio.current;
+        if (!(r > 0) || !Number.isFinite(r)) return;
+        const dpr = devicePixelRatio || 1;
         const wide = r >= 1;
         if (!zoom.current) {
-          const edge = (wide ? innerWidth : innerHeight) * devicePixelRatio;
-          zoom.current = { edge, minimum: Math.min(72, edge) };
+          const initialLogical = wide ? innerWidth : innerHeight;
+          zoom.current = { edge: initialLogical * dpr, initialLogical, dpr };
+        } else if (zoom.current.dpr !== dpr) {
+          zoom.current = {
+            ...zoom.current,
+            edge: zoom.current.edge * (dpr / zoom.current.dpr),
+            dpr,
+          };
         }
-        const { edge, minimum } = zoom.current;
+        const { edge, initialLogical } = zoom.current;
+        const minimum = Math.min(72, initialLogical * dpr);
         const requested = edge * Math.exp(-event.deltaY * 0.002);
         const next = Math.max(minimum, Math.min(Math.max(4096, edge), requested));
         if (next === edge) return;
@@ -187,7 +206,10 @@ function PinWindow() {
         }}
         onError={() => void native.close()}
         onLoad={(event) => {
-          ratio.current = event.currentTarget.naturalWidth / event.currentTarget.naturalHeight;
+          const { naturalWidth, naturalHeight } = event.currentTarget;
+          if (naturalWidth > 0 && naturalHeight > 0) {
+            ratio.current = naturalWidth / naturalHeight;
+          }
           void invoke("show_overlay").catch(() => native.close());
         }}
       />
