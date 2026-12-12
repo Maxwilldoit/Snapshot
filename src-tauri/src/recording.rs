@@ -439,11 +439,17 @@ fn change_recording(
     target_id: Option<u32>,
     expected: Option<u64>,
 ) -> Result<RecordingStatus, String> {
-    let _op_guard = RECORDING_OP_LOCK.lock();
+    let _op_guard = match expected {
+        Some(_) => RECORDING_OP_LOCK.lock(),
+        None => match RECORDING_OP_LOCK.try_lock() {
+            Some(guard) => guard,
+            None => return Ok(state.recorder.lock().status(None)),
+        },
+    };
     let finalize_guard = RECORDING_FINALIZE_LOCK.lock();
     let (active_to_stop, transition) = {
         let mut recorder = state.recorder.lock();
-        if recorder.quitting {
+        if recorder.quitting || (expected.is_none() && recorder.transitioning) {
             return Ok(recorder.status(None));
         }
         if let Some(reason) = recorder.refresh() {
@@ -463,8 +469,7 @@ fn change_recording(
         recorder.transitioning = true;
         (recorder.active.take(), recorder.status(None))
     };
-    // 主窗口的保存位置控件需要覆盖选窗和收尾。桌宠和快捷菜单仍只接收最终状态。
-    let _ = app.emit_to("main", "recording-changed", transition);
+    let _ = app.emit("recording-changed", &transition);
 
     if let Some(active) = active_to_stop {
         let stop_result = finish_recording(state, active);
@@ -1051,6 +1056,17 @@ fn recording_path_in(
     if recording_stem(&file_name).is_none() {
         return Err("只能读取本应用录制的视频".into());
     }
+    let managed_in_legacy = meta.values().any(|entry| {
+        matches!(
+            entry,
+            StoredRecordingMeta::Managed { path, .. }
+                if path.file_name() == Some(OsStr::new(&file_name))
+                    && path.parent().is_some_and(|parent| cache.same(parent, &dirs.legacy))
+        )
+    });
+    if managed_in_legacy {
+        return Err("录像路径无效".into());
+    }
     let path = trash::checked_file(&dirs.legacy, &file_name)?;
     if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
         return Err("录像路径无效".into());
@@ -1348,6 +1364,27 @@ mod tests {
         .is_err());
         assert_eq!(std::fs::read(&file_a).unwrap(), b"clip-a");
         assert!(crate::trash::list(&trash_dir).unwrap().is_empty());
+        assert_eq!(
+            super::collect_recordings_in(&super::read_recording_meta(&index), &dirs),
+            vec![rec_b.clone(), rec_a.clone()]
+        );
+
+        // 跨分区回滚走 copy_new 写出新文件时，也必须保留原修改时间，不能使已登记录像在历史中隐身。
+        let cross_device_copy = base.join("copied.mp4");
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        crate::trash::copy_new(&file_a, &cross_device_copy).unwrap();
+        std::fs::remove_file(&file_a).unwrap();
+        crate::trash::copy_new(&cross_device_copy, &file_a).unwrap();
+        std::fs::remove_file(&cross_device_copy).unwrap();
+        let meta_after_copy = super::read_recording_meta(&index);
+        assert_eq!(
+            super::collect_recordings_in(&meta_after_copy, &dirs),
+            vec![rec_b.clone(), rec_a.clone()]
+        );
+        assert_eq!(
+            super::recording_path_in(&meta_after_copy, &dirs, "rec-a").unwrap(),
+            file_a
+        );
 
         // 重复 ID 去重且正常批量删除成功。
         assert!(super::delete_recordings_in(
@@ -1428,6 +1465,30 @@ mod tests {
             legacy_file_b
         );
         assert!(super::recording_path_in(&meta, &active_b, "snapshot-100-1-0").is_err());
+
+        // 托管目录与 legacy 相同时，文件被同名替换后不可通过原始时间戳 stem 绕过校验读取。
+        let dir_c = base.join("workspace-c");
+        std::fs::create_dir_all(&dir_c).unwrap();
+        let managed_c = dir_c.join(format!("{stem}.mp4"));
+        std::fs::write(&managed_c, b"authentic").unwrap();
+        let rec_c = super::RecordingRecord {
+            id: "snapshot-200-1-0".into(),
+            file_name: format!("{stem}.mp4"),
+            app_name: "Code".into(),
+            app_id: None,
+            created_at: 200,
+            size_bytes: 9,
+            favorite: false,
+            pinned: false,
+            managed: true,
+        };
+        super::register(&index, &managed_c, rec_c).unwrap();
+        std::fs::write(&managed_c, b"tampered-content").unwrap();
+        let meta_c = super::read_recording_meta(&index);
+        let single_c = super::ActiveRecordingDirs::single(dir_c);
+        assert!(super::collect_recordings_in(&meta_c, &single_c).is_empty());
+        assert!(super::recording_path_in(&meta_c, &single_c, "snapshot-200-1-0").is_err());
+        assert!(super::recording_path_in(&meta_c, &single_c, stem).is_err());
 
         let _ = std::fs::remove_dir_all(base);
     }
