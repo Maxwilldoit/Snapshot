@@ -456,22 +456,7 @@ fn update_snapshot_history(
         }
         write_snapshot_index(&directory.join("index.json"), kept)
     })();
-    result.map_err(|error| rollback_archive(trash_dir, archived, error))
-}
-
-fn rollback_archive(root: &Path, archived: Vec<(PathBuf, TrashEntry)>, error: String) -> String {
-    let mut recovery = None;
-    for (destination, entry) in archived {
-        if let Err(error) =
-            trash::copy_out(root, &entry, &destination).and_then(|()| trash::discard(root, &entry))
-        {
-            recovery = Some(error);
-        }
-    }
-    match recovery {
-        Some(recovery) => format!("原图仍可从回收站恢复：{error}；{recovery}"),
-        None => error,
-    }
+    result.map_err(|error| trash::rollback_archive(trash_dir, archived, error))
 }
 
 pub(crate) fn restore_snapshot(

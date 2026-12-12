@@ -55,13 +55,25 @@ impl Recorder {
         self.active.is_some()
     }
 
+    pub(crate) fn is_busy(&self) -> bool {
+        self.is_active() || self.transitioning
+    }
+
+    /// 快捷键切换意图：选窗、启动和落盘收尾期间绝不反向排队新一次开录。
+    fn shortcut_intent(&self) -> Option<Option<u64>> {
+        if self.transitioning || self.quitting {
+            return None;
+        }
+        Some(self.active.as_ref().map(|active| active.started_at))
+    }
+
     pub(crate) fn validate_directory_change(
         &self,
         current: &settings::Settings,
         next: &settings::Settings,
         defaults: Option<&ActiveRecordingDirs>,
     ) -> Result<(), String> {
-        if (self.is_active() || self.transitioning || self.quitting)
+        if (self.is_busy() || self.quitting)
             && ActiveRecordingDirs::for_settings(current, defaults).map(|dirs| dirs.dir)
                 != ActiveRecordingDirs::for_settings(next, defaults).map(|dirs| dirs.dir)
         {
@@ -218,6 +230,10 @@ pub(crate) struct RecordingStatus {
 
 #[tauri::command]
 pub(crate) fn get_recording_status(app: AppHandle, state: State<'_, AppState>) -> RecordingStatus {
+    refresh_unexpected_exit(&app, &state)
+}
+
+pub(crate) fn refresh_unexpected_exit(app: &AppHandle, state: &AppState) -> RecordingStatus {
     let mut recorder = state.recorder.lock();
     let failure = recorder.refresh();
     let status = recorder.status(None);
@@ -405,15 +421,15 @@ pub(crate) async fn stop_recording(
 }
 
 pub(crate) async fn recording_shortcut(app: AppHandle) -> Result<RecordingStatus, String> {
-    let started = app
-        .state::<AppState>()
-        .recorder
-        .lock()
-        .status(None)
-        .started_at;
-    match started {
-        Some(id) => stop_recording(app, id).await,
-        None => start_recording(app, None).await,
+    let (intent, status) = {
+        let state = app.state::<AppState>();
+        let recorder = state.recorder.lock();
+        (recorder.shortcut_intent(), recorder.status(None))
+    };
+    match intent {
+        Some(Some(id)) => stop_recording(app, id).await,
+        Some(None) => start_recording(app, None).await,
+        None => Ok(status),
     }
 }
 
@@ -500,7 +516,7 @@ fn change_recording(
                 recorder.transitioning = false;
                 recorder.status(None)
             };
-            let _ = app.emit_to("main", "recording-changed", status);
+            let _ = app.emit("recording-changed", &status);
             return Err(error);
         }
     };
@@ -913,45 +929,72 @@ pub(crate) async fn delete_recordings(
 ) -> Result<Vec<RecordingRecord>, String> {
     on_worker(app, move |app, state| {
         let dirs = ActiveRecordingDirs::resolve(state)?;
-        let _guard = state.trash_lock.lock();
-        let _meta_guard = RECORDING_META_LOCK.lock();
-        let index = &state.recording_meta_path;
-        let mut meta: HashMap<String, StoredRecordingMeta> =
-            read_json_with_backup(index).unwrap_or_default();
-        let mut cache = DirectoryCache::default();
-        let result = ids.iter().try_for_each(|id| {
-            let Some(StoredRecordingMeta::Managed {
-                path,
-                record,
-                modified,
-            }) = meta.get(id)
-            else {
-                return Err("录像路径无效".to_string());
-            };
-            if !dirs.contains(path, &mut cache) {
-                return Err("录像路径无效".to_string());
+        let changed = {
+            let _guard = state.trash_lock.lock();
+            let _meta_guard = RECORDING_META_LOCK.lock();
+            let changed =
+                delete_recordings_in(&state.trash_dir, &state.recording_meta_path, &dirs, &ids)?;
+            if changed {
+                *META_CACHE.lock() = None;
             }
-            if !matches_file(path, record, *modified) {
-                return Err("录像文件已被移动或删除".to_string());
-            }
-            trash::archive(
-                &state.trash_dir,
-                path,
-                trash::TrashMedia::Recording(record.clone()),
-            )?;
-            meta.remove(id);
-            Ok(())
-        });
-        *META_CACHE.lock() = None;
-        let saved = write_json_atomic(index, &meta);
-        drop(_meta_guard);
-        drop(_guard);
-        let _ = app.emit("recordings-changed", ());
-        saved?;
-        result?;
+            changed
+        };
+        if changed {
+            let _ = app.emit("recordings-changed", ());
+        }
         Ok(list_recordings_now(state))
     })
     .await
+}
+
+fn delete_recordings_in(
+    trash_dir: &Path,
+    index: &Path,
+    dirs: &ActiveRecordingDirs,
+    ids: &[String],
+) -> Result<bool, String> {
+    let mut seen = HashSet::new();
+    let unique: Vec<&str> = ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| seen.insert(*id))
+        .collect();
+    if unique.is_empty() {
+        return Ok(false);
+    }
+    let mut meta: HashMap<String, StoredRecordingMeta> =
+        read_json_with_backup(index).unwrap_or_default();
+    let mut cache = DirectoryCache::default();
+    let mut targets = Vec::with_capacity(unique.len());
+    for id in unique {
+        let Some(StoredRecordingMeta::Managed {
+            path,
+            record,
+            modified,
+        }) = meta.get(id)
+        else {
+            return Err("录像路径无效".to_string());
+        };
+        if !dirs.contains(path, &mut cache) {
+            return Err("录像路径无效".to_string());
+        }
+        if !matches_file(path, record, *modified) {
+            return Err("录像文件已被移动或删除".to_string());
+        }
+        targets.push((id.to_owned(), path.clone(), record.clone()));
+    }
+    let mut archived = Vec::with_capacity(targets.len());
+    let result = (|| {
+        for (id, path, record) in targets {
+            let entry = trash::archive(trash_dir, &path, trash::TrashMedia::Recording(record))?;
+            archived.push((path, entry));
+            meta.remove(&id);
+        }
+        write_json_atomic(index, &meta)
+    })();
+    result
+        .map(|()| true)
+        .map_err(|error| trash::rollback_archive(trash_dir, archived, error))
 }
 
 pub(crate) fn restore_recording(
@@ -980,18 +1023,29 @@ pub(crate) fn restore_recording(
 fn recording_path(state: &AppState, id: &str) -> Result<PathBuf, String> {
     let dirs = ActiveRecordingDirs::resolve(state)?;
     let meta = read_recording_meta(&state.recording_meta_path);
+    recording_path_in(&meta, &dirs, id)
+}
+
+fn recording_path_in(
+    meta: &HashMap<String, StoredRecordingMeta>,
+    dirs: &ActiveRecordingDirs,
+    id: &str,
+) -> Result<PathBuf, String> {
+    let mut cache = DirectoryCache::default();
     if let Some(StoredRecordingMeta::Managed {
         path,
         record,
         modified,
     }) = meta.get(id)
     {
-        if !dirs.contains(path, &mut DirectoryCache::default()) {
+        if dirs.contains(path, &mut cache) {
+            return matches_file(path, record, *modified)
+                .then(|| path.clone())
+                .ok_or_else(|| "录像文件已被移动或删除".to_string());
+        }
+        if recording_stem(&format!("{id}.mp4")).is_none() {
             return Err("录像路径无效".into());
         }
-        return matches_file(path, record, *modified)
-            .then(|| path.clone())
-            .ok_or_else(|| "录像文件已被移动或删除".to_string());
     }
     let file_name = format!("{id}.mp4");
     if recording_stem(&file_name).is_none() {
@@ -1210,6 +1264,8 @@ mod tests {
             transitioning: true,
             ..Default::default()
         };
+        assert!(recorder.is_busy());
+        assert_eq!(recorder.shortcut_intent(), None);
         let status = recorder.status(None);
         assert!(status.transitioning && !status.active);
         let check =
@@ -1226,13 +1282,154 @@ mod tests {
         changed.recording_dir = "shots/Recordings".into();
         assert!(check(&inherited, &changed).is_ok());
         recorder.transitioning = false;
+        assert!(!recorder.is_busy());
+        assert_eq!(recorder.shortcut_intent(), Some(None));
         assert!(recorder
             .validate_directory_change(&inherited, &explicit, default)
             .is_ok());
         recorder.quitting = true;
+        assert_eq!(recorder.shortcut_intent(), None);
         assert!(recorder
             .validate_directory_change(&inherited, &explicit, default)
             .is_err());
+    }
+
+    #[test]
+    fn batch_deletion_validates_upfront_and_rolls_back_on_index_failure() {
+        let base = std::env::temp_dir().join(format!(
+            "snapshot-recording-delete-atomic-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        let clips = base.join("clips");
+        let trash_dir = base.join("trash");
+        let index = base.join("recording-meta.json");
+        std::fs::create_dir_all(&clips).unwrap();
+
+        let file_a = clips.join("Snapshot-2026-11-12_10-00-00.mp4");
+        let file_b = clips.join("Snapshot-2026-11-12_11-00-00.mp4");
+        std::fs::write(&file_a, b"clip-a").unwrap();
+        std::fs::write(&file_b, b"clip-b").unwrap();
+
+        let make_rec = |id: &str, name: &str, created_at: u64| super::RecordingRecord {
+            id: id.into(),
+            file_name: name.into(),
+            app_name: "Code".into(),
+            app_id: None,
+            created_at,
+            size_bytes: 6,
+            favorite: true,
+            pinned: false,
+            managed: true,
+        };
+        let rec_a = make_rec("rec-a", "Snapshot-2026-11-12_10-00-00.mp4", 100);
+        let rec_b = make_rec("rec-b", "Snapshot-2026-11-12_11-00-00.mp4", 200);
+        super::register(&index, &file_a, rec_a.clone()).unwrap();
+        super::register(&index, &file_b, rec_b.clone()).unwrap();
+
+        let dirs = super::ActiveRecordingDirs::single(clips.clone());
+
+        // 批量删除中混入无效 ID：全部预检拦截，前面的合法文件不得被提前挪入回收站。
+        let mixed = vec!["rec-a".to_string(), "missing-id".to_string()];
+        assert!(super::delete_recordings_in(&trash_dir, &index, &dirs, &mixed).is_err());
+        assert_eq!(std::fs::read(&file_a).unwrap(), b"clip-a");
+        assert!(crate::trash::list(&trash_dir).unwrap().is_empty());
+
+        // 索引写盘失败时必须把已归档录像滚回原目录，保持磁盘与登记表一致。
+        let unwritable_index = base.join("dir-as-index");
+        std::fs::create_dir_all(&unwritable_index).unwrap();
+        std::fs::copy(&index, crate::json_backup_path(&unwritable_index)).unwrap();
+        assert!(super::delete_recordings_in(
+            &trash_dir,
+            &unwritable_index,
+            &dirs,
+            &["rec-a".to_string()]
+        )
+        .is_err());
+        assert_eq!(std::fs::read(&file_a).unwrap(), b"clip-a");
+        assert!(crate::trash::list(&trash_dir).unwrap().is_empty());
+
+        // 重复 ID 去重且正常批量删除成功。
+        assert!(super::delete_recordings_in(
+            &trash_dir,
+            &index,
+            &dirs,
+            &[
+                "rec-a".to_string(),
+                "rec-a".to_string(),
+                "rec-b".to_string()
+            ]
+        )
+        .unwrap());
+        assert!(!file_a.exists() && !file_b.exists());
+        assert_eq!(crate::trash::list(&trash_dir).unwrap().len(), 2);
+        assert!(super::read_recording_meta(&index).is_empty());
+
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn recording_path_matches_collection_scope_across_workspaces_and_legacy_stems() {
+        let base = std::env::temp_dir().join(format!(
+            "snapshot-recording-path-scope-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        let index = base.join("recording-meta.json");
+        let dir_a = base.join("workspace-a");
+        let dir_b = base.join("workspace-b");
+        let legacy_b = base.join("legacy-b");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+        std::fs::create_dir_all(&legacy_b).unwrap();
+
+        let stem = "Snapshot-2026-11-12_10-00-00";
+        let file_name = format!("{stem}.mp4");
+        let managed_a = dir_a.join(&file_name);
+        let legacy_file_b = legacy_b.join(&file_name);
+        std::fs::write(&managed_a, b"workspace-a").unwrap();
+        std::fs::write(&legacy_file_b, b"legacy-b").unwrap();
+
+        // 若旧登记表曾用时间戳 stem 在目录 A 登记，切换到目录 B + legacy-b 时，
+        // 列表和播放/定位路径必须一致解析到 legacy-b 中的同名旧录像。
+        let rec_same_id = super::RecordingRecord {
+            id: stem.into(),
+            file_name: file_name.clone(),
+            app_name: "Code".into(),
+            app_id: None,
+            created_at: 100,
+            size_bytes: 11,
+            favorite: false,
+            pinned: false,
+            managed: true,
+        };
+        let rec_only_a = super::RecordingRecord {
+            id: "snapshot-100-1-0".into(),
+            file_name,
+            app_name: "Code".into(),
+            app_id: None,
+            created_at: 100,
+            size_bytes: 11,
+            favorite: false,
+            pinned: false,
+            managed: true,
+        };
+        super::register(&index, &managed_a, rec_same_id).unwrap();
+        super::register(&index, &managed_a, rec_only_a).unwrap();
+        let meta = super::read_recording_meta(&index);
+
+        let active_b = super::ActiveRecordingDirs::new(dir_b, legacy_b);
+        let listed = super::collect_recordings_in(&meta, &active_b);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, stem);
+        assert!(!listed[0].managed);
+        assert_eq!(
+            super::recording_path_in(&meta, &active_b, stem).unwrap(),
+            legacy_file_b
+        );
+        assert!(super::recording_path_in(&meta, &active_b, "snapshot-100-1-0").is_err());
+
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

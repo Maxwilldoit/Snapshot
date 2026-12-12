@@ -43,13 +43,15 @@ function StoragePathRow({ field }: { field: "saveDir" | "recordingDir" }) {
   }
 
   async function pickDir() {
+    let selected: string | string[] | null;
     try {
-      const selected = await open({ directory: true, multiple: false });
-      if (typeof selected === "string") {
-        await update({ [field]: selected }, snapshot ? t("快照保存位置已更改") : t("录像保存位置已更改"));
-      }
+      selected = await open({ directory: true, multiple: false });
     } catch {
       notify(t("当前环境不支持选择目录"), "error");
+      return;
+    }
+    if (typeof selected === "string") {
+      await update({ [field]: selected }, snapshot ? t("快照保存位置已更改") : t("录像保存位置已更改"));
     }
   }
 
@@ -74,7 +76,7 @@ function StoragePathRow({ field }: { field: "saveDir" | "recordingDir" }) {
           onClick={() => void pickDir()}>
           {t("更改")}
         </button>
-        {settings[field] && (
+        {settings[field].trim() && (
           <button type="button" className="link" disabled={locked} title={reason} aria-description={reason}
             onClick={() => void update({ [field]: "" }, snapshot ? t("已恢复默认快照位置") : t("已恢复默认录像位置"))}>
             {t("恢复默认")}

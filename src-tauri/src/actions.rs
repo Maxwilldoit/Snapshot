@@ -486,9 +486,7 @@ pub(crate) async fn perform(app: &AppHandle, action: &str) -> Result<String, Str
     if state.settings.lock().shortcut_pick_window {
         match action {
             "snapshot" => return show_picker_at_pet(app, "capture").map(|_| String::new()),
-            "record"
-                if !state.recorder.lock().is_active() && !os::recording_uses_system_picker() =>
-            {
+            "record" if !state.recorder.lock().is_busy() && !os::recording_uses_system_picker() => {
                 return show_picker_at_pet(app, "record").map(|_| String::new());
             }
             _ => {}
@@ -555,6 +553,8 @@ async fn perform_with_trace(
                     status
                         .message
                         .unwrap_or_else(|| ui_text("录制已开始", "Recording started").into())
+                } else if status.transitioning {
+                    String::new()
                 } else {
                     ui_text("录制已保存", "Recording saved").into()
                 }
