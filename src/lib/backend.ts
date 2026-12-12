@@ -113,9 +113,11 @@ export const authorizeScreenCapture = () => invoke<boolean>("authorize_screen_ca
 export const runAction = (action: string, targetId?: number) =>
   invoke<string>("run_action", { action, targetId: targetId ?? null });
 
-/** `targetId` 指定录哪个窗口；不给就沿用「上一个应用」。停止录制时不需要它。 */
-export const toggleRecording = (targetId?: number) =>
-  invoke<RecordingStatus>("toggle_recording", { targetId: targetId ?? null });
+export const startRecording = (targetId?: number) =>
+  invoke<RecordingStatus>("start_recording", { targetId: targetId ?? null });
+export const stopCurrentRecording = (startedAt: number) =>
+  invoke<RecordingStatus>("stop_recording", { startedAt });
+export const openRecordingLocation = (id: string) => invoke<void>("open_recording_location", { id });
 
 export const getRecordingStatus = () => invoke<RecordingStatus>("get_recording_status");
 

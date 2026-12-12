@@ -384,7 +384,9 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
     case "capture_window":
     case "run_action":
       return "预览模式下不会读取系统窗口";
-    case "toggle_recording":
+    case "open_recording_location":
+    case "start_recording":
+    case "stop_recording":
     case "get_recording_status":
       return idleRecording;
     case "polish_clipboard":
