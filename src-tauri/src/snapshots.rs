@@ -17,6 +17,10 @@ const THUMB_SUFFIX: &str = ".v2.jpg";
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SnapshotRecord {
     pub(crate) id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) favorite: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) pinned: bool,
     pub(crate) file_name: String,
     pub(crate) app_name: String,
     pub(crate) width: u32,
@@ -194,6 +198,8 @@ fn write_snapshot_file(
     }
     let size_bytes = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
     Ok(SnapshotRecord {
+        favorite: false,
+        pinned: false,
         id,
         file_name,
         app_name: app_name.to_string(),
@@ -530,6 +536,8 @@ pub(crate) fn replace_snapshot(
         None,
     )?;
     edited.created_at = original.created_at;
+    edited.favorite = original.favorite;
+    edited.pinned = original.pinned;
     records[position] = edited.clone();
     let result = update_snapshot_history(
         &state.trash_dir,
@@ -630,6 +638,8 @@ mod tests {
             height: 100,
             size_bytes: 8,
             created_at: 1,
+            favorite: false,
+            pinned: false,
             app_id: None,
         };
         let edited = SnapshotRecord {
@@ -794,6 +804,8 @@ mod tests {
             height: 10,
             size_bytes: 5,
             created_at,
+            favorite: false,
+            pinned: false,
             app_id: None,
         };
         write_snapshot_index(&path, &[record("first", 1)]).unwrap();

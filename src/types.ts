@@ -219,6 +219,8 @@ export interface RecordingStatus {
 }
 
 export interface SnapshotRecord {
+  favorite?: boolean;
+  pinned?: boolean;
   id: string;
   fileName: string;
   appName: string;
@@ -232,6 +234,8 @@ export interface SnapshotRecord {
 
 /** 一段录屏成品。时长和画面尺寸由前端用 video 元素量，后端只给文件信息 */
 export interface RecordingRecord {
+  favorite?: boolean;
+  pinned?: boolean;
   managed?: boolean;
   id: string;
   fileName: string;

@@ -165,6 +165,8 @@ fn finish_recording(state: &AppState, active: Active) -> Result<(), String> {
         app_id: active.app_id,
         created_at: active.started_at,
         size_bytes: fs::metadata(&path).map_err(|e| e.to_string())?.len(),
+        favorite: false,
+        pinned: false,
         managed: true,
     };
     register(&state.recording_meta_path, &path, record)?;
@@ -494,6 +496,10 @@ pub(crate) struct RecordingRecord {
     #[serde(default)]
     pub(crate) managed: bool,
     pub(crate) id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) favorite: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) pinned: bool,
     pub(crate) file_name: String,
     pub(crate) app_name: String,
     pub(crate) size_bytes: u64,
@@ -566,6 +572,8 @@ fn scan_recordings(dir: &Path, exclude: Option<&Path>) -> Vec<RecordingRecord> {
             continue;
         }
         records.push(RecordingRecord {
+            favorite: false,
+            pinned: false,
             managed: false,
             id: stem.to_string(),
             file_name: file_name.to_string(),
@@ -691,6 +699,32 @@ pub(crate) async fn list_recordings(app: AppHandle) -> Result<Vec<RecordingRecor
 fn read_recording_meta(path: &Path) -> HashMap<String, StoredRecordingMeta> {
     let _guard = RECORDING_META_LOCK.lock();
     read_json_with_backup(path).unwrap_or_default()
+}
+
+pub(crate) fn set_flags(
+    state: &AppState,
+    id: &str,
+    favorite: bool,
+    pinned: bool,
+) -> Result<(), String> {
+    let _guard = RECORDING_META_LOCK.lock();
+    let index = &state.recording_meta_path;
+    let mut meta: HashMap<String, StoredRecordingMeta> =
+        read_json_with_backup(index).unwrap_or_default();
+    let Some(StoredRecordingMeta::Managed {
+        path,
+        record,
+        modified,
+    }) = meta.get_mut(id)
+    else {
+        return Err("录像路径无效".into());
+    };
+    if !matches_file(path, record, *modified) {
+        return Err("录像文件已被移动或删除".into());
+    }
+    record.favorite = favorite;
+    record.pinned = pinned;
+    write_json_atomic(index, &meta)
 }
 
 fn register(index: &Path, path: &Path, mut record: RecordingRecord) -> Result<(), String> {
@@ -955,6 +989,8 @@ mod tests {
             app_name: "OBS".into(),
             app_id: None,
             created_at: 0,
+            favorite: false,
+            pinned: false,
             managed: true,
             size_bytes: 5,
             file_name: file.file_name().unwrap().to_string_lossy().into_owned(),
