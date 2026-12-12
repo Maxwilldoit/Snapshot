@@ -153,6 +153,6 @@ pub(crate) fn capabilities() -> PlatformCapabilities {
         autostart: CapabilityStatus::yes(),
         scrolling: None,
         include_cursor: CapabilityStatus::yes(),
-        clipboard_history: CapabilityStatus::no(),
+        clipboard_history: CapabilityStatus::yes(),
     }
 }

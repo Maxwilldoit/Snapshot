@@ -1,4 +1,4 @@
-//! 剪贴板历史：macOS / Linux 上始终开启，后台每秒看一眼系统剪贴板，把新复制的文字和图片
+//! 剪贴板历史：支持的平台上始终开启，后台每秒看一眼系统剪贴板，把新复制的文字和图片
 //! 存进应用数据目录（索引 clipboard-history.json + 图片 clipboard-history/<id>.png）。
 //! 密码管理器标记为敏感的内容（Concealed / transient / x-kde-passwordManagerHint）跳过。
 //! 删除单条或清空都立即原子落盘；不支持的平台不启动后台轮询线程。
@@ -117,7 +117,12 @@ impl ClipboardHistory {
         next.push(&entry);
         next.extend(&self.entries[..keep]);
 
-        if let Err(error) = write_json_atomic(&self.path, &next) {
+        let saved = if keep < self.entries.len() {
+            storage::write_pruned_json(&self.path, &next)
+        } else {
+            write_json_atomic(&self.path, &next)
+        };
+        if let Err(error) = saved {
             if image.is_some() {
                 remove_image_files(&self.dir, &entry.id);
             }
@@ -140,7 +145,7 @@ impl ClipboardHistory {
         if kept.len() == self.entries.len() {
             return Ok(());
         }
-        write_json_atomic(&self.path, &kept)?;
+        storage::write_pruned_json(&self.path, &kept)?;
         self.entries.retain(|entry| {
             let retain = keep(entry);
             if !retain && entry.kind == "image" {
@@ -284,39 +289,48 @@ pub(crate) fn start(app: AppHandle) {
     if !os::clipboard_history_supported() {
         return;
     }
-    thread::spawn(move || loop {
-        thread::sleep(POLL_INTERVAL);
-        let Some(state) = app.try_state::<AppState>() else {
-            continue;
-        };
-        let (sample, suppressed_before) = {
+    // Start at the current change count. Never import clipboard contents from a previous run.
+    thread::spawn(move || {
+        {
             let mut poll = poll_state().lock();
-            let Some(sample) = os::clipboard_sample(&poll.last_marker) else {
+            poll.last_marker = os::clipboard_marker()
+                .or_else(|| os::clipboard_sample("").map(|sample| sample.marker))
+                .unwrap_or_default();
+        }
+        loop {
+            thread::sleep(POLL_INTERVAL);
+            let Some(state) = app.try_state::<AppState>() else {
                 continue;
             };
-            if sample.marker == poll.last_marker {
-                continue;
+            let (sample, suppressed_before) = {
+                let mut poll = poll_state().lock();
+                let Some(sample) = os::clipboard_sample(&poll.last_marker) else {
+                    continue;
+                };
+                if sample.marker == poll.last_marker {
+                    continue;
+                }
+                poll.last_marker = sample.marker.clone();
+                if sample.concealed {
+                    poll.suppressed_image_hash = None;
+                    continue;
+                }
+                if sample.text.is_some() || sample.image.is_none() {
+                    poll.suppressed_image_hash = None;
+                }
+                (sample, poll.suppressed_image_hash.clone())
+            };
+            let mut suppressed_after = suppressed_before.clone();
+            if let Ok(Some(entry)) =
+                capture_sample(&state.clipboard_history, &mut suppressed_after, &sample)
+            {
+                let _ = app.emit("clipboard-history-changed", &entry);
             }
-            poll.last_marker = sample.marker.clone();
-            if sample.concealed {
-                poll.suppressed_image_hash = None;
-                continue;
-            }
-            if sample.text.is_some() || sample.image.is_none() {
-                poll.suppressed_image_hash = None;
-            }
-            (sample, poll.suppressed_image_hash.clone())
-        };
-        let mut suppressed_after = suppressed_before.clone();
-        if let Ok(Some(entry)) =
-            capture_sample(&state.clipboard_history, &mut suppressed_after, &sample)
-        {
-            let _ = app.emit("clipboard-history-changed", &entry);
-        }
-        if suppressed_after != suppressed_before {
-            let mut poll = poll_state().lock();
-            if poll.suppressed_image_hash == suppressed_before {
-                poll.suppressed_image_hash = suppressed_after;
+            if suppressed_after != suppressed_before {
+                let mut poll = poll_state().lock();
+                if poll.suppressed_image_hash == suppressed_before {
+                    poll.suppressed_image_hash = suppressed_after;
+                }
             }
         }
     });
@@ -634,6 +648,22 @@ mod tests {
             bytes: Vec::new(),
         });
         assert!(rejected.is_none());
+    }
+
+    #[test]
+    fn deleted_text_cannot_return_from_backup() {
+        let dir = TestDir::new();
+        let mut history = dir.history();
+        let private = history
+            .push("text", "private".into(), 0, 0, "1".into(), None)
+            .unwrap();
+        history
+            .push("text", "keep".into(), 0, 0, "2".into(), None)
+            .unwrap();
+        history.remove(&[private.id]).unwrap();
+        fs::write(&history.path, "{").unwrap();
+        assert_eq!(dir.history().entries.len(), 1);
+        assert_eq!(dir.history().entries[0].text, "keep");
     }
 
     #[test]

@@ -202,6 +202,7 @@ export const onSnapshotsChanged = (callback: () => void) => listen("snapshots-ch
 /** 录完一段或删掉录像后，后端广播一次，历史页据此刷新 */
 export const onRecordingsChanged = (callback: () => void) => listen("recordings-changed", () => callback());
 
+export const deletePromptHistory = (ids: string[]) => invoke<void>("delete_prompt_history", { ids });
 export const listPromptHistory = () => invoke<PromptHistoryEntry[]>("list_prompt_history");
 
 export const showPromptLibrary = () => invoke<void>("show_prompt_library");

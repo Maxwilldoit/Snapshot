@@ -86,7 +86,7 @@ Adapted from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) and
 
 - **Screenshots without the extra steps**: Pick a window or grab the whole screen. Every shot lands on your clipboard and in History right away, and you can open the annotation window whenever you need to mark something up. Linux X11 also supports scrolling capture.
 - **Window recording**: Record any single window straight to MP4 (saved in Downloads by default), with optional system audio and microphone capture.
-- **Browsable History & Clipboard**: Screenshots and recordings share a day-by-day justified gallery. Hover for an instant sharp preview, or click a screenshot to jump into annotation. macOS and Linux also include clipboard history for external text and images (automatically skipping Snapshot's own History captures so entries aren't duplicated).
+- **Browsable History & Clipboard**: Screenshots and recordings share a day-by-day justified gallery. Hover for an instant sharp preview, or click a screenshot to jump into annotation. Windows, macOS and Linux (X11 with xclip) include clipboard history for external text and images (automatically skipping Snapshot's own History captures so entries aren't duplicated).
 - **Quick markup & safety-net Trash**: Crop repeatedly in the markup window (release to crop, keep trimming what's left, undo any step), and tweak Pen or Highlighter color and stroke size from a floating popover. Clicking **Save** puts the edited copy in History and moves the original to **Trash**, where deleted screenshots and recordings can be restored anytime.
 - **Prompt rewriting & reusable library**: Point it at any OpenAI-compatible API (your key stays in the OS credential store, never plain text) to polish clipboard drafts with reusable rules. Keep your go-to prompts in the built-in Prompt Library and pull them up anytime with `Ctrl/Cmd+Shift+P`.
 - **A low-key desktop companion**: Mirrors the active app icon out of the box, or drop in your own GIF/WebM/ZIP (or grab one from the built-in catalog). Let it wander, play random idle motions, and fall back to the bottom of your screen with gravity. Right-click opens a quick menu; double-click on Windows and Linux opens an app launchpad.
@@ -101,7 +101,7 @@ Adapted from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) and
 | System audio & microphone | ✓ | Mic needs macOS 15+ | ✓ |
 | Scrolling capture | — | — | X11 only |
 | History, annotation, prompts, companion | ✓ | ✓ | ✓ |
-| Clipboard history | — | ✓ | ✓ |
+| Clipboard history | ✓ | ✓ | ✓ |
 | Launchpad | ✓ | — | ✓ |
 | Launch at login | ✓ | ✓ | ✓ |
 | Global shortcuts | ✓ | ✓ | Depends on desktop session |
