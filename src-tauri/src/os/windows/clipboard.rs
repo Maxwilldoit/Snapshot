@@ -68,16 +68,22 @@ pub(crate) fn sample(last_marker: &str) -> Option<Sample> {
     };
     if !sample.concealed {
         let mut clipboard = Clipboard::new().ok()?;
-        if let Ok(text) = clipboard.get_text() {
-            sample.text = Some(text);
-        } else if let Ok(image) = clipboard.get_image() {
-            sample.image = Some(RawClipboardImage::Rgba {
-                width: image.width.try_into().ok()?,
-                height: image.height.try_into().ok()?,
-                bytes: image.bytes.into_owned(),
-            });
-        } else {
-            return None;
+        match clipboard.get_text() {
+            Ok(text) if !text.trim().is_empty() => sample.text = Some(text),
+            Err(arboard::Error::ClipboardOccupied) => return None,
+            _ => match clipboard.get_image() {
+                Ok(image) => {
+                    sample.image = Some(RawClipboardImage::Rgba {
+                        width: image.width.try_into().ok()?,
+                        height: image.height.try_into().ok()?,
+                        bytes: image.bytes.into_owned(),
+                    });
+                }
+                Err(arboard::Error::ClipboardOccupied) => return None,
+                // Non-text/non-image content (for example CF_HDROP file copies) still
+                // advances last_marker once so we do not lock OpenClipboard every second.
+                Err(_) => {}
+            },
         }
     }
     (current_marker()? == sample.marker).then_some(sample)

@@ -68,6 +68,18 @@ describe("快捷菜单：截取自身主窗口", () => {
     expect(calls.some((call) => call.command === "start_recording")).toBe(false);
   });
 
+  it("录像收尾或选窗过渡期间不会打开选窗排队新录制，也不会误报已开始录制", async () => {
+    const { calls, user } = await renderPalette((command) => {
+      if (command === "get_recording_status") return { active: false, transitioning: true, target: null, startedAt: null };
+      if (command === "start_recording") return { active: false, transitioning: true, target: null, startedAt: null };
+    });
+    const recordOption = await screen.findByRole("option", { name: "录屏" });
+    await user.click(recordOption);
+    expect(calls.some((call) => call.command === "start_recording")).toBe(false);
+    expect(screen.queryByText(/选择要录制的窗口/)).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("正在停止并保存录像");
+  });
+
   it.each([false, true])("长截图只在平台能力 enabled=%s 时出现并调用既有动作", async (enabled) => {
     const { calls, user } = await renderPalette((command) => {
       if (command === "platform_capabilities") return { os: "linux", displayServer: "X11", recording: { available: true }, scrolling: { available: enabled } };
