@@ -173,6 +173,9 @@ export function AnnotateWindow() {
   const cropDrag = useRef<{ anchor: Point; bounds: Rect } | null>(null);
   const sessionId = useRef<number | null>(null);
   const loadingSession = useRef(false);
+  const switchingSession = useRef(false);
+  const busyRef = useRef(false);
+  const doneTimer = useRef(0);
   const queuedRequest = useRef<{ next: string | null } | null>(null);
   const past = useRef<EditState[]>([]);
   const future = useRef<EditState[]>([]);
@@ -264,15 +267,18 @@ export function AnnotateWindow() {
 
   const loadImage = useCallback(async (loadedMessage?: string) => {
     const version = ++loadVersion.current;
+    window.clearTimeout(doneTimer.current);
+    doneTimer.current = 0;
     setReady(false);
     setNatural(null);
+    setDiscard(null);
     setStatus(t("正在读取截图…"));
     drag.current = null;
     cropDrag.current = null;
     view.current = null;
     sessionId.current = null;
     loadingSession.current = true;
-    queuedRequest.current = null;
+    switchingSession.current = false;
     const takeQueuedRequest = (): { next: string | null } | null => {
       const pending = queuedRequest.current;
       queuedRequest.current = null;
@@ -288,6 +294,7 @@ export function AnnotateWindow() {
     setSelectedState(null);
     setStyleOpen(false);
     setDone(false);
+    busyRef.current = false;
     setBusy(false);
     hoverRef.current = null;
     appearRef.current.clear();
@@ -367,6 +374,8 @@ export function AnnotateWindow() {
     return () => {
       alive = false;
       loadVersion.current++;
+      window.clearTimeout(doneTimer.current);
+      doneTimer.current = 0;
       unlisten?.();
     };
   }, [loadImage]);
@@ -862,11 +871,20 @@ export function AnnotateWindow() {
   }
 
   async function finish(action: "save" | "copy" | "both" = "save") {
-    if (!ready || busy || drag.current || cropDrag.current || sessionId.current == null) return;
+    if (!ready || busy || busyRef.current || drag.current || cropDrag.current || sessionId.current == null) return;
     const id = sessionId.current;
     const version = loadVersion.current;
+    busyRef.current = true;
     setBusy(true);
     setStatus("");
+    const drainQueuedAfterBusy = (saved: boolean): boolean => {
+      const pending = queuedRequest.current;
+      if (!pending) return false;
+      queuedRequest.current = null;
+      if (saved) void changeImage(pending.next);
+      else request.current(pending.next);
+      return true;
+    };
     try {
       const image = await exportPng();
       const copyError = await invoke<string | null>("commit_markup", image, {
@@ -880,27 +898,42 @@ export function AnnotateWindow() {
       }
       if (action === "copy") {
         setStatus(t("图片已复制"), 1200);
+        busyRef.current = false;
         setBusy(false);
+        drainQueuedAfterBusy(false);
+        return;
+      }
+      if (queuedRequest.current) {
+        busyRef.current = false;
+        setBusy(false);
+        drainQueuedAfterBusy(true);
         return;
       }
       setDone(true);
       setStatus(t("已存入历史记录"));
-      window.setTimeout(() => {
+      doneTimer.current = window.setTimeout(() => {
+        doneTimer.current = 0;
         if (version === loadVersion.current) void close();
       }, reducedMotion() ? 200 : DONE_MS);
     } catch (error) {
       if (version !== loadVersion.current) return;
       setStatus(localizeMessage(error instanceof Error ? error.message : String(error)), 4000);
+      busyRef.current = false;
       setBusy(false);
+      drainQueuedAfterBusy(false);
     }
   }
 
   async function close() {
+    window.clearTimeout(doneTimer.current);
+    doneTimer.current = 0;
     const id = sessionId.current;
     await invoke("annotate_close", { sessionId: id });
     if (sessionId.current !== id) return;
     ++loadVersion.current;
     loadingSession.current = false;
+    switchingSession.current = false;
+    busyRef.current = false;
     queuedRequest.current = null;
     sessionId.current = null;
     original.current = null;
@@ -908,6 +941,9 @@ export function AnnotateWindow() {
     future.current = [];
     shapesRef.current = [];
     setShapesState([]);
+    setDiscard(null);
+    setDone(false);
+    setBusy(false);
     setReady(false);
     // This window is reused. Release full-size pixel buffers while hidden.
     const canvas = canvasRef.current;
@@ -916,24 +952,45 @@ export function AnnotateWindow() {
 
   const [discard, setDiscard] = useState<{ next: string | null } | null>(null);
   async function changeImage(next: string | null) {
-    if (busy) return;
-    if (next && sessionId.current == null) {
-      if (loadingSession.current) queuedRequest.current = { next };
+    if (busyRef.current) {
+      queuedRequest.current = { next };
+      return;
+    }
+    if (next && (sessionId.current == null || loadingSession.current || switchingSession.current)) {
+      if (loadingSession.current || switchingSession.current) queuedRequest.current = { next };
       return;
     }
     try {
-      if (next) await invoke("annotate_snapshot", { id: next, replacing: sessionId.current });
-      else await close();
+      if (next) {
+        switchingSession.current = true;
+        await invoke("annotate_snapshot", { id: next, replacing: sessionId.current });
+      } else {
+        await close();
+      }
     } catch (error) {
       setStatus(localizeMessage(String(error)), 4000);
     } finally {
+      switchingSession.current = false;
       setDiscard(null);
+      if (!loadingSession.current && !busyRef.current && queuedRequest.current) {
+        const pending = queuedRequest.current;
+        queuedRequest.current = null;
+        void changeImage(pending.next);
+      }
     }
   }
   const request = useRef<(next: string | null) => void>(() => {});
   request.current = (next) => {
-    if (busy) return;
-    if (loadingSession.current && sessionId.current == null) {
+    if (doneTimer.current) {
+      window.clearTimeout(doneTimer.current);
+      doneTimer.current = 0;
+      busyRef.current = false;
+      setBusy(false);
+      setDone(false);
+      void changeImage(next);
+      return;
+    }
+    if (busyRef.current || loadingSession.current || switchingSession.current) {
       queuedRequest.current = { next };
       return;
     }

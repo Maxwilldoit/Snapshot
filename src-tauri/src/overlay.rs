@@ -54,6 +54,18 @@ fn contains_physical_point(
     x >= left && x < left + f64::from(size.width) && y >= top && y < top + f64::from(size.height)
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn xcap_point_for_display(
+    origin: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    xcap_scale: f32,
+) -> (i32, i32) {
+    let scale = f64::from(xcap_scale).max(0.1);
+    let cx = f64::from(origin.x) + f64::from(size.width) / 2.0;
+    let cy = f64::from(origin.y) + f64::from(size.height) / 2.0;
+    ((cx / scale).round() as i32, (cy / scale).round() as i32)
+}
+
 fn display_at(app: &AppHandle, (x, y): (f64, f64)) -> Result<tauri::Monitor, String> {
     #[cfg(target_os = "linux")]
     if let Ok(monitors) = app.available_monitors() {
@@ -112,15 +124,49 @@ pub(crate) fn begin_region(app: &AppHandle, state: &AppState) -> Result<String, 
     }
     let (x, y) = pointer(app)?;
     let display = display_at(app, (x, y))?;
-    // Linux X11 下 cursor_position 返回物理像素，而 xcap::Monitor::from_point 会再乘一次缩放倍率。
+    // Linux X11 下 Tao 返回 X11 根窗口物理像素，而 xcap::Monitor::from_point 会乘以 xcap 自身的
+    // Xft.dpi 缩放倍率（可能与 GTK 的 GDK_SCALE 不同）。取目标显示器物理中心并按 xcap 倍率换算，
+    // 既不受 GTK/Xft 倍率差异影响，也不会在双屏边界处因浮点取整落入相邻屏幕。
     #[cfg(target_os = "linux")]
-    let (mx, my) = {
-        let scale = display.scale_factor().max(0.1);
-        ((x / scale).floor() as i32, (y / scale).floor() as i32)
+    let monitor = {
+        let all = Monitor::all().ok();
+        let xcap_scale = all
+            .as_ref()
+            .and_then(|list| list.first())
+            .and_then(|m| m.scale_factor().ok())
+            .unwrap_or(1.0);
+        let (mx, my) = xcap_point_for_display(*display.position(), *display.size(), xcap_scale);
+        Monitor::from_point(mx, my)
+            .or_else(|err| {
+                let (cx, cy) = xcap_point_for_display(*display.position(), *display.size(), 1.0);
+                all.into_iter()
+                    .flatten()
+                    .find(|m| {
+                        let s = f64::from(m.scale_factor().unwrap_or(1.0)).max(0.1);
+                        let (Ok(ox), Ok(oy), Ok(ow), Ok(oh)) =
+                            (m.x(), m.y(), m.width(), m.height())
+                        else {
+                            return false;
+                        };
+                        contains_physical_point(
+                            PhysicalPosition::new(
+                                (f64::from(ox) * s).round() as i32,
+                                (f64::from(oy) * s).round() as i32,
+                            ),
+                            PhysicalSize::new(
+                                (f64::from(ow) * s).round().max(1.0) as u32,
+                                (f64::from(oh) * s).round().max(1.0) as u32,
+                            ),
+                            (f64::from(cx), f64::from(cy)),
+                        )
+                    })
+                    .ok_or(err)
+            })
+            .map_err(|e| e.to_string())?
     };
     #[cfg(not(target_os = "linux"))]
-    let (mx, my) = (x.floor() as i32, y.floor() as i32);
-    let monitor = Monitor::from_point(mx, my).map_err(|e| e.to_string())?;
+    let monitor =
+        Monitor::from_point(x.floor() as i32, y.floor() as i32).map_err(|e| e.to_string())?;
     let cursor = state.settings.lock().include_cursor;
     let (pixels, _, cursor_note) =
         capture::capture_monitor_image(monitor, cursor, &CaptureTrace::start())?;
@@ -328,7 +374,9 @@ pub(crate) fn toggle_pins(app: &AppHandle) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bounds, contains_physical_point, PhysicalPosition, PhysicalSize};
+    use super::{
+        bounds, contains_physical_point, xcap_point_for_display, PhysicalPosition, PhysicalSize,
+    };
     #[test]
     fn reverse_drag_hidpi_clipping_and_empty_region() {
         assert_eq!(
@@ -358,5 +406,28 @@ mod tests {
         ));
         assert!(contains_physical_point(left.0, left.1, (-1.0, 720.0)));
         assert!(!contains_physical_point(left.0, left.1, (0.0, 720.0)));
+
+        // Disagreement between GDK_SCALE and Xft.dpi (e.g. 1.5x or 1.75x) still lands dead-center
+        // inside the target XRandR physical bounds when xcap multiplies back by xcap_scale.
+        for xcap_scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+            let (mx, my) = xcap_point_for_display(primary.0, primary.1, xcap_scale);
+            assert!(contains_physical_point(
+                primary.0,
+                primary.1,
+                (
+                    f64::from((mx as f32 * xcap_scale) as i32),
+                    f64::from((my as f32 * xcap_scale) as i32),
+                ),
+            ));
+            let (lx, ly) = xcap_point_for_display(left.0, left.1, xcap_scale);
+            assert!(contains_physical_point(
+                left.0,
+                left.1,
+                (
+                    f64::from((lx as f32 * xcap_scale) as i32),
+                    f64::from((ly as f32 * xcap_scale) as i32),
+                ),
+            ));
+        }
     }
 }

@@ -400,6 +400,74 @@ describe("history opens markup directly and previews uncompressed media on hover
     await user.click(screen.getByRole("menuitemcheckbox", { name: "仅收藏" }));
     expect(screen.getByRole("button", { name: "标注：Beta" })).toBeTruthy();
   });
+
+  it("preserves concurrent post-commit refreshes started while setMediaFlags is returning, and matches cross-field app + OCR queries", async () => {
+    let resolveFlags!: () => void;
+    let resolveEditedList!: (items: SnapshotRecord[]) => void;
+    let listCalls = 0;
+    const ocrIndex: Record<string, string> = {
+      "1": "connection refused\nport 5432",
+      "2": "deployment succeeded",
+    };
+    setupTauriMock((command, args) => {
+      if (command === "list_snapshots") {
+        listCalls += 1;
+        if (listCalls === 1) return structuredClone(snapshots);
+        return new Promise<SnapshotRecord[]>((resolve) => {
+          resolveEditedList = resolve;
+        });
+      }
+      if (command === "list_recordings") return [];
+      if (command === "set_media_flags") {
+        return new Promise<null>((resolve) => {
+          resolveFlags = () => resolve(null);
+        });
+      }
+      if (command === "search_image_text") {
+        const q = String(invokeArgs(args).query ?? "").trim().toLowerCase();
+        const parts = q.split(/\s+/).filter(Boolean);
+        return Object.entries(ocrIndex)
+          .filter(([, text]) => parts.length > 0 && parts.every((part) => text.includes(part)))
+          .map(([id]) => id);
+      }
+      return undefined;
+    }, { shouldMockEvents: true });
+
+    const ocrContext = {
+      ...context,
+      settings: { ...context.settings, indexText: true },
+    };
+    render(<AppContext.Provider value={ocrContext}><HistoryPage /></AppContext.Provider>);
+    await screen.findByRole("button", { name: "标注：Alpha" });
+
+    // Start setMediaFlags on Beta
+    fireEvent.contextMenu(screen.getByRole("button", { name: "标注：Beta" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "收藏" }));
+    await waitFor(() => expect(typeof resolveFlags).toBe("function"));
+
+    // While setMediaFlags response is in flight, AnnotateWindow commits an edit and emits snapshots-changed
+    await act(async () => {
+      await emit("snapshots-changed");
+    });
+    await act(async () => {
+      resolveFlags();
+    });
+    await act(async () => {
+      resolveEditedList([
+        { ...snapshots[0], appName: "AlphaEdited" },
+        { ...snapshots[1], favorite: true },
+      ]);
+    });
+    expect(await screen.findByRole("button", { name: "标注：AlphaEdited" })).toBeTruthy();
+
+    // Cross-field search: appName ("AlphaEdited") + OCR word ("refused")
+    const search = screen.getByRole("textbox", { name: "搜索截图" });
+    fireEvent.change(search, { target: { value: "AlphaEdited refused" } });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "标注：AlphaEdited" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "标注：Beta" })).toBeNull();
+    });
+  });
 });
 
 describe("history selection under a filter", () => {

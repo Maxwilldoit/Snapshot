@@ -110,7 +110,21 @@ pub(crate) fn show_quick_menu(
     x: f64,
     y: f64,
 ) -> Result<(), String> {
-    *state.quick_menu_anchor.lock() = Some((x, y));
+    #[cfg(target_os = "macos")]
+    let anchor = (x, y);
+    #[cfg(not(target_os = "macos"))]
+    let anchor = {
+        let scale = app
+            .get_webview_window("pet")
+            .and_then(|window| window.scale_factor().ok())
+            .or_else(|| {
+                app.get_webview_window("quick-menu")
+                    .and_then(|window| window.scale_factor().ok())
+            })
+            .unwrap_or(1.0);
+        (x * scale, y * scale)
+    };
+    *state.quick_menu_anchor.lock() = Some(anchor);
     open_palette(&app, &state, None)
 }
 
@@ -129,13 +143,19 @@ fn pet_anchor(app: &AppHandle, state: &AppState) -> Option<(f64, f64)> {
     if !pet.is_visible().unwrap_or(false) {
         return None;
     }
-    let quick_menu = app.get_webview_window("quick-menu")?;
     let position = pet.outer_position().ok()?;
     let size = pet.outer_size().ok()?;
-    let scale = quick_menu.scale_factor().unwrap_or(1.0);
     let cx = position.x as f64 + size.width as f64 / 2.0;
     let cy = position.y as f64 + size.height as f64 / 2.0;
-    Some((cx / scale, cy / scale))
+    #[cfg(target_os = "macos")]
+    {
+        let scale = pet.scale_factor().unwrap_or(1.0).max(0.1);
+        Some((cx / scale, cy / scale))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Some((cx, cy))
+    }
 }
 
 /// 快捷键选窗模式：在桌宠旁直接展开窗口选择列表（桌宠隐藏时回落到光标所在屏居中）
@@ -211,17 +231,58 @@ pub(crate) fn resize_quick_menu(
     Ok(())
 }
 
+#[cfg(not(target_os = "macos"))]
 fn monitor_at(window: &tauri::WebviewWindow, sx: f64, sy: f64) -> Option<tauri::Monitor> {
     window.available_monitors().ok().and_then(|monitors| {
         monitors.into_iter().find(|monitor| {
             let position = monitor.position();
             let size = monitor.size();
             sx >= position.x as f64
-                && sx <= (position.x + size.width as i32) as f64
+                && sx < (position.x + size.width as i32) as f64
                 && sy >= position.y as f64
-                && sy <= (position.y + size.height as i32) as f64
+                && sy < (position.y + size.height as i32) as f64
         })
     })
+}
+
+fn compute_palette_origin(
+    anchor: Option<(f64, f64)>,
+    bounds: Option<(f64, f64, f64, f64)>,
+    width: f64,
+    height: f64,
+    edge: f64,
+) -> (f64, f64) {
+    let (mut px, mut py) = match anchor {
+        Some((sx, sy)) => {
+            // 桌宠在哪个象限，就往朝屏幕中心的那只角展开
+            let (open_right, open_down) = match bounds {
+                Some((mx, my, mw, mh)) => (sx < mx + mw / 2.0, sy < my + mh / 2.0),
+                None => (true, true),
+            };
+            let px = if open_right {
+                sx - edge
+            } else {
+                sx - width + edge
+            };
+            let py = if open_down {
+                sy - edge
+            } else {
+                sy - height + edge
+            };
+            (px, py)
+        }
+        None => match bounds {
+            Some((mx, my, mw, mh)) => (mx + (mw - width) / 2.0, my + mh * 0.16),
+            None => (200.0, 160.0),
+        },
+    };
+    if let Some((mx, my, mw, mh)) = bounds {
+        let max_x = (mx + mw - width).max(mx);
+        let max_y = (my + mh - height).max(my);
+        px = px.clamp(mx, max_x);
+        py = py.clamp(my, max_y);
+    }
+    (px, py)
 }
 
 fn position_palette(
@@ -231,15 +292,30 @@ fn position_palette(
     logical_width: f64,
     logical_height: f64,
 ) -> Result<(), String> {
-    window
-        .set_position(palette_position(
-            app,
-            window,
-            anchor,
-            logical_width,
-            logical_height,
-        )?)
-        .map_err(|e| e.to_string())
+    #[cfg(target_os = "macos")]
+    {
+        window
+            .set_position(macos_palette_position(
+                app,
+                window,
+                anchor,
+                logical_width,
+                logical_height,
+            ))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        window
+            .set_position(palette_position(
+                app,
+                window,
+                anchor,
+                logical_width,
+                logical_height,
+            )?)
+            .map_err(|e| e.to_string())
+    }
 }
 
 /// 尺寸和位置放在同一次系统窗口更新里。分成 set_size + set_position 会先长一下、
@@ -251,9 +327,9 @@ fn set_palette_bounds(
     logical_width: f64,
     logical_height: f64,
 ) -> Result<(), String> {
-    let position = palette_position(app, window, anchor, logical_width, logical_height)?;
     #[cfg(target_os = "windows")]
     {
+        let position = palette_position(app, window, anchor, logical_width, logical_height)?;
         let scale = window.scale_factor().unwrap_or(1.0);
         let width = (logical_width * scale).round().max(1.0) as i32;
         let height = (logical_height * scale).round().max(1.0) as i32;
@@ -273,8 +349,17 @@ fn set_palette_bounds(
             return Err(std::io::Error::last_os_error().to_string());
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     {
+        let position = macos_palette_position(app, window, anchor, logical_width, logical_height);
+        window
+            .set_size(LogicalSize::new(logical_width, logical_height))
+            .map_err(|e| e.to_string())?;
+        window.set_position(position).map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let position = palette_position(app, window, anchor, logical_width, logical_height)?;
         window
             .set_size(LogicalSize::new(logical_width, logical_height))
             .map_err(|e| e.to_string())?;
@@ -283,6 +368,34 @@ fn set_palette_bounds(
     Ok(())
 }
 
+/// macOS 窗口与屏幕全局坐标统一使用 CoreGraphics / AppKit 逻辑点，
+/// 直接传入 LogicalPosition，避免跨 Retina / 1x 副屏移动前被旧窗口的 scale_factor 错除。
+#[cfg(target_os = "macos")]
+fn macos_palette_position(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    anchor: Option<(f64, f64)>,
+    logical_width: f64,
+    logical_height: f64,
+) -> tauri::LogicalPosition<f64> {
+    let monitor = match anchor {
+        Some((lx, ly)) => app.monitor_from_point(lx, ly).ok().flatten(),
+        None => os::cursor_position()
+            .and_then(|(x, y)| app.monitor_from_point(x, y).ok().flatten())
+            .or_else(|| window.primary_monitor().ok().flatten()),
+    };
+    let bounds = monitor.map(|m| {
+        let scale = m.scale_factor().max(0.1);
+        let pos = m.position().to_logical::<f64>(scale);
+        let size = m.size().to_logical::<f64>(scale);
+        (pos.x, pos.y, size.width, size.height)
+    });
+    let (px, py) =
+        compute_palette_origin(anchor, bounds, logical_width, logical_height, PALETTE_EDGE);
+    tauri::LogicalPosition::new(px.round(), py.round())
+}
+
+#[cfg(not(target_os = "macos"))]
 fn palette_position(
     app: &AppHandle,
     window: &tauri::WebviewWindow,
@@ -293,70 +406,23 @@ fn palette_position(
     let scale = window.scale_factor().unwrap_or(1.0);
     let width = logical_width * scale;
     let height = logical_height * scale;
-
-    let (mut px, mut py, monitor) = match anchor {
-        Some((x, y)) => {
-            let (sx, sy) = (x * scale, y * scale);
-            let monitor = monitor_at(window, sx, sy);
-            // 桌宠在哪个象限，就往朝屏幕中心的那只角展开
-            let (open_right, open_down) = match &monitor {
-                Some(monitor) => {
-                    let position = monitor.position();
-                    let size = monitor.size();
-                    (
-                        sx < position.x as f64 + size.width as f64 / 2.0,
-                        sy < position.y as f64 + size.height as f64 / 2.0,
-                    )
-                }
-                None => (true, true),
-            };
-            let px = if open_right {
-                sx - PALETTE_EDGE * scale
-            } else {
-                sx - width + PALETTE_EDGE * scale
-            };
-            let py = if open_down {
-                sy - PALETTE_EDGE * scale
-            } else {
-                sy - height + PALETTE_EDGE * scale
-            };
-            (px, py, monitor)
-        }
-        None => {
-            #[cfg(target_os = "macos")]
-            let monitor = os::cursor_position()
-                .and_then(|(x, y)| app.monitor_from_point(x, y).ok().flatten())
-                .or_else(|| window.primary_monitor().ok().flatten());
-            #[cfg(not(target_os = "macos"))]
-            let monitor = app
-                .cursor_position()
-                .ok()
-                .and_then(|point| monitor_at(window, point.x, point.y))
-                .or_else(|| window.primary_monitor().ok().flatten());
-            match &monitor {
-                Some(monitor) => {
-                    let position = monitor.position();
-                    let size = monitor.size();
-                    (
-                        position.x as f64 + (size.width as f64 - width) / 2.0,
-                        position.y as f64 + size.height as f64 * 0.16,
-                        Some(monitor.clone()),
-                    )
-                }
-                None => (200.0, 160.0, None),
-            }
-        }
+    let monitor = match anchor {
+        Some((sx, sy)) => monitor_at(window, sx, sy),
+        None => app
+            .cursor_position()
+            .ok()
+            .and_then(|point| monitor_at(window, point.x, point.y))
+            .or_else(|| window.primary_monitor().ok().flatten()),
     };
-
-    // 钳位兜底：防多屏错位时窗口跑出屏幕
-    if let Some(monitor) = monitor {
-        let position = monitor.position();
-        let size = monitor.size();
-        let max_x = (position.x + size.width as i32) as f64 - width;
-        let max_y = (position.y + size.height as i32) as f64 - height;
-        px = px.clamp(position.x as f64, max_x.max(position.x as f64));
-        py = py.clamp(position.y as f64, max_y.max(position.y as f64));
-    }
+    let bounds = monitor.map(|m| {
+        (
+            m.position().x as f64,
+            m.position().y as f64,
+            m.size().width as f64,
+            m.size().height as f64,
+        )
+    });
+    let (px, py) = compute_palette_origin(anchor, bounds, width, height, PALETTE_EDGE * scale);
     Ok(PhysicalPosition::new(px.round() as i32, py.round() as i32))
 }
 
@@ -629,5 +695,42 @@ async fn perform_with_trace(
             )
         }
         _ => Err("未知快捷键动作".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{compute_palette_origin, PALETTE_EDGE};
+
+    #[test]
+    fn palette_origin_centers_and_flips_quadrants_inside_secondary_and_negative_monitors() {
+        // macOS mixed-DPI: Primary 2x (0..1512 x 0..982), Secondary 1x on right (1512..3432 x 0..1080)
+        let secondary = Some((1512.0, 0.0, 1920.0, 1080.0));
+        let (cx, cy) = compute_palette_origin(None, secondary, 244.0, 256.0, PALETTE_EDGE);
+        assert_eq!(cx.round() as i32, 2350);
+        assert_eq!(cy.round() as i32, 173);
+
+        // Bottom-right pet anchor on a negative-origin left display (-1920..0 x 180..1260) opens top-left
+        let left_display = Some((-1920.0, 180.0, 1920.0, 1080.0));
+        let (qx, qy) = compute_palette_origin(
+            Some((-40.0, 1220.0)),
+            left_display,
+            244.0,
+            256.0,
+            PALETTE_EDGE,
+        );
+        assert_eq!(qx.round() as i32, -272);
+        assert_eq!(qy.round() as i32, 976);
+
+        // Near top-left corner clamps inside monitor bounds rather than spilling off-screen
+        let (clamped_x, clamped_y) = compute_palette_origin(
+            Some((-1918.0, 182.0)),
+            left_display,
+            244.0,
+            256.0,
+            PALETTE_EDGE,
+        );
+        assert_eq!(clamped_x, -1920.0);
+        assert_eq!(clamped_y, 180.0);
     }
 }

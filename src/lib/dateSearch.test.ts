@@ -57,5 +57,12 @@ describe("dateSearch", () => {
     // 独立日期 "11 11" 不能拆成两个 "11" 误匹配 5 月 11 日
     expect(matchesSearchEntry(may11, ["访达"], "11 11", now)).toBe(false);
     expect(matchesSearchEntry(may11, ["访达"], "5 11", now)).toBe(true);
+
+    // 应用名 + 日期 + OCR 词跨字段组合检索
+    const ocr = (token: string) => ["connection", "refused"].includes(token);
+    expect(matchesSearchEntry(nov21, ["访达"], "访达 refused", now, ocr)).toBe(true);
+    expect(matchesSearchEntry(nov21, ["访达"], "11-21 refused", now, ocr)).toBe(true);
+    expect(matchesSearchEntry(nov20, ["访达"], "11-21 refused", now, ocr)).toBe(false);
+    expect(matchesSearchEntry(nov21, ["访达"], "访达 timeout", now, ocr)).toBe(false);
   });
 });
