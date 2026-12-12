@@ -84,29 +84,42 @@ Adapted from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) and
 
 ## What It Does
 
-- **Screenshots without the extra steps**: Pick a window or grab the whole screen. Every shot lands on your clipboard and in History right away, and you can open the annotation window whenever you need to mark something up. Linux X11 also supports scrolling capture.
-- **Window recording**: Record any single window straight to MP4 (saved in Downloads by default), with optional system audio and microphone capture.
-- **Browsable History & Clipboard**: Screenshots and recordings share a day-by-day justified gallery. Hover for an instant sharp preview, or click a screenshot to jump into annotation. Windows, macOS and Linux (X11 with xclip) include clipboard history for external text and images (automatically skipping Snapshot's own History captures so entries aren't duplicated).
-- **Quick markup & safety-net Trash**: Crop repeatedly in the markup window (release to crop, keep trimming what's left, undo any step), and tweak Pen or Highlighter color and stroke size from a floating popover. Clicking **Save** puts the edited copy in History and moves the original to **Trash**, where deleted screenshots and recordings can be restored anytime.
-- **Prompt rewriting & reusable library**: Point it at any OpenAI-compatible API (your key stays in the OS credential store, never plain text) to polish clipboard drafts with reusable rules. Keep your go-to prompts in the built-in Prompt Library and pull them up anytime with `Ctrl/Cmd+Shift+P`.
+- Right-click the pet to capture a window, region or full screen. Snapshot copies each capture to the clipboard and saves it in History. Linux X11 also supports scrolling capture.
+- Record a window to MP4 with optional system audio and microphone input. Recordings go to `Downloads/Snapshot/Recordings` by default, or to `Recordings` inside a custom screenshot folder. An explicit recording folder always takes precedence. Name conflicts get a suffix. Older clips with uncertain ownership can be played or located in their folder.
+- Hover to preview a screenshot or recording in History. Click a screenshot to edit it. Right-click to save a favorite, pin an item to the top or pin an image to the desktop. Search by app, file name or date. The filter menu also offers type, source, favorites, pinned items, size sorting, storage usage and thumbnail cleanup.
+- Clipboard history works on Windows, macOS and Linux X11 or XWayland with xclip. Captures saved to History skip duplicate clipboard entries.
+- Configure an OpenAI-compatible endpoint in Prompts. Keys live in the system credential store. Re-enter the key for a new endpoint or remove the old key before switching to a service that needs none. You can delete individual prompt history entries or clear the history. Saved prompts live separately in the Prompt Library, accessible with `Ctrl/Cmd+Shift+P`.
 - **A low-key desktop companion**: Mirrors the active app icon out of the box, or drop in your own GIF/WebM/ZIP (or grab one from the built-in catalog). Let it wander, play random idle motions, and fall back to the bottom of your screen with gravity. Right-click opens a quick menu; double-click on Windows and Linux opens an app launchpad.
 - **Shortcuts & tray controls**: Set global shortcuts for the actions you use most, pause them temporarily from the system tray without losing your bindings, and toggle launch-at-login from the same menu.
+
+### Capturing and using an image
+
+1. Choose **Capture Region** in the pet menu. Drag on the display under the pointer and release to capture. Hold `Shift` on release for one-pixel adjustments with the arrow keys. Press `Enter` to capture or `Esc` to cancel.
+2. Choose **Mark Up Last Capture** in the same menu. Use `Cmd/Ctrl+C` to copy and keep editing, `Cmd/Ctrl+S` to save, or `Cmd/Ctrl+Enter` to save and copy. Saving edits moves the original to Trash, preserves favorites and pin order, removes old indexed text and closes desktop pins of the original.
+3. Right-click a screenshot in History and choose **Pin to Desktop**. Drag to move, scroll to zoom, or hold `Option/Alt` while scrolling to change opacity. Press `L` to lock or unlock and `Esc` to close. Hide or show all pins from the pet menu. Quitting closes all pins.
+4. Choose **Copy Text from Image** to recognize a single screenshot locally. Turn on **Search text in screenshots** under **Capture & Recording** to index existing and new images one at a time. This setting defaults to off. Turning it off clears the local text index.
+
+Additional shortcuts start unassigned. Set them under Shortcuts to capture a region, edit or pin the latest screenshot, or toggle desktop pins. Files in Trash still use disk space until permanently deleted.
 
 ## Platform Support
 
 | Feature | Windows | macOS | Linux |
 |---|:-:|:-:|:-:|
 | Window & fullscreen capture | ✓ | ✓ | ✓ |
+| Region capture | ✓ | ✓ | X11 only |
+| Local image text recognition and search | Tesseract | Vision | Tesseract |
 | Window recording (MP4) | ✓ | ✓ | ✓ |
 | System audio & microphone | ✓ | Mic needs macOS 15+ | ✓ |
 | Scrolling capture | — | — | X11 only |
 | History, annotation, prompts, companion | ✓ | ✓ | ✓ |
-| Clipboard history | ✓ | ✓ | ✓ |
+| Clipboard history | ✓ | ✓ | X11 / XWayland with xclip |
 | Launchpad | ✓ | — | ✓ |
 | Launch at login | ✓ | ✓ | ✓ |
 | Global shortcuts | ✓ | ✓ | Depends on desktop session |
 
 Features your OS doesn't support stay neatly out of the way.
+
+macOS uses built-in Vision. On Windows and Linux, install `tesseract` on PATH with at least one of the `eng`, `chi_sim` or `chi_tra` language packs, then restart Snapshot. Recognition runs locally.
 
 ## Install
 
@@ -135,10 +148,11 @@ An older ad-hoc signature can stop matching the saved authorization after you re
 <details>
 <summary>Optional Linux runtime tools</summary>
 
-Windows and macOS work out of the box. On Linux, install whichever tools match the features you want:
+Install the tools for the Linux features you use.
 
 | Tool | Needed for |
 |---|---|
+| `xclip` | Checking clipboard privacy markers on X11 |
 | `ffmpeg` | Window recording and cursor-inclusive screenshots |
 | `pactl` | System audio & microphone capture via PulseAudio / PipeWire-Pulse |
 | `xdotool` | Restoring minimized windows and scrolling capture |
