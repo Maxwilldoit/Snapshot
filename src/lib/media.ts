@@ -7,6 +7,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
  */
 const media = (path: string) => convertFileSrc(path, "media");
 
+export const markupUrl = (session: number) => media(`markup/${session}`);
 export const snapshotUrl = (id: string) => media(`snapshot/${id}`);
 
 /** 适配高分屏照片墙的高清缩略图，列表用它；老快照没有时后端现做一张 */

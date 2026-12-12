@@ -350,9 +350,13 @@ fn list_snapshots_now(state: &AppState) -> Vec<SnapshotRecord> {
     let _guard = state.snapshot_index_lock.lock();
     let records = read_snapshot_index(&index_path);
     // 文件被手动删掉的条目顺手从索引里剔除并清理孤立缩略图；同时自动纠偏早期版本误写成上一个前台应用的 appId
-    let (mut alive, dropped): (Vec<_>, Vec<_>) = records
-        .into_iter()
-        .partition(|item| dir.join(&item.file_name).is_file());
+    let (mut alive, dropped): (Vec<_>, Vec<_>) =
+        records
+            .into_iter()
+            .partition(|item| match fs::metadata(dir.join(&item.file_name)) {
+                Ok(meta) => meta.is_file(),
+                Err(err) => err.kind() != std::io::ErrorKind::NotFound,
+            });
     for item in &dropped {
         remove_thumbnail_files(state, &item.id);
     }
@@ -542,24 +546,21 @@ pub(crate) fn replace_snapshot(
 }
 
 #[tauri::command]
-pub(crate) async fn annotate_snapshot(app: AppHandle, id: String) -> Result<(), String> {
+pub(crate) async fn annotate_snapshot(
+    app: AppHandle,
+    id: String,
+    replacing: Option<u64>,
+) -> Result<(), String> {
     on_worker(app, move |app, state| {
         let directory = history_dir(state);
-        let (mut record, bytes) = {
+        let record = {
             let _guard = state.snapshot_index_lock.lock();
-            let record = read_snapshot_index(&directory.join("index.json"))
-                .into_iter()
-                .find(|item| item.id == id)
-                .ok_or("找不到这条快照")?;
-            let path = trash::checked_file(&directory, &record.file_name)?;
-            let bytes = fs::read(path).map_err(|_| "快照文件已被移动或删除")?;
-            (record, bytes)
+            find_snapshot_record(&directory.join("index.json"), &id).ok_or("找不到这条快照")?
         };
-        record.app_id = os::reconcile_app_id(&record.app_name, record.app_id.as_deref());
-        let image = image::load_from_memory(&bytes)
-            .map_err(|error| format!("无法读取快照图片：{error}"))?
-            .to_rgba8();
-        capture::open_annotate_window(app, state, &image, SnapshotSource { directory, record })
+        if !trash::checked_file(&directory, &record.file_name)?.is_file() {
+            return Err("快照文件已被移动或删除".into());
+        }
+        capture::open_annotate_window(app, state, SnapshotSource { directory, record }, replacing)
     })
     .await
 }
@@ -575,7 +576,7 @@ fn copy_snapshot_now(state: &AppState, id: String) -> Result<String, String> {
     let image = image::open(history_dir(state).join(&record.file_name))
         .map_err(|_| "快照文件已被移动或删除".to_string())?
         .to_rgba8();
-    clipboard_history::copy_snapshot_to_clipboard(image)?;
+    clipboard_history::copy_snapshot_to_clipboard(&image)?;
     if interface_is_english() {
         Ok(format!("Copied {}.", record.app_name))
     } else {

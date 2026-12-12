@@ -16,7 +16,7 @@ async function editor() {
   setupTauriMock((command, payload) => {
     calls.push({ command, args: invokeArgs(payload) });
     if (command === "get_annotate_session") return image ? { id: 1, imageData: image, title: "历史截图" } : null;
-    if (command === "annotate_save_copy") return "已存入历史记录";
+    if (command === "commit_markup") return "已存入历史记录";
   }, { currentWindow: "annotate", shouldMockEvents: true });
   vi.stubGlobal("Image", class {
     naturalWidth = 200;
@@ -63,7 +63,7 @@ async function editor() {
     get fillStyle() { return fillStyles.at(-1) ?? ""; },
   };
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
-  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,edited");
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) => cb(new Blob([new Uint8Array([1,2,3])])));
   render(<AnnotateWindow />);
   await waitFor(() => expect(button("画笔").disabled).toBe(false));
   const canvas = screen.getByLabelText("截图标注画布") as HTMLCanvasElement;
@@ -273,7 +273,7 @@ describe("截图标注：精简工具栏与独立笔刷", () => {
     const before = context.putImageData.mock.calls.length;
     fireEvent.click(button("保存"));
     await waitFor(() => expect(calls).toContainEqual({
-      command: "annotate_save_copy", args: { imageData: "data:image/png;base64,edited", sessionId: 1, changed: true },
+      command: "commit_markup", args: new Uint8Array([1, 2, 3]),
     }));
     const exported = context.putImageData.mock.calls.slice(before);
     expect(exported.map((call) => [call[1], call[2], call[0].width, call[0].height])).toContainEqual([20, 10, 60, 60]);
@@ -383,8 +383,22 @@ describe("截图标注：对象编辑与裁剪出口", () => {
     expect([canvas.width, canvas.height]).toEqual([99, 60]);
     fireEvent.click(button("保存"));
     await waitFor(() => expect(calls).toContainEqual({
-      command: "annotate_save_copy", args: { imageData: "data:image/png;base64,edited", sessionId: 1, changed: true },
+      command: "commit_markup", args: new Uint8Array([1, 2, 3]),
     }));
+  });
+
+  it("copies without closing and protects a dirty session on native close and replacement", async () => {
+    const { drag, calls } = await editor();
+    key({ key: "c", ctrlKey: true, metaKey: true });
+    await waitFor(() => expect(calls.some((c) => c.command === "commit_markup")).toBe(true));
+    expect(calls.some((c) => c.command === "annotate_close")).toBe(false);
+    drag([10, 5], [30, 20]);
+    await act(async () => { await emit("markup-request", "another"); });
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    fireEvent.click(button("取消"));
+    key({ key: "w", ctrlKey: true, metaKey: true });
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    expect(calls.some((c) => c.command === "annotate_close" || c.command === "annotate_snapshot")).toBe(false);
   });
 
   it("⌘S 或「保存」存入历史；Esc 有改动时需二次确认；无图片时禁止导出", async () => {
@@ -396,7 +410,7 @@ describe("截图标注：对象编辑与裁剪出口", () => {
     expect(count("annotate_close")).toBe(0);
 
     key({ key: "s", metaKey: true, ctrlKey: true });
-    await waitFor(() => expect(count("annotate_save_copy")).toBe(1));
+    await waitFor(() => expect(count("commit_markup")).toBe(1));
     expect(await screen.findByText("已保存")).toBeTruthy();
     await waitFor(() => expect(count("annotate_close")).toBe(1));
 

@@ -1,4 +1,10 @@
 export const historyEnglish: Record<string, string> = {
+  "保存并复制": "Save and Copy",
+  "放弃标注": "Discard",
+  "放弃未保存的标注？": "Discard unsaved changes?",
+  "当前编辑内容将会丢失。": "Your current edits will be lost.",
+  "无法导出标注图片": "Unable to export the marked-up image.",
+  "图片已复制": "Image copied",
   "打开所在文件夹": "Show in folder",
   "清空润色历史": "Clear enhancement history",
   "删除润色记录？": "Delete enhancement history entries?",

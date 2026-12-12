@@ -44,7 +44,6 @@ mod os;
 compile_error!("应用快照只支持 Windows、macOS 和 Linux");
 
 use arboard::{Clipboard, ImageData};
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use image::{ImageFormat, RgbaImage};
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -97,7 +96,7 @@ struct AppState {
     pet_frame_shift: Mutex<(i32, i32)>,
     quick_menu_anchor: Mutex<Option<(f64, f64)>>,
     quick_menu_pending_show: AtomicBool,
-    /// 标注窗口待编辑 PNG（RGBA 编码前的原始 PNG 字节）
+    /// 当前标注会话持有来源引用，不常驻整张图片。
     annotate_session: Mutex<Option<capture::AnnotateSession>>,
     /// 历史角标按稳定标识取到的图标缓存（键 `{id}/{size}`）。应用退出后图标不变，
     /// 内存缓存最轻：进程重启再取一次即可，不落盘。
@@ -591,7 +590,7 @@ pub fn run() {
             } else if window.label() == "annotate" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    capture::conceal_annotate_window(window.app_handle());
+                    let _ = window.emit("markup-request", ());
                 }
             } else if window.label() == "pet" {
                 if let WindowEvent::Moved(position) = event {
@@ -715,7 +714,7 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             launchpad::launch_app,
             capture::get_annotate_session,
-            capture::annotate_save_copy,
+            capture::commit_markup,
             snapshots::annotate_snapshot,
             capture::annotate_close,
         ])
