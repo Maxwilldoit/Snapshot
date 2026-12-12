@@ -214,6 +214,7 @@ pub(crate) async fn restore_trash(app: AppHandle, id: String) -> Result<(), Stri
         match &entry.media {
             TrashMedia::Snapshot(record) => {
                 snapshots::restore_snapshot(state, &entry, record)?;
+                recognition::add(app, state, &snapshots::history_dir(state), record);
                 let _ = app.emit("snapshots-changed", ());
             }
             TrashMedia::Recording(record) => {

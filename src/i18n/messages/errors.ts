@@ -1,5 +1,8 @@
 /** Native errors are returned as strings; translate the common paths at the UI boundary. */
 export const backendErrorEnglish: Record<string, string> = {
+  "本机文字识别不可用": "Text recognition is unavailable. Check the local OCR engine and language data.",
+  "无法识别图片中的文字": "Unable to read text from this image.",
+  "未识别到文字": "No text found in the image.",
   "找不到显示器": "No display is available at the pointer.",
   "当前桌面不支持区域截图": "Region capture is unavailable on this desktop.",
   "这条剪贴板记录已被删除": "That clipboard entry was deleted.",

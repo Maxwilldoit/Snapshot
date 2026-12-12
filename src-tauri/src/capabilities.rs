@@ -8,6 +8,7 @@ use serde::Serialize;
 pub(crate) struct PlatformCapabilities {
     pub(crate) os: String,
     pub(crate) display_server: String,
+    pub(crate) text_recognition: CapabilityStatus,
     pub(crate) region: CapabilityStatus,
     pub(crate) recording: CapabilityStatus,
     pub(crate) recording_system_audio: CapabilityStatus,

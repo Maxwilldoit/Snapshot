@@ -7,6 +7,9 @@
 mod apps;
 mod autostart;
 mod clipboard;
+#[path = "../tesseract.rs"]
+mod text;
+pub(crate) use text::{recognize_text, text_recognition_available};
 mod cursor;
 mod icon;
 mod own_capture;
@@ -157,6 +160,9 @@ pub(crate) fn capabilities() -> PlatformCapabilities {
         autostart: CapabilityStatus::yes(),
         scrolling: None,
         include_cursor: CapabilityStatus::yes(),
+        text_recognition: CapabilityStatus {
+            available: text_recognition_available(),
+        },
         region: CapabilityStatus { available: true },
         clipboard_history: CapabilityStatus::yes(),
     }

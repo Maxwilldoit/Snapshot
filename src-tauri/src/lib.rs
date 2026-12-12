@@ -21,6 +21,7 @@ mod pet_walk;
 mod polish;
 mod prompt_history;
 mod prompt_library;
+mod recognition;
 mod recording;
 mod settings;
 mod shortcuts;
@@ -79,6 +80,7 @@ struct AppState {
     /// 快照缩略图，放在应用数据目录，不往用户选的保存目录里塞东西
     thumbs_dir: PathBuf,
     text_dir: PathBuf,
+    text_index: Mutex<recognition::Index>,
     trash_dir: PathBuf,
     trash_lock: Mutex<()>,
     /// 导入时复制进来的伴侣素材与它们的缩略图
@@ -330,6 +332,7 @@ pub fn run() {
             snapshots_dir,
             recordings_dir,
             thumbs_dir,
+            text_index: Mutex::default(),
             text_dir: data_dir.join("recognized-text"),
             trash_dir: data_dir.join("trash"),
             trash_lock: Mutex::new(()),
@@ -369,6 +372,12 @@ pub fn run() {
         .setup(move |app| {
             clipboard::keep_alive();
             clipboard_history::start(app.handle().clone());
+            if app.state::<AppState>().settings.lock().index_text {
+                let handle = app.handle().clone();
+                thread::spawn(move || {
+                    let _ = recognition::reset(&handle, &handle.state::<AppState>());
+                });
+            }
             INTERFACE_ENGLISH.store(system_locale_is_english(), Ordering::Relaxed);
             let state = app.state::<AppState>();
             let settings = state.settings.lock().clone();
@@ -686,6 +695,8 @@ pub fn run() {
             recording::stop_recording,
             polish::polish_text,
             snapshots::list_snapshots,
+            recognition::copy_image_text,
+            recognition::search_image_text,
             library::set_media_flags,
             library::history_storage,
             library::clear_thumbnails,

@@ -44,7 +44,7 @@ function useStorageActions() {
 
 /** 截图怎么存：图片格式、存到哪个文件夹。放在「截图与录制」左栏 */
 export function SnapshotStorageRows() {
-  const { settings, notify } = useApp();
+  const { settings, caps, notify } = useApp();
   const { t } = useI18n();
   const { snapshotPath, setSnapshotPath } = useStoragePaths();
   const { update, pickDir } = useStorageActions();
@@ -72,6 +72,15 @@ export function SnapshotStorageRows() {
           ]}
         />
       </div>
+      {(caps?.textRecognition?.available || settings.indexText) && (
+        <div className="row">
+          <label className="row-label" htmlFor="pref-index-text" title={t("仅在本机识别已有及新增截图，关闭后清除文字索引。")}>
+            {t("搜索截图中的文字")}
+          </label>
+          <Switch id="pref-index-text" label={t("搜索截图中的文字")} value={!!settings.indexText}
+            onChange={(indexText) => void update({indexText}, indexText ? t("正在本机建立文字索引") : t("文字索引已清除"))} />
+        </div>
+      )}
       <div className="row storage-path-row">
         <span className="row-label">{t("保存快照到")}</span>
         <span className="row-links">
