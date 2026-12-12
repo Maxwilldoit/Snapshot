@@ -4,6 +4,7 @@
 use super::*;
 use chrono::Local;
 use serde::Deserialize;
+use std::collections::HashSet;
 
 /// 录制选项，来自设置里的偏好
 pub(crate) struct RecordOptions {
@@ -58,11 +59,11 @@ impl Recorder {
         &self,
         current: &settings::Settings,
         next: &settings::Settings,
-        default_dir: Option<&Path>,
+        defaults: Option<&ActiveRecordingDirs>,
     ) -> Result<(), String> {
         if (self.is_active() || self.transitioning || self.quitting)
-            && resolve_recording_dir(current, default_dir)
-                != resolve_recording_dir(next, default_dir)
+            && ActiveRecordingDirs::for_settings(current, defaults).map(|dirs| dirs.dir)
+                != ActiveRecordingDirs::for_settings(next, defaults).map(|dirs| dirs.dir)
         {
             return Err("请等本次录像保存完毕后再更改保存位置".into());
         }
@@ -275,35 +276,89 @@ fn list_tracked_window(app: &AppHandle, id: u32) -> Result<tracker::TrackedWindo
     }
 }
 
-/// 独立录像目录优先，否则使用截图目录下的 Recordings，最后使用本次启动的默认目录。
-fn resolve_recording_dir(
-    settings: &settings::Settings,
-    default_dir: Option<&Path>,
-) -> Result<PathBuf, String> {
-    if !settings.recording_dir.trim().is_empty() {
-        return Ok(PathBuf::from(snapshots::expand_user_path(
-            settings.recording_dir.trim(),
-        )));
-    }
-    if !settings.save_dir.trim().is_empty() {
-        return Ok(
-            PathBuf::from(snapshots::expand_user_path(settings.save_dir.trim())).join("Recordings"),
-        );
-    }
-    default_dir
-        .map(Path::to_owned)
-        .ok_or_else(|| "无法确定录制保存目录".to_string())
+/// 当前目录与可读取旧录像的目录来自同一份设置。默认目录只在启动时查询系统。
+#[derive(Clone)]
+pub(crate) struct ActiveRecordingDirs {
+    dir: PathBuf,
+    legacy: PathBuf,
 }
 
-/// 正式版使用下载目录下的 Snapshot/Recordings，开发态隔离在应用开发数据目录。
-pub(crate) fn default_recording_dir_for_mode(
+impl ActiveRecordingDirs {
+    fn new(dir: PathBuf, legacy: PathBuf) -> Self {
+        Self { dir, legacy }
+    }
+
+    fn single(dir: PathBuf) -> Self {
+        Self::new(dir.clone(), dir)
+    }
+
+    fn for_settings(
+        settings: &settings::Settings,
+        defaults: Option<&Self>,
+    ) -> Result<Self, String> {
+        if !settings.recording_dir.trim().is_empty() {
+            return Ok(Self::single(
+                snapshots::expand_user_path(&settings.recording_dir).into(),
+            ));
+        }
+        if !settings.save_dir.trim().is_empty() {
+            let legacy = PathBuf::from(snapshots::expand_user_path(&settings.save_dir));
+            return Ok(Self::new(legacy.join("Recordings"), legacy));
+        }
+        defaults
+            .cloned()
+            .ok_or_else(|| "无法确定录制保存目录".to_string())
+    }
+
+    fn resolve(state: &AppState) -> Result<Self, String> {
+        Self::for_settings(
+            &state.settings.lock(),
+            state.default_recording_dirs.as_ref(),
+        )
+    }
+
+    fn contains(&self, file: &Path, cache: &mut DirectoryCache) -> bool {
+        let Some(parent) = file.parent() else {
+            return false;
+        };
+        // 常规播放的每个 Range 请求都走这里。先比较原路径，避免每次都访问文件系统。
+        parent == self.dir
+            || parent == self.legacy
+            || cache.same(parent, &self.dir)
+            || (self.legacy != self.dir && cache.same(parent, &self.legacy))
+    }
+}
+
+/// 只在本次列表读取或批量操作内复用结果，包括不存在的目录。下次重新检查软链接。
+#[derive(Default)]
+struct DirectoryCache {
+    resolved: HashMap<PathBuf, Option<PathBuf>>,
+}
+
+impl DirectoryCache {
+    fn same(&mut self, left: &Path, right: &Path) -> bool {
+        if left == right {
+            return true;
+        }
+        for dir in [left, right] {
+            if !self.resolved.contains_key(dir) {
+                self.resolved
+                    .insert(dir.to_owned(), fs::canonicalize(dir).ok());
+            }
+        }
+        matches!((&self.resolved[left], &self.resolved[right]), (Some(a), Some(b)) if a == b)
+    }
+}
+
+pub(crate) fn default_recording_dirs_for_mode(
     app_data_recordings: &Path,
     dev_isolated: bool,
-) -> Option<PathBuf> {
+) -> Option<ActiveRecordingDirs> {
     if dev_isolated {
-        return Some(app_data_recordings.to_path_buf());
+        return Some(ActiveRecordingDirs::single(app_data_recordings.to_owned()));
     }
-    default_recording_dir().map(|dir| dir.join("Snapshot").join("Recordings"))
+    default_recording_dir()
+        .map(|dir| ActiveRecordingDirs::new(dir.join("Snapshot").join("Recordings"), dir))
 }
 
 pub(crate) fn default_recording_dir() -> Option<PathBuf> {
@@ -313,7 +368,7 @@ pub(crate) fn default_recording_dir() -> Option<PathBuf> {
 /// 在系统文件管理器里打开录制目录。目录可能还没建过，先建出来再打开。
 #[tauri::command]
 pub(crate) fn open_recordings_dir(state: State<'_, AppState>) -> Result<String, String> {
-    let path = resolve_recording_dir(&state.settings.lock(), state.recordings_dir.as_deref())?;
+    let path = ActiveRecordingDirs::resolve(&state)?.dir;
     fs::create_dir_all(&path).map_err(|error| format!("无法创建录制目录：{error}"))?;
     os::open_folder(&path)?;
     Ok(path.to_string_lossy().to_string())
@@ -321,11 +376,10 @@ pub(crate) fn open_recordings_dir(state: State<'_, AppState>) -> Result<String, 
 
 #[tauri::command]
 pub(crate) fn get_recording_dir(state: State<'_, AppState>) -> Result<String, String> {
-    Ok(
-        resolve_recording_dir(&state.settings.lock(), state.recordings_dir.as_deref())?
-            .to_string_lossy()
-            .to_string(),
-    )
+    Ok(ActiveRecordingDirs::resolve(&state)?
+        .dir
+        .to_string_lossy()
+        .to_string())
 }
 
 #[tauri::command]
@@ -500,7 +554,8 @@ fn prepare_recording(
         }
     };
     let settings = state.settings.lock().clone();
-    let output_dir = resolve_recording_dir(&settings, state.recordings_dir.as_deref())?;
+    let output_dir =
+        ActiveRecordingDirs::for_settings(&settings, state.default_recording_dirs.as_ref())?.dir;
     fs::create_dir_all(&output_dir).map_err(|error| error.to_string())?;
     let output = staging_output(&output_dir)?;
 
@@ -589,9 +644,9 @@ fn mtime_millis(meta: &fs::Metadata) -> u64 {
         .unwrap_or(0)
 }
 
-/// 扫目录列出录像，新的在前；exclude 是正在录的那个文件。
+/// 已登记的文件由登记表校验、排序，扫描旧录像时跳过它们。
 /// 先按文件名（前缀 + `.mp4`）过滤再查 metadata，避免在文件众多的「下载」目录中对无关文件逐一 stat。
-fn scan_recordings(dir: &Path, exclude: Option<&Path>) -> Vec<RecordingRecord> {
+fn scan_recordings(dir: &Path, exclude: &HashSet<&OsStr>) -> Vec<RecordingRecord> {
     let mut records = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {
         return records;
@@ -601,13 +656,13 @@ fn scan_recordings(dir: &Path, exclude: Option<&Path>) -> Vec<RecordingRecord> {
         let Some(file_name) = raw_name.to_str() else {
             continue;
         };
+        if exclude.contains(raw_name.as_os_str()) {
+            continue;
+        }
         let Some(stem) = recording_stem(file_name) else {
             continue;
         };
         let path = entry.path();
-        if exclude == Some(path.as_path()) {
-            continue;
-        }
         let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
         };
@@ -675,63 +730,6 @@ impl StoredRecordingMeta {
     }
 }
 
-fn legacy_dir(state: &AppState, dir: &Path) -> PathBuf {
-    let settings = state.settings.lock();
-    if !settings.recording_dir.trim().is_empty() {
-        return dir.to_owned();
-    }
-    if !settings.save_dir.trim().is_empty() {
-        return snapshots::expand_user_path(settings.save_dir.trim()).into();
-    }
-    if cfg!(debug_assertions) {
-        dir.to_owned()
-    } else {
-        default_recording_dir().unwrap_or_else(|| dir.to_owned())
-    }
-}
-
-struct ActiveRecordingDirs {
-    dir: PathBuf,
-    legacy: PathBuf,
-    canonical_dir: Option<PathBuf>,
-    canonical_legacy: Option<PathBuf>,
-}
-
-impl ActiveRecordingDirs {
-    fn new(dir: PathBuf, legacy: PathBuf) -> Self {
-        let canonical_dir = fs::canonicalize(&dir).ok();
-        let canonical_legacy = (legacy != dir)
-            .then(|| fs::canonicalize(&legacy).ok())
-            .flatten();
-        Self {
-            dir,
-            legacy,
-            canonical_dir,
-            canonical_legacy,
-        }
-    }
-
-    fn resolve(state: &AppState) -> Result<Self, String> {
-        let dir = resolve_recording_dir(&state.settings.lock(), state.recordings_dir.as_deref())?;
-        let legacy = legacy_dir(state, &dir);
-        Ok(Self::new(dir, legacy))
-    }
-
-    fn contains(&self, file_path: &Path) -> bool {
-        let Some(parent) = file_path.parent() else {
-            return false;
-        };
-        if parent == self.dir || parent == self.legacy {
-            return true;
-        }
-        let Ok(canonical_parent) = fs::canonicalize(parent) else {
-            return false;
-        };
-        self.canonical_dir.as_deref() == Some(canonical_parent.as_path())
-            || self.canonical_legacy.as_deref() == Some(canonical_parent.as_path())
-    }
-}
-
 fn matches_file(path: &Path, record: &RecordingRecord, modified: u64) -> bool {
     path.file_name() == Some(OsStr::new(&record.file_name))
         && fs::symlink_metadata(path).is_ok_and(|m| {
@@ -744,7 +742,8 @@ fn collect_recordings_in(
     dirs: &ActiveRecordingDirs,
 ) -> Vec<RecordingRecord> {
     let mut records = Vec::new();
-    let mut paths = std::collections::HashSet::new();
+    let mut registered = HashSet::new();
+    let mut cache = DirectoryCache::default();
     for entry in meta.values() {
         if let StoredRecordingMeta::Managed {
             path,
@@ -752,22 +751,25 @@ fn collect_recordings_in(
             modified,
         } = entry
         {
-            if !dirs.contains(path) {
+            if !dirs.contains(path, &mut cache) {
                 continue;
             }
-            paths.insert(path.clone());
+            // 只排除旧目录内已登记的文件。目录别名不应产生只读副本，异目录同名文件仍保留。
+            if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+                if cache.same(parent, &dirs.legacy) {
+                    registered.insert(name);
+                }
+            }
             if matches_file(path, record, *modified) {
                 records.push(record.clone());
             }
         }
     }
-    for mut record in scan_recordings(&dirs.legacy, None) {
-        if paths.contains(&dirs.legacy.join(&record.file_name))
-            || matches!(
-                meta.get(&record.id),
-                Some(StoredRecordingMeta::Managed { path, .. }) if dirs.contains(path)
-            )
-        {
+    for mut record in scan_recordings(&dirs.legacy, &registered) {
+        if matches!(
+            meta.get(&record.id),
+            Some(StoredRecordingMeta::Managed { path, .. }) if dirs.contains(path, &mut cache)
+        ) {
             continue;
         }
         let entry = meta.get(&record.id);
@@ -840,7 +842,7 @@ pub(crate) fn set_flags(
     else {
         return Err("录像路径无效".into());
     };
-    if !dirs.contains(path) {
+    if !dirs.contains(path, &mut DirectoryCache::default()) {
         return Err("录像路径无效".into());
     }
     if !matches_file(path, record, *modified) {
@@ -916,6 +918,7 @@ pub(crate) async fn delete_recordings(
         let index = &state.recording_meta_path;
         let mut meta: HashMap<String, StoredRecordingMeta> =
             read_json_with_backup(index).unwrap_or_default();
+        let mut cache = DirectoryCache::default();
         let result = ids.iter().try_for_each(|id| {
             let Some(StoredRecordingMeta::Managed {
                 path,
@@ -925,7 +928,7 @@ pub(crate) async fn delete_recordings(
             else {
                 return Err("录像路径无效".to_string());
             };
-            if !dirs.contains(path) {
+            if !dirs.contains(path, &mut cache) {
                 return Err("录像路径无效".to_string());
             }
             if !matches_file(path, record, *modified) {
@@ -959,7 +962,7 @@ pub(crate) fn restore_recording(
     if recording_stem(&record.file_name).is_none() {
         return Err("录像路径无效".into());
     }
-    let dir = resolve_recording_dir(&state.settings.lock(), state.recordings_dir.as_deref())?;
+    let dir = ActiveRecordingDirs::resolve(state)?.dir;
     let destination = trash::checked_file(&dir, &record.file_name)?;
     trash::copy_out(&state.trash_dir, entry, &destination)?;
     if let Err(error) = register_then(
@@ -983,7 +986,7 @@ fn recording_path(state: &AppState, id: &str) -> Result<PathBuf, String> {
         modified,
     }) = meta.get(id)
     {
-        if !dirs.contains(path) {
+        if !dirs.contains(path, &mut DirectoryCache::default()) {
             return Err("录像路径无效".into());
         }
         return matches_file(path, record, *modified)
@@ -1193,7 +1196,8 @@ mod tests {
     #[test]
     fn starting_and_saving_lock_only_the_effective_recording_directory() {
         use super::{settings::Settings, Path, Recorder};
-        let default = Some(Path::new("default"));
+        let defaults = super::ActiveRecordingDirs::single(Path::new("default").to_owned());
+        let default = Some(&defaults);
         let inherited = Settings {
             save_dir: "shots".into(),
             ..Default::default()
@@ -1229,6 +1233,50 @@ mod tests {
         assert!(recorder
             .validate_directory_change(&inherited, &explicit, default)
             .is_err());
+    }
+
+    #[test]
+    fn recording_paths_skip_lookups_for_direct_reads_and_cache_unknown_parents_per_batch() {
+        use super::{ActiveRecordingDirs, DirectoryCache};
+        let base = std::env::temp_dir().join(format!(
+            "snapshot-dir-lookup-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        let current = base.join("selected");
+        let old = base.join("old");
+        let dirs = ActiveRecordingDirs::single(current.clone());
+        let mut cache = DirectoryCache::default();
+        for i in 0..1000 {
+            assert!(dirs.contains(&current.join(format!("{i}.mp4")), &mut cache));
+        }
+        assert!(cache.resolved.is_empty());
+        for i in 0..1000 {
+            assert!(!dirs.contains(&old.join(format!("{i}.mp4")), &mut cache));
+        }
+        // 两个都不存在的目录不能被当成同一目录。
+        assert_eq!(cache.resolved.len(), 2);
+        assert!(cache.resolved.values().all(Option::is_none));
+    }
+
+    #[test]
+    fn current_and_legacy_directories_follow_the_same_settings_snapshot() {
+        use super::{settings::Settings, ActiveRecordingDirs, Path};
+        let defaults = super::default_recording_dirs_for_mode(Path::new("isolated"), true).unwrap();
+        let mut settings = Settings::default();
+        let select = |s: &Settings| ActiveRecordingDirs::for_settings(s, Some(&defaults)).unwrap();
+        let dirs = select(&settings);
+        assert_eq!(dirs.dir, Path::new("isolated"));
+        assert_eq!(dirs.legacy, dirs.dir);
+        settings.save_dir = "shots".into();
+        let dirs = select(&settings);
+        assert_eq!(dirs.dir, Path::new("shots/Recordings"));
+        assert_eq!(dirs.legacy, Path::new("shots"));
+        settings.recording_dir = "clips".into();
+        let dirs = select(&settings);
+        assert_eq!(dirs.dir, Path::new("clips"));
+        assert_eq!(dirs.legacy, dirs.dir);
+        assert!(ActiveRecordingDirs::for_settings(&Settings::default(), None).is_err());
     }
 
     #[test]
@@ -1275,8 +1323,45 @@ mod tests {
         super::register(&index, &file_b, rec_b.clone()).unwrap();
 
         let meta = super::read_recording_meta(&index);
-        let active_a = super::ActiveRecordingDirs::new(dir_a.clone(), dir_a.clone());
-        let active_b = super::ActiveRecordingDirs::new(dir_b.clone(), dir_b.clone());
+        let active_a = super::ActiveRecordingDirs::single(dir_a.clone());
+        let active_b = super::ActiveRecordingDirs::single(dir_b.clone());
+
+        // 换到同一个目录的另一条路径，仍应只显示原来的托管录像和收藏标记。
+        let nested = dir_a.join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        let alias = nested.join("..");
+        let via_parent = super::ActiveRecordingDirs::single(alias);
+        assert_eq!(
+            super::collect_recordings_in(&meta, &via_parent),
+            vec![rec_a.clone()]
+        );
+        #[cfg(unix)]
+        {
+            let alias = base.join("alias");
+            std::os::unix::fs::symlink(&dir_a, &alias).unwrap();
+            let linked = super::ActiveRecordingDirs::single(alias.clone());
+            assert_eq!(
+                super::collect_recordings_in(&meta, &linked),
+                vec![rec_a.clone()]
+            );
+            // 软链接被重新指向后，下一次读取必须使用新目录。
+            std::fs::remove_file(&alias).unwrap();
+            std::os::unix::fs::symlink(&dir_b, &alias).unwrap();
+            assert_eq!(
+                super::collect_recordings_in(&meta, &linked),
+                vec![rec_b.clone()]
+            );
+        }
+
+        // 新目录和旧目录里同名的两个文件必须都能访问。旧文件仍是只读。
+        let legacy = base.join("legacy");
+        std::fs::create_dir(&legacy).unwrap();
+        std::fs::write(legacy.join(&rec_a.file_name), b"legacy").unwrap();
+        let split = super::ActiveRecordingDirs::new(dir_a.clone(), legacy);
+        let both = super::collect_recordings_in(&meta, &split);
+        assert_eq!(both.len(), 2);
+        assert!(both.contains(&rec_a));
+        assert!(both.iter().any(|r| !r.managed && r.size_bytes == 6));
 
         assert_eq!(
             super::collect_recordings_in(&meta, &active_a),
@@ -1285,6 +1370,9 @@ mod tests {
         assert_eq!(super::collect_recordings_in(&meta, &active_b), vec![rec_b]);
         // 切回原目录时原有托管录像及收藏标记保持完整
         assert_eq!(super::collect_recordings_in(&meta, &active_a), vec![rec_a]);
+        // 文件被同名替换后不可绕过校验，别名下也不能作为旧录像重新出现。
+        std::fs::write(&file_a, b"replaced").unwrap();
+        assert!(super::collect_recordings_in(&meta, &via_parent).is_empty());
 
         let _ = std::fs::remove_dir_all(base);
     }
@@ -1356,14 +1444,15 @@ mod tests {
         std::fs::write(dir.join("notes.txt"), b"text").unwrap();
 
         std::fs::write(dir.join("Snapshot-family.mp4"), b"unrelated").unwrap();
-        let records = super::scan_recordings(&dir, Some(&active));
+        let records =
+            super::scan_recordings(&dir, &super::HashSet::from([active.file_name().unwrap()]));
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].id, "Snapshot-2026-11-12_10-30-00");
         assert_eq!(records[0].size_bytes, 12);
         assert_eq!(records[1].id, "应用快照-2026-11-11_09-00-00");
         assert!(records[0].created_at > records[1].created_at);
 
-        let all = super::scan_recordings(&dir, None);
+        let all = super::scan_recordings(&dir, &super::HashSet::new());
         assert_eq!(all.len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
