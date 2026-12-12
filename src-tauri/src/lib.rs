@@ -8,6 +8,7 @@ mod clipboard_history;
 mod launchpad;
 #[cfg(not(target_os = "macos"))]
 mod launchpad_cache;
+mod library;
 mod media;
 mod overlay;
 mod pet;
@@ -77,6 +78,7 @@ struct AppState {
     recordings_dir: Option<PathBuf>,
     /// 快照缩略图，放在应用数据目录，不往用户选的保存目录里塞东西
     thumbs_dir: PathBuf,
+    text_dir: PathBuf,
     trash_dir: PathBuf,
     trash_lock: Mutex<()>,
     /// 导入时复制进来的伴侣素材与它们的缩略图
@@ -328,6 +330,7 @@ pub fn run() {
             snapshots_dir,
             recordings_dir,
             thumbs_dir,
+            text_dir: data_dir.join("recognized-text"),
             trash_dir: data_dir.join("trash"),
             trash_lock: Mutex::new(()),
             pets_dir,
@@ -683,6 +686,9 @@ pub fn run() {
             recording::stop_recording,
             polish::polish_text,
             snapshots::list_snapshots,
+            library::set_media_flags,
+            library::history_storage,
+            library::clear_thumbnails,
             snapshots::open_snapshots_dir,
             snapshots::get_snapshot_dir,
             recording::open_recordings_dir,

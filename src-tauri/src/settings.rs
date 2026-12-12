@@ -424,6 +424,12 @@ pub(crate) fn apply_preferences_patch(
             let _ = item.set_checked(committed.launch_on_boot);
         }
     }
+    if prefs.save_dir.is_some() {
+        let _ = app.emit("snapshots-changed", ());
+    }
+    if prefs.save_dir.is_some() || prefs.recording_dir.is_some() {
+        let _ = app.emit("recordings-changed", ());
+    }
     emit_settings(app, &committed);
     Ok(committed)
 }

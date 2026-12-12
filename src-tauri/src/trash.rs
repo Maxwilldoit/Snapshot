@@ -120,7 +120,7 @@ fn read_entry(root: &Path, id: &str) -> Option<TrashEntry> {
     (entry.id == id).then_some(entry)
 }
 
-fn list(root: &Path) -> Result<Vec<TrashEntry>, String> {
+pub(crate) fn list(root: &Path) -> Result<Vec<TrashEntry>, String> {
     let directories = match fs::read_dir(root) {
         Ok(directories) => directories,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -266,6 +266,8 @@ mod tests {
                 height: 1,
                 size_bytes: 8,
                 created_at: 1,
+                favorite: false,
+                pinned: false,
                 app_id: None,
             }),
         )

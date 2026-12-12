@@ -684,3 +684,7 @@ html[data-surface="app"]:not([data-theme="dark"]) .mw.is-mac .sidebar { backgrou
 html[data-surface="app"] .empty-actions .btn { display: inline-flex; align-items: center; gap: 12px; height: 32px; }
 html[data-surface="app"] .prompt-settings { padding: 24px; }
 html[data-surface="app"] .pet-action:focus-visible .pet-action-play { opacity: 1; }
+
+.history-usage { margin: 5px 14px; min-width: 176px; font-size: 12px; }
+.history-usage > div { display: flex; justify-content: space-between; align-items: baseline; gap: 24px; padding: 4px 0; }
+.history-usage dd { margin: 0; color: var(--text2); font-variant-numeric: tabular-nums; }
