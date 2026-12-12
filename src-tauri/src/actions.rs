@@ -1,11 +1,6 @@
 use super::*;
 use crate::capture_timing::CaptureTrace;
 
-#[cfg(target_os = "windows")]
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SetWindowPos, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
-};
-
 pub(crate) fn sync_tray_texts(state: &AppState) -> Result<(), String> {
     if let Some(item) = state.tray_open_item.lock().as_ref() {
         item.set_text(ui_text("打开设置", "Settings…"))
@@ -111,21 +106,153 @@ pub(crate) fn show_quick_menu(
     y: f64,
 ) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    let anchor = (x, y);
+    let anchor = resolve_macos_pet_interaction((x, y), pet_logical_rect(&app, &state));
     #[cfg(not(target_os = "macos"))]
-    let anchor = {
-        let scale = app
-            .get_webview_window("pet")
-            .and_then(|window| window.scale_factor().ok())
-            .or_else(|| {
-                app.get_webview_window("quick-menu")
-                    .and_then(|window| window.scale_factor().ok())
-            })
-            .unwrap_or(1.0);
-        (x * scale, y * scale)
-    };
-    *state.quick_menu_anchor.lock() = Some(anchor);
+    let anchor = physical_pet_interaction_point(&app, x, y);
+    *state.quick_menu_anchor.lock() = anchor;
     open_palette(&app, &state, None)
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn resolve_macos_pet_interaction(
+    event_point: (f64, f64),
+    pet_rect: Option<(f64, f64, f64, f64)>,
+) -> Option<(f64, f64)> {
+    let (x, y) = event_point;
+    let pet_center = pet_rect.map(|(px, py, pw, ph)| (px + pw / 2.0, py + ph / 2.0));
+    if !x.is_finite() || !y.is_finite() {
+        return pet_center;
+    }
+    if x == 0.0 && y == 0.0 {
+        if let Some((px, py, pw, ph)) = pet_rect {
+            let near_origin = 0.0 >= px - 32.0
+                && 0.0 <= px + pw + 32.0
+                && 0.0 >= py - 32.0
+                && 0.0 <= py + ph + 32.0;
+            if !near_origin {
+                return Some((px + pw / 2.0, py + ph / 2.0));
+            }
+        }
+    }
+    Some((x, y))
+}
+
+#[cfg(target_os = "macos")]
+fn pet_logical_rect(app: &AppHandle, state: &AppState) -> Option<(f64, f64, f64, f64)> {
+    if state.settings.lock().pet_hidden {
+        return None;
+    }
+    let pet = app.get_webview_window("pet")?;
+    if !pet.is_visible().unwrap_or(false) {
+        return None;
+    }
+    let position = pet.outer_position().ok()?;
+    let size = pet.outer_size().ok()?;
+    let scale = pet.scale_factor().unwrap_or(1.0).max(0.1);
+    Some((
+        f64::from(position.x) / scale,
+        f64::from(position.y) / scale,
+        f64::from(size.width) / scale,
+        f64::from(size.height) / scale,
+    ))
+}
+
+/// Windows WebView2 的 `MouseEvent.screenX/screenY` 是跨混合 DPI 屏幕拼接的 DIP 坐标，
+/// 单乘一个 `scale_factor` 在副屏上会落回错误的物理屏幕。优先结合原生光标物理坐标与桌宠物理外框定位：
+/// - 鼠标点击桌宠时，原生光标落在桌宠外框附近，直接取原生光标的精确物理像素（兼顾桌宠跨屏骑缝点击）；
+/// - 键盘菜单键触发或点击后鼠标已甩离桌宠时，回落到桌宠自身的物理中心；
+/// - Wayland 下桌宠 `outer_position` 恒为虚构的 `(0, 0)` 且与 `current_monitor` 不相交时，回落到桌宠所在显示器的物理范围。
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn resolve_physical_pet_interaction(
+    cursor: Option<(f64, f64)>,
+    pet_rect: Option<(f64, f64, f64, f64)>,
+    pet_monitor_rect: Option<(f64, f64, f64, f64)>,
+    pet_scale: f64,
+    fallback_dip: (f64, f64),
+) -> Option<(f64, f64)> {
+    let scale = if pet_scale.is_finite() && pet_scale > 0.0 {
+        pet_scale.max(0.1)
+    } else {
+        1.0
+    };
+    let cursor = cursor.filter(|(cx, cy)| cx.is_finite() && cy.is_finite());
+    if let Some((px, py, pw, ph)) = pet_rect.filter(|&(_, _, w, h)| w > 0.0 && h > 0.0) {
+        let overlaps_pet_monitor = match pet_monitor_rect {
+            Some((mx, my, mw, mh)) => px + pw > mx && px < mx + mw && py + ph > my && py < my + mh,
+            None => true,
+        };
+        if overlaps_pet_monitor {
+            let margin = 64.0 * scale;
+            if let Some((cx, cy)) = cursor {
+                if cx >= px - margin
+                    && cx <= px + pw + margin
+                    && cy >= py - margin
+                    && cy <= py + ph + margin
+                {
+                    return Some((cx, cy));
+                }
+            }
+            return Some((px + pw / 2.0, py + ph / 2.0));
+        }
+    }
+    if let Some((mx, my, mw, mh)) = pet_monitor_rect.filter(|&(_, _, w, h)| w > 0.0 && h > 0.0) {
+        if let Some((cx, cy)) = cursor {
+            if cx >= mx && cx < mx + mw && cy >= my && cy < my + mh {
+                return Some((cx, cy));
+            }
+        }
+        return Some((mx + mw / 2.0, my + mh / 2.0));
+    }
+    if let Some(point) = cursor {
+        return Some(point);
+    }
+    let (dx, dy) = fallback_dip;
+    (dx.is_finite() && dy.is_finite()).then_some((dx * scale, dy * scale))
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn physical_monitor_rect(monitor: &tauri::Monitor) -> (f64, f64, f64, f64) {
+    (
+        f64::from(monitor.position().x),
+        f64::from(monitor.position().y),
+        f64::from(monitor.size().width),
+        f64::from(monitor.size().height),
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn physical_pet_interaction_point(
+    app: &AppHandle,
+    x: f64,
+    y: f64,
+) -> Option<(f64, f64)> {
+    let cursor = app.cursor_position().ok().map(|point| (point.x, point.y));
+    let pet = app.get_webview_window("pet");
+    let visible_pet = pet
+        .as_ref()
+        .filter(|window| window.is_visible().unwrap_or(false));
+    let pet_rect = visible_pet.and_then(|window| {
+        let pos = window.outer_position().ok()?;
+        let size = window.outer_size().ok()?;
+        Some((
+            f64::from(pos.x),
+            f64::from(pos.y),
+            f64::from(size.width),
+            f64::from(size.height),
+        ))
+    });
+    let pet_monitor_rect = visible_pet
+        .and_then(|window| window.current_monitor().ok().flatten())
+        .map(|monitor| physical_monitor_rect(&monitor));
+    let scale = pet
+        .as_ref()
+        .and_then(|window| window.scale_factor().ok())
+        .or_else(|| {
+            app.get_webview_window("quick-menu")
+                .and_then(|window| window.scale_factor().ok())
+        })
+        .unwrap_or(1.0);
+    resolve_physical_pet_interaction(cursor, pet_rect, pet_monitor_rect, scale, (x, y))
 }
 
 /// 全局快捷键呼出：放在光标所在屏幕的上方居中，像系统的搜索框
@@ -136,25 +263,40 @@ pub(crate) fn show_palette_centered(app: &AppHandle) -> Result<(), String> {
 }
 
 fn pet_anchor(app: &AppHandle, state: &AppState) -> Option<(f64, f64)> {
-    if state.settings.lock().pet_hidden {
-        return None;
-    }
-    let pet = app.get_webview_window("pet")?;
-    if !pet.is_visible().unwrap_or(false) {
-        return None;
-    }
-    let position = pet.outer_position().ok()?;
-    let size = pet.outer_size().ok()?;
-    let cx = position.x as f64 + size.width as f64 / 2.0;
-    let cy = position.y as f64 + size.height as f64 / 2.0;
     #[cfg(target_os = "macos")]
     {
-        let scale = pet.scale_factor().unwrap_or(1.0).max(0.1);
-        Some((cx / scale, cy / scale))
+        pet_logical_rect(app, state).map(|(px, py, pw, ph)| (px + pw / 2.0, py + ph / 2.0))
     }
     #[cfg(not(target_os = "macos"))]
     {
-        Some((cx, cy))
+        if state.settings.lock().pet_hidden {
+            return None;
+        }
+        let pet = app.get_webview_window("pet")?;
+        if !pet.is_visible().unwrap_or(false) {
+            return None;
+        }
+        let pos = pet.outer_position().ok()?;
+        let size = pet.outer_size().ok()?;
+        let pet_rect = Some((
+            f64::from(pos.x),
+            f64::from(pos.y),
+            f64::from(size.width),
+            f64::from(size.height),
+        ));
+        let pet_monitor_rect = pet
+            .current_monitor()
+            .ok()
+            .flatten()
+            .map(|monitor| physical_monitor_rect(&monitor));
+        let scale = pet.scale_factor().unwrap_or(1.0);
+        resolve_physical_pet_interaction(
+            None,
+            pet_rect,
+            pet_monitor_rect,
+            scale,
+            (f64::NAN, f64::NAN),
+        )
     }
 }
 
@@ -189,7 +331,7 @@ fn open_palette(app: &AppHandle, state: &AppState, mode: Option<&str>) -> Result
         if let Some(window) = fallback_app.get_webview_window("quick-menu") {
             let (width, height) = current_logical_size(&window).unwrap_or(PALETTE_INITIAL_SIZE);
             let anchor = *state.quick_menu_anchor.lock();
-            if position_palette(&fallback_app, &window, anchor, width, height).is_ok() {
+            if set_palette_bounds(&fallback_app, &window, anchor, width, height).is_ok() {
                 let _ = window.show();
                 let _ = window.set_focus();
             }
@@ -231,18 +373,44 @@ pub(crate) fn resize_quick_menu(
     Ok(())
 }
 
-#[cfg(not(target_os = "macos"))]
-fn monitor_at(window: &tauri::WebviewWindow, sx: f64, sy: f64) -> Option<tauri::Monitor> {
-    window.available_monitors().ok().and_then(|monitors| {
-        monitors.into_iter().find(|monitor| {
-            let position = monitor.position();
-            let size = monitor.size();
-            sx >= position.x as f64
-                && sx < (position.x + size.width as i32) as f64
-                && sy >= position.y as f64
-                && sy < (position.y + size.height as i32) as f64
+pub(crate) fn nearest_monitor_index(
+    rects: &[(f64, f64, f64, f64)],
+    x: f64,
+    y: f64,
+) -> Option<usize> {
+    if !x.is_finite() || !y.is_finite() || rects.is_empty() {
+        return None;
+    }
+    if let Some(exact) = rects
+        .iter()
+        .position(|&(rx, ry, rw, rh)| x >= rx && x < rx + rw && y >= ry && y < ry + rh)
+    {
+        return Some(exact);
+    }
+    rects
+        .iter()
+        .enumerate()
+        .min_by(|(_, &(ax, ay, aw, ah)), (_, &(bx, by, bw, bh))| {
+            let dist_sq = |rx: f64, ry: f64, rw: f64, rh: f64| {
+                let dx = if x < rx {
+                    rx - x
+                } else if x > rx + rw {
+                    x - (rx + rw)
+                } else {
+                    0.0
+                };
+                let dy = if y < ry {
+                    ry - y
+                } else if y > ry + rh {
+                    y - (ry + rh)
+                } else {
+                    0.0
+                };
+                dx * dx + dy * dy
+            };
+            dist_sq(ax, ay, aw, ah).total_cmp(&dist_sq(bx, by, bw, bh))
         })
-    })
+        .map(|(index, _)| index)
 }
 
 fn compute_palette_origin(
@@ -285,37 +453,37 @@ fn compute_palette_origin(
     (px, py)
 }
 
-fn position_palette(
-    app: &AppHandle,
-    window: &tauri::WebviewWindow,
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn compute_palette_physical_bounds(
     anchor: Option<(f64, f64)>,
+    monitors: &[(f64, f64, f64, f64, f64)],
+    cursor: Option<(f64, f64)>,
+    fallback_index: Option<usize>,
+    fallback_scale: f64,
     logical_width: f64,
     logical_height: f64,
-) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        window
-            .set_position(macos_palette_position(
-                app,
-                window,
-                anchor,
-                logical_width,
-                logical_height,
-            ))
-            .map_err(|e| e.to_string())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        window
-            .set_position(palette_position(
-                app,
-                window,
-                anchor,
-                logical_width,
-                logical_height,
-            )?)
-            .map_err(|e| e.to_string())
-    }
+) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let rects: Vec<(f64, f64, f64, f64)> = monitors
+        .iter()
+        .map(|&(x, y, w, h, _)| (x, y, w, h))
+        .collect();
+    let selected = match anchor {
+        Some((sx, sy)) => nearest_monitor_index(&rects, sx, sy).or(fallback_index),
+        None => cursor
+            .and_then(|(cx, cy)| nearest_monitor_index(&rects, cx, cy))
+            .or(fallback_index),
+    };
+    let (bounds, scale) = match selected.and_then(|index| monitors.get(index)) {
+        Some(&(mx, my, mw, mh, m_scale)) => (Some((mx, my, mw, mh)), m_scale.max(0.1)),
+        None => (None, fallback_scale.max(0.1)),
+    };
+    let width = (logical_width * scale).round().max(1.0);
+    let height = (logical_height * scale).round().max(1.0);
+    let (px, py) = compute_palette_origin(anchor, bounds, width, height, PALETTE_EDGE * scale);
+    (
+        PhysicalPosition::new(px.round() as i32, py.round() as i32),
+        PhysicalSize::new(width as u32, height as u32),
+    )
 }
 
 /// 尺寸和位置放在同一次系统窗口更新里。分成 set_size + set_position 会先长一下、
@@ -329,25 +497,9 @@ fn set_palette_bounds(
 ) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        let position = palette_position(app, window, anchor, logical_width, logical_height)?;
-        let scale = window.scale_factor().unwrap_or(1.0);
-        let width = (logical_width * scale).round().max(1.0) as i32;
-        let height = (logical_height * scale).round().max(1.0) as i32;
-        let hwnd = window.hwnd().map_err(|e| e.to_string())?.0;
-        let updated = unsafe {
-            SetWindowPos(
-                hwnd,
-                std::ptr::null_mut(),
-                position.x,
-                position.y,
-                width,
-                height,
-                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER,
-            )
-        };
-        if updated == 0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
+        let (position, size) =
+            palette_physical_bounds(app, window, anchor, logical_width, logical_height);
+        os::set_window_bounds(window, position.x, position.y, size.width, size.height)?;
     }
     #[cfg(target_os = "macos")]
     {
@@ -359,11 +511,12 @@ fn set_palette_bounds(
     }
     #[cfg(target_os = "linux")]
     {
-        let position = palette_position(app, window, anchor, logical_width, logical_height)?;
+        let (position, _) =
+            palette_physical_bounds(app, window, anchor, logical_width, logical_height);
+        window.set_position(position).map_err(|e| e.to_string())?;
         window
             .set_size(LogicalSize::new(logical_width, logical_height))
             .map_err(|e| e.to_string())?;
-        window.set_position(position).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -378,17 +531,38 @@ fn macos_palette_position(
     logical_width: f64,
     logical_height: f64,
 ) -> tauri::LogicalPosition<f64> {
-    let monitor = match anchor {
-        Some((lx, ly)) => app.monitor_from_point(lx, ly).ok().flatten(),
-        None => os::cursor_position()
-            .and_then(|(x, y)| app.monitor_from_point(x, y).ok().flatten())
-            .or_else(|| window.primary_monitor().ok().flatten()),
-    };
-    let bounds = monitor.map(|m| {
+    let monitor_logical_rect = |m: &tauri::Monitor| {
         let scale = m.scale_factor().max(0.1);
         let pos = m.position().to_logical::<f64>(scale);
         let size = m.size().to_logical::<f64>(scale);
         (pos.x, pos.y, size.width, size.height)
+    };
+    let logical_rects: Vec<(f64, f64, f64, f64)> = window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(monitor_logical_rect)
+        .collect();
+    let lookup = |x: f64, y: f64| {
+        nearest_monitor_index(&logical_rects, x, y)
+            .and_then(|index| logical_rects.get(index).copied())
+            .or_else(|| {
+                app.monitor_from_point(x, y)
+                    .ok()
+                    .flatten()
+                    .map(|m| monitor_logical_rect(&m))
+            })
+    };
+    let bounds = match anchor {
+        Some((lx, ly)) => lookup(lx, ly),
+        None => os::cursor_position().and_then(|(x, y)| lookup(x, y)),
+    }
+    .or_else(|| {
+        window
+            .primary_monitor()
+            .ok()
+            .flatten()
+            .map(|m| monitor_logical_rect(&m))
     });
     let (px, py) =
         compute_palette_origin(anchor, bounds, logical_width, logical_height, PALETTE_EDGE);
@@ -396,34 +570,49 @@ fn macos_palette_position(
 }
 
 #[cfg(not(target_os = "macos"))]
-fn palette_position(
+fn palette_physical_bounds(
     app: &AppHandle,
     window: &tauri::WebviewWindow,
     anchor: Option<(f64, f64)>,
     logical_width: f64,
     logical_height: f64,
-) -> Result<PhysicalPosition<i32>, String> {
-    let scale = window.scale_factor().unwrap_or(1.0);
-    let width = logical_width * scale;
-    let height = logical_height * scale;
-    let monitor = match anchor {
-        Some((sx, sy)) => monitor_at(window, sx, sy),
-        None => app
-            .cursor_position()
-            .ok()
-            .and_then(|point| monitor_at(window, point.x, point.y))
-            .or_else(|| window.primary_monitor().ok().flatten()),
-    };
-    let bounds = monitor.map(|m| {
-        (
-            m.position().x as f64,
-            m.position().y as f64,
-            m.size().width as f64,
-            m.size().height as f64,
-        )
-    });
-    let (px, py) = compute_palette_origin(anchor, bounds, width, height, PALETTE_EDGE * scale);
-    Ok(PhysicalPosition::new(px.round() as i32, py.round() as i32))
+) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let mut monitors: Vec<(f64, f64, f64, f64, f64)> = window
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| {
+            let (x, y, w, h) = physical_monitor_rect(&m);
+            (x, y, w, h, m.scale_factor())
+        })
+        .collect();
+    let primary = window.primary_monitor().ok().flatten();
+    if monitors.is_empty() {
+        if let Some(m) = &primary {
+            let (x, y, w, h) = physical_monitor_rect(m);
+            monitors.push((x, y, w, h, m.scale_factor()));
+        }
+    }
+    let fallback_index = primary
+        .as_ref()
+        .map(physical_monitor_rect)
+        .and_then(|(px, py, pw, ph)| {
+            monitors
+                .iter()
+                .position(|&(x, y, w, h, _)| x == px && y == py && w == pw && h == ph)
+        })
+        .or_else(|| (!monitors.is_empty()).then_some(0));
+    let cursor = app.cursor_position().ok().map(|point| (point.x, point.y));
+    let fallback_scale = window.scale_factor().unwrap_or(1.0);
+    compute_palette_physical_bounds(
+        anchor,
+        &monitors,
+        cursor,
+        fallback_index,
+        fallback_scale,
+        logical_width,
+        logical_height,
+    )
 }
 
 #[tauri::command]
@@ -700,7 +889,10 @@ async fn perform_with_trace(
 
 #[cfg(test)]
 mod tests {
-    use super::{compute_palette_origin, PALETTE_EDGE};
+    use super::{
+        compute_palette_origin, compute_palette_physical_bounds, nearest_monitor_index,
+        resolve_macos_pet_interaction, resolve_physical_pet_interaction, PALETTE_EDGE,
+    };
 
     #[test]
     fn palette_origin_centers_and_flips_quadrants_inside_secondary_and_negative_monitors() {
@@ -732,5 +924,119 @@ mod tests {
         );
         assert_eq!(clamped_x, -1920.0);
         assert_eq!(clamped_y, 180.0);
+    }
+
+    #[test]
+    fn physical_palette_bounds_use_target_monitor_scale_instead_of_hidden_window_scale() {
+        // Primary 4K @ 200% (0..3840 x 0..2160), Right 1080p @ 100% (3840..5760 x 0..1080),
+        // Left 1440p @ 150% (-2560..0 x -200..1240). Hidden quick-menu still reports stale 2.0x.
+        let monitors = [
+            (0.0, 0.0, 3840.0, 2160.0, 2.0),
+            (3840.0, 0.0, 1920.0, 1080.0, 1.0),
+            (-2560.0, -200.0, 2560.0, 1440.0, 1.5),
+        ];
+
+        // Pet in bottom-right of 1.0x secondary monitor: size and quadrant flip must use 1.0x (244x192, edge 12),
+        // not the hidden window's stale 2.0x (488x384, edge 24).
+        let (pos_right, size_right) = compute_palette_physical_bounds(
+            Some((5700.0, 1000.0)),
+            &monitors,
+            None,
+            Some(0),
+            2.0,
+            244.0,
+            192.0,
+        );
+        assert_eq!((size_right.width, size_right.height), (244, 192));
+        assert_eq!((pos_right.x, pos_right.y), (5468, 820));
+
+        // Centered shortcut on 1.5x negative-origin left monitor while hidden window is on 1.0x/2.0x:
+        // size must be 244*1.5 = 366 x 192*1.5 = 288, centered inside -2560..0.
+        let (pos_left, size_left) = compute_palette_physical_bounds(
+            None,
+            &monitors,
+            Some((-1200.0, 400.0)),
+            Some(0),
+            2.0,
+            244.0,
+            192.0,
+        );
+        assert_eq!((size_left.width, size_left.height), (366, 288));
+        assert_eq!(pos_left.x, -1463);
+        assert_eq!(pos_left.y, 30);
+
+        // Slightly overhanging transparent pet anchor (-6, 500) snaps to nearest monitor and stays clamped.
+        let single = [(0.0, 0.0, 1920.0, 1080.0, 1.0)];
+        let (pos_overhang, size_overhang) = compute_palette_physical_bounds(
+            Some((-6.0, 500.0)),
+            &single,
+            None,
+            Some(0),
+            1.0,
+            244.0,
+            192.0,
+        );
+        assert_eq!((size_overhang.width, size_overhang.height), (244, 192));
+        assert_eq!(pos_overhang.x, 0);
+        assert_eq!(pos_overhang.y, 488);
+    }
+
+    #[test]
+    fn pet_interaction_resolves_native_physical_coords_across_stitched_dip_keyboard_and_wayland() {
+        // Windows mixed-DPI: Primary 4K @ 200% (0..3840), Secondary 1080p @ 100% (3840..5760).
+        // Pet at physical (4200, 300, 120, 120) on Secondary; WebView2 reports stitched DIP screenX=2250.
+        let secondary_monitor = Some((3840.0, 0.0, 1920.0, 1080.0));
+        let pet_on_secondary = Some((4200.0, 300.0, 120.0, 120.0));
+        assert_eq!(
+            resolve_physical_pet_interaction(
+                Some((4250.0, 340.0)),
+                pet_on_secondary,
+                secondary_monitor,
+                1.0,
+                (2250.0, 340.0),
+            ),
+            Some((4250.0, 340.0))
+        );
+
+        // Keyboard Shift+F10 context menu while cursor is parked on Primary (900, 500):
+        // falls back to Pet's physical center on Secondary rather than jumping to Primary.
+        assert_eq!(
+            resolve_physical_pet_interaction(
+                Some((900.0, 500.0)),
+                pet_on_secondary,
+                secondary_monitor,
+                1.0,
+                (0.0, 0.0),
+            ),
+            Some((4260.0, 360.0))
+        );
+
+        // Wayland: outer_position returns dummy (0, 0) while current_monitor is Secondary (1920..5760).
+        assert_eq!(
+            resolve_physical_pet_interaction(
+                None,
+                Some((0.0, 0.0, 120.0, 120.0)),
+                Some((1920.0, 0.0, 3840.0, 2160.0)),
+                2.0,
+                (0.0, 0.0),
+            ),
+            Some((3840.0, 1080.0))
+        );
+
+        // macOS keyboard/VoiceOver contextmenu (0, 0) when pet is far from origin falls back to pet center.
+        assert_eq!(
+            resolve_macos_pet_interaction((0.0, 0.0), Some((1200.0, 600.0, 80.0, 80.0))),
+            Some((1240.0, 640.0))
+        );
+        assert_eq!(
+            resolve_macos_pet_interaction((1620.0, 340.0), Some((1600.0, 300.0, 80.0, 80.0))),
+            Some((1620.0, 340.0))
+        );
+
+        // Half-open boundary x == 3840 belongs to right monitor (index 1), not primary (index 0).
+        let rects = [(0.0, 0.0, 3840.0, 2160.0), (3840.0, 0.0, 1920.0, 1080.0)];
+        assert_eq!(nearest_monitor_index(&rects, 3840.0, 100.0), Some(1));
+        assert_eq!(nearest_monitor_index(&rects, f64::NAN, 100.0), None);
+        assert_eq!(nearest_monitor_index(&[], 100.0, 100.0), None);
     }
 }
