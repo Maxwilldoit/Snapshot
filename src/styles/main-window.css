@@ -442,6 +442,7 @@ html[data-surface="app"] .mw .storage-path {
   font-size: 11.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 html[data-surface="app"] .mw .storage-path:hover { color: var(--text1); }
+html[data-surface="app"] .mw .storage-path-row .link:disabled { color: var(--text3); text-decoration: none; }
 html[data-surface="app"] .mw .range {
   width: 150px; flex: 0 1 150px; min-width: 72px; height: 20px;
   accent-color: var(--accent); -webkit-appearance: none; appearance: none; background: transparent;
