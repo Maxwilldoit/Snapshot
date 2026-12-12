@@ -1,5 +1,6 @@
 /** English copy used by the quick actions, annotation, and launchpad windows. */
 export const windowsEnglish: Record<string, string> = {
+  "已保存，复制未完成 · {detail}": "Saved. Couldn’t copy. {detail}",
   "快速操作": "Quick Menu",
   "标注截图": "Markup",
   "启动台": "Launchpad",

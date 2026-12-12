@@ -260,7 +260,7 @@ export function AnnotateWindow() {
     schedule();
   };
 
-  const loadImage = useCallback(async () => {
+  const loadImage = useCallback(async (loadedMessage?: string) => {
     const version = ++loadVersion.current;
     setReady(false);
     setNatural(null);
@@ -296,6 +296,9 @@ export function AnnotateWindow() {
       }
       sessionId.current = session.id;
       const img = new Image();
+      // The native media protocol has a different origin. Request CORS before
+      // assigning src so mosaic sampling and PNG export can read the canvas.
+      img.crossOrigin = "anonymous";
       img.onload = () => {
         if (version !== loadVersion.current) return;
         const canvas = canvasRef.current;
@@ -306,12 +309,11 @@ export function AnnotateWindow() {
         ratioRef.current = Math.max(1, window.devicePixelRatio || 1);
         original.current = img;
         view.current = { x: 0, y: 0, width: img.naturalWidth, height: img.naturalHeight };
-        sessionId.current = session.id;
         // 先把首帧画进位图再显示：不然画布会先以空白示人、下一帧才补上图，看起来闪一下
         paintRef.current();
         setNatural({ width: img.naturalWidth, height: img.naturalHeight });
         setReady(true);
-        setStatus("");
+        setStatus(loadedMessage ?? "", loadedMessage ? 5000 : 0);
       };
       img.onerror = () => {
         if (version === loadVersion.current) setStatus(t("图片加载失败"));
@@ -837,8 +839,15 @@ export function AnnotateWindow() {
     setStatus("");
     try {
       const image = await exportPng();
-      await invoke("commit_markup", image, { headers: { "x-session": String(id), "x-action": action } });
+      const copyError = await invoke<string | null>("commit_markup", image, {
+        headers: { "x-session": String(id), "x-action": action },
+      });
       if (version !== loadVersion.current) return;
+      if (copyError) {
+        // Reopen the committed pixels as a clean document before another copy.
+        await loadImage(t("已保存，复制未完成 · {detail}", { detail: localizeMessage(copyError) }));
+        return;
+      }
       if (action === "copy") {
         setStatus(t("图片已复制"), 1200);
         setBusy(false);
@@ -857,7 +866,21 @@ export function AnnotateWindow() {
   }
 
   async function close() {
-    await invoke("annotate_close", { sessionId: sessionId.current });
+    const id = sessionId.current;
+    if (id == null) return;
+    await invoke("annotate_close", { sessionId: id });
+    if (sessionId.current !== id) return;
+    ++loadVersion.current;
+    sessionId.current = null;
+    original.current = null;
+    past.current = [];
+    future.current = [];
+    shapesRef.current = [];
+    setShapesState([]);
+    setReady(false);
+    // This window is reused. Release full-size pixel buffers while hidden.
+    const canvas = canvasRef.current;
+    if (canvas) canvas.width = canvas.height = 0;
   }
 
   const [discard, setDiscard] = useState<{ next: string | null } | null>(null);

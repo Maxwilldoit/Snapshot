@@ -504,7 +504,7 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       return record ? { id: 1, title: record.appName, imageData: demoSnapshotImage(record) } : null;
     }
     case "commit_markup":
-      return "已存入历史记录";
+      return null;
     case "list_capturable_windows":
       return demo
         ? [

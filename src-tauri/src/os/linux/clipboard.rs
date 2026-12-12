@@ -3,7 +3,7 @@
 
 use crate::clipboard_history::{hash_bytes, RawClipboardImage, Sample};
 use arboard::Clipboard;
-use std::{cell::RefCell, process::Command};
+use std::{cell::RefCell, process::Command, sync::OnceLock};
 
 thread_local! {
     static THREAD_CLIPBOARD: RefCell<Option<Clipboard>> = const { RefCell::new(None) };
@@ -11,9 +11,13 @@ thread_local! {
 
 /// 当前构建未启用 wayland-data-control，仅在存在 X11 / XWayland DISPLAY 时可用。
 pub(crate) fn supported() -> bool {
+    static XCLIP: OnceLock<bool> = OnceLock::new();
     super::session::x11_display().is_some()
-        && std::env::var_os("PATH")
-            .is_some_and(|paths| std::env::split_paths(&paths).any(|p| p.join("xclip").is_file()))
+        && *XCLIP.get_or_init(|| {
+            std::env::var_os("PATH").is_some_and(|paths| {
+                std::env::split_paths(&paths).any(|p| p.join("xclip").is_file())
+            })
+        })
 }
 
 /// Linux X11 无全局变更计数；写回剪贴板后依赖表头哈希跳过重复采集，无需额外读取剪贴板。

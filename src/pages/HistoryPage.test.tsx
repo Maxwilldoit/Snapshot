@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { emit } from "@tauri-apps/api/event";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { AppContext, type AppContextValue } from "../app/context";
@@ -67,6 +68,66 @@ function renderHistory(handler: (command: string, args?: Parameters<typeof invok
 }
 
 describe("history opens markup directly and previews uncompressed media on hover", () => {
+  it("merges ten capture events in order without reloading either history or duplicating a replay", async () => {
+    const photos = vi.fn(() => snapshots);
+    const videos = vi.fn(() => []);
+    setupTauriMock((command) => command === "list_snapshots" ? photos()
+      : command === "list_recordings" ? videos() : undefined, { shouldMockEvents: true });
+    const { container } = render(<AppContext.Provider value={context}><HistoryPage /></AppContext.Provider>);
+    await screen.findByRole("button", { name: "标注：Alpha" });
+    const added = Array.from({ length: 10 }, (_, n) => ({ ...snapshots[0], id: "shot" + n, createdAt: 10 + n }));
+    await act(async () => {
+      for (const record of [...added, added[9]]) await emit("snapshots-changed", record);
+    });
+    const ids = [...container.querySelectorAll(".shot .tile-main")].map((tile) => tile.getAttribute("data-thumb-id"));
+    expect(ids).toEqual([...added.reverse(), ...snapshots].map((record) => record.id));
+    expect(photos).toHaveBeenCalledOnce();
+    expect(videos).toHaveBeenCalledOnce();
+  });
+
+  it("a slow refresh cannot resurrect a removed screenshot after another capture", async () => {
+    let finish!: (items: SnapshotRecord[]) => void;
+    const slow = new Promise<SnapshotRecord[]>((resolve) => { finish = resolve; });
+    const newest = { ...snapshots[1], id: "3", appName: "Delta" };
+    const photos = vi.fn().mockReturnValueOnce(snapshots).mockReturnValueOnce(slow).mockReturnValue([newest, snapshots[1]]);
+    setupTauriMock((command) => command === "list_snapshots" ? photos()
+      : command === "list_recordings" ? [] : undefined, { shouldMockEvents: true });
+    render(<AppContext.Provider value={context}><HistoryPage /></AppContext.Provider>);
+    await screen.findByRole("button", { name: "标注：Alpha" });
+    await act(async () => {
+      await emit("snapshots-changed");
+      await emit("snapshots-changed", newest);
+    });
+    await screen.findByRole("button", { name: "标注：Delta" });
+    await act(async () => { finish(snapshots); });
+    expect(screen.queryByRole("button", { name: "标注：Alpha" })).toBeNull();
+    expect(screen.getByRole("button", { name: "标注：Delta" })).toBeTruthy();
+  });
+
+  it("combines favorites, source and media filters and can reset them from an empty result", async () => {
+    const flags = vi.fn();
+    renderHistory((command, args) => {
+      if (command === "set_media_flags") flags(invokeArgs(args));
+    });
+    const user = userEvent.setup();
+    fireEvent.contextMenu(await screen.findByRole("button", { name: "标注：Beta" }));
+    await user.click(screen.getByRole("menuitem", { name: "收藏" }));
+    expect(flags).toHaveBeenCalledWith({ kind: "snapshot", id: "2", pinned: false, favorite: true });
+    const trigger = screen.getByRole("button", { name: "筛选与排序" });
+    await user.click(trigger);
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "仅收藏" }));
+    expect(screen.queryByRole("button", { name: "标注：Alpha" })).toBeNull();
+    expect(screen.getByRole("button", { name: "标注：Beta" })).toBeTruthy();
+    await user.click(trigger);
+    await user.click(screen.getByRole("menuitem", { name: /来源应用/ }));
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "Beta" }));
+    await user.click(trigger);
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "仅录屏" }));
+    await user.click(screen.getByRole("button", { name: "清除筛选" }));
+    expect(screen.getByRole("button", { name: "标注：Alpha" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "标注：Beta" })).toBeTruthy();
+  });
+
   it("groups items by day with justified rows, newest first", async () => {
     const mixedDates = [
       { ...snapshots[0], createdAt: new Date(2026, 10, 17, 10).getTime(), width: 1200, height: 600 },

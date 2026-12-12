@@ -1,4 +1,11 @@
 export const historyEnglish: Record<string, string> = {
+  "来源应用": "Source app",
+  "来源应用 · {app}": "Source app · {app}",
+  "全部来源": "All sources",
+  "仅置顶": "Pinned only",
+  "已置顶": "Pinned",
+  "截图文件": "Screenshots",
+  "录屏文件": "Recordings",
   "搜索截图中的文字": "Search text in screenshots",
   "仅在本机识别已有及新增截图，关闭后清除文字索引。": "Index existing and new screenshots locally. Turning this off clears the text index.",
   "正在本机建立文字索引": "Indexing screenshots on this device",

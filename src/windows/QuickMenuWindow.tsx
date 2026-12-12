@@ -63,6 +63,7 @@ export function QuickMenuWindow() {
   const [conflicts, setConflicts] = useState<string[]>([]);
   const [status, setStatus] = useState<Status | null>(null);
   const [opening, setOpening] = useState(0);
+  const [visible, setVisible] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   // 润色
@@ -118,6 +119,8 @@ export function QuickMenuWindow() {
   useEffect(() => {
     refresh();
     const opened = onPaletteOpened((mode) => {
+      setNow(Date.now());
+      setVisible(true);
       if (mode === "capture" || mode === "record") {
         reset("windows", true);
         refresh();
@@ -132,6 +135,7 @@ export function QuickMenuWindow() {
     const recordingListener = onRecordingChanged((next) => { ++recordingRevision.current; setRecording(next); });
     const settingsListener = onSettingsChanged(setSettings);
     const focus = getCurrentWindow().onFocusChanged(({ payload }) => {
+      setVisible(payload);
       if (!payload) void hideQuickMenu();
     });
     return () => {
@@ -149,10 +153,10 @@ export function QuickMenuWindow() {
   }, [refresh, reset]);
 
   useEffect(() => {
-    if (!recording.active && !running) return;
+    if (!visible || (!recording.active && !running)) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [recording.active, running]);
+  }, [recording.active, running, visible]);
 
   // 窗口大小跟着面板走：换视图时变宽变窄，进润色、展开窗口列表时变高。
   // 每次打开都会重新挂一个面板（key={opening}），要改量新的那个；旧面板移出页面时量到的是 0，不能拿来缩窗口。
@@ -414,7 +418,7 @@ export function QuickMenuWindow() {
     const list: Item[] = [
       {
         id: "capture",
-        label: t("截图"),
+        label: t("窗口截图"),
         hint: shortcutHint("snapshot"),
         run: () => void openPicker("capture"),
       },

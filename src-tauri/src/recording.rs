@@ -672,7 +672,12 @@ fn list_recordings_in(state: &AppState, dir: &Path) -> Vec<RecordingRecord> {
     }
     let legacy = legacy_dir(state, dir);
     for mut record in scan_recordings(&legacy, None) {
-        if paths.contains(&legacy.join(&record.file_name)) {
+        if paths.contains(&legacy.join(&record.file_name))
+            || matches!(
+                meta.get(&record.id),
+                Some(StoredRecordingMeta::Managed { .. })
+            )
+        {
             continue;
         }
         let entry = meta.get(&record.id);
@@ -695,10 +700,35 @@ pub(crate) async fn list_recordings(app: AppHandle) -> Result<Vec<RecordingRecor
     on_worker(app, |_app, state| Ok(list_recordings_now(state))).await
 }
 
-/// 录屏元数据索引：`{ 录像 id: { appName, appId } }`（兼容读取早期纯字符串 `appId`）。
-fn read_recording_meta(path: &Path) -> HashMap<String, StoredRecordingMeta> {
+// A media element can request many byte ranges. Parse the registry once per
+// file revision, then revalidate the requested clip before every read.
+struct MetaCache {
+    path: PathBuf,
+    stamp: (SystemTime, u64),
+    entries: Arc<HashMap<String, StoredRecordingMeta>>,
+}
+static META_CACHE: Mutex<Option<MetaCache>> = Mutex::new(None);
+
+fn read_recording_meta(path: &Path) -> Arc<HashMap<String, StoredRecordingMeta>> {
     let _guard = RECORDING_META_LOCK.lock();
-    read_json_with_backup(path).unwrap_or_default()
+    let stamp = fs::metadata(path)
+        .ok()
+        .and_then(|m| Some((m.modified().ok()?, m.len())));
+    let mut cache = META_CACHE.lock();
+    if let Some(item) = cache
+        .as_ref()
+        .filter(|item| item.path == path && Some(item.stamp) == stamp)
+    {
+        return item.entries.clone();
+    }
+    let entries: Arc<HashMap<String, StoredRecordingMeta>> =
+        Arc::new(read_json_with_backup(path).unwrap_or_default());
+    *cache = stamp.map(|stamp| MetaCache {
+        path: path.to_owned(),
+        stamp,
+        entries: Arc::clone(&entries),
+    });
+    entries
 }
 
 pub(crate) fn set_flags(
@@ -724,6 +754,7 @@ pub(crate) fn set_flags(
     }
     record.favorite = favorite;
     record.pinned = pinned;
+    *META_CACHE.lock() = None;
     write_json_atomic(index, &meta)
 }
 
@@ -744,6 +775,7 @@ fn register(index: &Path, path: &Path, mut record: RecordingRecord) -> Result<()
             modified: mtime_millis(&stat),
         },
     );
+    *META_CACHE.lock() = None;
     write_json_atomic(index, &meta)
 }
 
@@ -779,6 +811,7 @@ pub(crate) async fn delete_recordings(
             meta.remove(id);
             Ok(())
         });
+        *META_CACHE.lock() = None;
         let saved = write_json_atomic(index, &meta);
         drop(_meta_guard);
         drop(_guard);

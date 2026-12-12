@@ -10,19 +10,23 @@ afterEach(() => {
 });
 
 /** 原图 200×100，显示成 100×50：屏幕上 1px = 原图 2px */
-async function editor() {
+async function editor(copyError: string | null = null) {
   const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
   let image = "data:image/png;base64,original";
   setupTauriMock((command, payload) => {
     calls.push({ command, args: invokeArgs(payload) });
     if (command === "get_annotate_session") return image ? { id: 1, imageData: image, title: "历史截图" } : null;
-    if (command === "commit_markup") return "已存入历史记录";
+    if (command === "commit_markup") return copyError;
   }, { currentWindow: "annotate", shouldMockEvents: true });
   vi.stubGlobal("Image", class {
     naturalWidth = 200;
     naturalHeight = 100;
     onload?: () => void;
-    set src(_value: string) { queueMicrotask(() => this.onload?.()); }
+    crossOrigin = "";
+    set src(_value: string) {
+      expect(this.crossOrigin).toBe("anonymous");
+      queueMicrotask(() => this.onload?.());
+    }
   });
   vi.stubGlobal("PointerEvent", MouseEvent);
   // 逐帧绘制在测试里同步执行；减弱动效，免得动画帧一直排下去
@@ -98,6 +102,32 @@ const key = (init: KeyboardEventInit) => fireEvent.keyDown(window, init);
 const pressed = (name: string) => button(name).getAttribute("aria-pressed") === "true";
 
 describe("截图标注：精简工具栏与独立笔刷", () => {
+  it("保存完成而复制出错时，重试复制不再次导出和替换历史图片", async () => {
+    const { drag, calls } = await editor("剪贴板忙");
+    drag([2, 5], [40, 32]);
+    key({ key: "Enter", ctrlKey: true });
+    expect(await screen.findByText(/已保存，复制未完成/)).toBeTruthy();
+    key({ key: "c", ctrlKey: true });
+    await waitFor(() => expect(calls.filter((call) => call.command === "commit_markup")
+      .map((call) => call.args)).toEqual([new Uint8Array([1, 2, 3]), new Uint8Array()]));
+    expect(calls.some((call) => call.command === "annotate_close")).toBe(false);
+  });
+
+  it("切换截图与关闭都保护未保存内容，确认后只切换一次", async () => {
+    const { drag, calls } = await editor();
+    drag([2, 5], [40, 32]);
+    key({ key: "w", ctrlKey: true });
+    expect(await screen.findByText("放弃未保存的标注？")).toBeTruthy();
+    fireEvent.click(button("取消"));
+    expect(calls.some((call) => call.command === "annotate_close")).toBe(false);
+    await act(async () => { await emit("markup-request", "second"); });
+    expect(await screen.findByText("放弃未保存的标注？")).toBeTruthy();
+    fireEvent.click(button("放弃标注"));
+    await waitFor(() => expect(calls.filter((call) => call.command === "annotate_snapshot")).toEqual([
+      { command: "annotate_snapshot", args: { id: "second", replacing: 1 } },
+    ]));
+  });
+
   it("只保留选择、画笔、荧光笔、马赛克、裁剪 5 项工具，默认画笔，数字键 1–5 与字母切换", async () => {
     const { context, drag, strokeStyles } = await editor();
     const order = ["选择", "画笔", "荧光笔", "马赛克", "裁剪"];
