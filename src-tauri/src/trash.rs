@@ -171,6 +171,25 @@ pub(crate) fn discard(root: &Path, entry: &TrashEntry) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn rollback_archive(
+    root: &Path,
+    archived: Vec<(PathBuf, TrashEntry)>,
+    error: String,
+) -> String {
+    let mut recovery = None;
+    for (destination, entry) in archived {
+        if let Err(error) =
+            copy_out(root, &entry, &destination).and_then(|()| discard(root, &entry))
+        {
+            recovery = Some(error);
+        }
+    }
+    match recovery {
+        Some(recovery) => format!("原图仍可从回收站恢复：{error}；{recovery}"),
+        None => error,
+    }
+}
+
 pub(crate) fn read_thumbnail(state: &AppState, id: &str) -> Result<Vec<u8>, String> {
     let (thumb_path, raw_bytes) = {
         let _guard = state.trash_lock.lock();
