@@ -12,6 +12,10 @@ import { actionAvailable } from "../lib/capabilities";
 
 const ACTION_LABELS: Record<ShortcutAction, { name: string }> = {
   snapshot: { name: "窗口截图" },
+  region: { name: "区域截图" },
+  markup: { name: "标注最近截图" },
+  pin: { name: "贴出最近截图" },
+  pins: { name: "隐藏或显示贴图" },
   fullscreen: { name: "全屏截图" },
   scrolling: { name: "长截图" },
   record: { name: "录屏" },
@@ -22,7 +26,7 @@ const ACTION_LABELS: Record<ShortcutAction, { name: string }> = {
 
 /** 两组：截图录制一组，Prompt 一组。没列进来的动作（老设置里多出来的）放到第一组末尾 */
 const GROUPS: Array<{ title: string; actions: ShortcutAction[] }> = [
-  { title: "截图与录制", actions: ["snapshot", "fullscreen", "scrolling", "record"] },
+  { title: "截图与录制", actions: ["snapshot", "region", "fullscreen", "scrolling", "record", "markup", "pin", "pins"] },
   { title: "Prompt", actions: ["polish", "prompts", "palette"] },
 ];
 

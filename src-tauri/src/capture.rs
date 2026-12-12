@@ -441,6 +441,7 @@ pub(crate) async fn commit_markup(
         .into_rgba8();
         if save && changed {
             let edited = snapshots::replace_snapshot(state, &session.source, &image)?;
+            overlay::dismiss_pin(app, &session.source.record.id);
             session.source.record = edited;
             let _ = app.emit("snapshots-changed", ());
         }
@@ -487,7 +488,14 @@ pub(crate) fn capture_fullscreen_image(
 ) -> Result<(RgbaImage, String, Option<String>), String> {
     #[cfg(target_os = "macos")]
     os::require_screen_capture_access()?;
-    let monitor = primary_monitor()?;
+    capture_monitor_image(primary_monitor()?, include_cursor, trace)
+}
+
+pub(crate) fn capture_monitor_image(
+    monitor: Monitor,
+    include_cursor: bool,
+    trace: &CaptureTrace,
+) -> Result<(RgbaImage, String, Option<String>), String> {
     let name = monitor
         .name()
         .unwrap_or_else(|_| ui_text("全屏", "Full Screen").into());

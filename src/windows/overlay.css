@@ -1,0 +1,13 @@
+.region-view,.pin-view { position:fixed; inset:0; overflow:hidden; user-select:none; touch-action:none }
+.region-view { cursor:crosshair; background:#111 }
+.region-view img,.pin-view img { width:100%; height:100%; display:block; -webkit-user-drag:none }
+.region-view img,.region-view div { pointer-events:none }
+.region-dim { position:absolute; inset:0; background:rgb(0 0 0 / 29%) }
+.region-outline { position:absolute; box-shadow:0 0 0 1px white,0 0 0 200vmax rgb(0 0 0 / 42%) }
+.region-size,.region-guide,.pin-controls { position:absolute; color:white; background:rgb(26 26 28 / 86%); padding:5px 10px; border-radius:7px; font-size:12px; font-variant-numeric:tabular-nums }
+.region-guide { left:50%; transform:translateX(-50%); bottom:40px; padding:8px 14px }
+.pin-controls { top:5px; right:5px; padding:2px; display:flex; opacity:0; transition:opacity var(--t-fade) }
+.pin-view:hover .pin-controls,.pin-controls:focus-within { opacity:1 }
+.pin-controls button { display:grid; place-items:center; height:24px; width:24px; border:0; color:white; background:transparent; border-radius:5px }
+.pin-controls button:hover { background:rgb(255 255 255 / 20%) }
+.pin-controls svg { width:14px; height:14px }

@@ -39,6 +39,10 @@ pub(crate) fn recording_uses_system_picker() -> bool {
 }
 
 /// X11 / XWayland 有 `$DISPLAY` 时才能枚举其他应用的窗口；纯 Wayland 下不可用。
+pub(crate) fn region_available() -> bool {
+    !session::is_wayland_session() && session::x11_display().is_some()
+}
+
 pub(crate) fn can_enumerate_windows() -> bool {
     session::x11_display().is_some()
 }
@@ -46,6 +50,10 @@ pub(crate) fn can_enumerate_windows() -> bool {
 /// 本平台支持的全局快捷键动作，顺序即设置页的显示顺序（滚动长截图只有 Linux/X11 有）
 pub(crate) const SHORTCUT_ACTIONS: &[&str] = &[
     "snapshot",
+    "region",
+    "markup",
+    "pin",
+    "pins",
     "fullscreen",
     "scrolling",
     "record",
@@ -145,6 +153,9 @@ pub(crate) fn capabilities() -> PlatformCapabilities {
         autostart: CapabilityStatus::probe(autostart::autostart_capability()),
         scrolling: Some(scrolling),
         include_cursor: CapabilityStatus::yes(),
+        region: CapabilityStatus {
+            available: region_available(),
+        },
         clipboard_history: if clipboard::supported() {
             CapabilityStatus::yes()
         } else {
