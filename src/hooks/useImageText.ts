@@ -17,11 +17,13 @@ export function useImageText(query: string, enabled: boolean) {
       window.clearTimeout(timer);
       const mine = ++revision;
       timer = window.setTimeout(() => {
-        void searchImageText(query).then((ids) => {
-          if (alive && revision === mine) setResult({query, ids: new Set(ids)});
-        }).catch((error) => {
-          if (alive && revision === mine) notify(errorText(error), "error");
-        });
+        void searchImageText(query)
+          .then((ids) => {
+            if (alive && revision === mine) setResult({ query, ids: new Set(ids) });
+          })
+          .catch((error) => {
+            if (alive && revision === mine) notify(errorText(error), "error");
+          });
       }, 180);
     };
     schedule();

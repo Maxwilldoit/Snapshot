@@ -7,6 +7,25 @@ async function preview() {
   return import("./backend");
 }
 
+it("清空润色历史不会删除 Prompt 库的收藏", async () => {
+  const original = window.location.href;
+  try {
+    window.history.replaceState(null, "", "?demo");
+    const backend = await preview();
+    const saved = await backend.listSavedPrompts();
+    const history = await backend.listPromptHistory();
+    expect(saved.length).toBeGreaterThan(0);
+    expect(history.length).toBeGreaterThan(0);
+    await backend.deletePromptHistory([history[0].id]);
+    expect(await backend.listPromptHistory()).toEqual(history.slice(1));
+    await backend.deletePromptHistory(history.slice(1).map((entry) => entry.id));
+    expect(await backend.listPromptHistory()).toEqual([]);
+    expect(await backend.listSavedPrompts()).toEqual(saved);
+  } finally {
+    window.history.replaceState(null, "", original);
+  }
+});
+
 describe("素材库浏览器演示", () => {
   it("返回明确标注的本地演示图与完整目录信息，导入可选中且媒体地址可显示", async () => {
     vi.useFakeTimers();

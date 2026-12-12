@@ -1,7 +1,7 @@
 use super::*;
 use crate::capture_timing::CaptureTrace;
 
-/// 把 RGBA 位图编码成 PNG 字节（标注窗口、应用图标用）。
+/// 把 RGBA 位图编码成 PNG 字节（剪贴板、应用图标用）。
 pub(crate) fn encode_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     image
@@ -258,7 +258,6 @@ pub(crate) fn finalize_capture(
 
 pub(crate) struct AnnotateSession {
     id: u64,
-
     source: snapshots::SnapshotSource,
 }
 
@@ -407,7 +406,7 @@ fn active_session(session: &Option<AnnotateSession>, id: u64) -> Result<&Annotat
 pub(crate) async fn commit_markup(
     app: AppHandle,
     request: tauri::ipc::Request<'_>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok());
     let id = header("x-session")
         .and_then(|v| v.parse().ok())
@@ -428,7 +427,7 @@ pub(crate) async fn commit_markup(
         let session = current.as_mut().unwrap();
         let changed = !data.is_empty();
         if !changed && !copy {
-            return Ok(());
+            return Ok(None);
         }
         let image = if changed {
             image::load_from_memory(&data)
@@ -448,13 +447,18 @@ pub(crate) async fn commit_markup(
             let _ = app.emit("snapshots-changed", ());
         }
         if copy {
-            if save || !changed {
-                clipboard_history::copy_snapshot_to_clipboard(&image)?;
+            let result = if save || !changed {
+                clipboard_history::copy_snapshot_to_clipboard(&image)
             } else {
-                clipboard::copy_image(&image)?;
+                clipboard::copy_image(&image)
+            };
+            if save && changed {
+                // A retry must operate on the edited record, not archive it a second time.
+                return Ok(result.err());
             }
+            result?;
         }
-        Ok(())
+        Ok(None)
     })
     .await
 }
@@ -466,6 +470,7 @@ pub(crate) fn annotate_close(app: AppHandle, state: State<'_, AppState>, session
         return;
     }
     *current = None;
+    drop(current);
     if let Some(window) = app.get_webview_window("annotate") {
         let _ = window.hide();
     }
