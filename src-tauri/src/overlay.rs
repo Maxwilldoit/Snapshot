@@ -96,16 +96,21 @@ fn place(
         window.set_size(size.to_logical::<f64>(scale))?;
         window.set_position(position.to_logical::<f64>(scale))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
         let _ = display;
-        #[cfg(target_os = "linux")]
+        os::set_window_bounds(window, position.x, position.y, size.width, size.height)
+            .map_err(std::io::Error::other)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let logical_size = size.to_logical::<f64>(display.scale_factor());
         if !os::region_available() {
             // Wayland owns placement. The compositor can still support manual drag.
-            return window.set_size(size);
+            return window.set_size(logical_size);
         }
         window.set_position(position)?;
-        window.set_size(size)
+        window.set_size(logical_size)
     }
 }
 

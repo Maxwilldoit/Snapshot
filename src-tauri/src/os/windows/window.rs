@@ -9,7 +9,10 @@ use windows_sys::Win32::{
     Foundation::HWND,
     Graphics::Dwm::DwmFlush,
     Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn},
-    UI::WindowsAndMessaging::{IsIconic, IsWindowVisible, ShowWindow, SW_RESTORE},
+    UI::WindowsAndMessaging::{
+        IsIconic, IsWindowVisible, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
+        SWP_NOZORDER, SW_RESTORE,
+    },
 };
 
 /// xcap 在 Windows 上的窗口 id 就是 HWND。
@@ -84,6 +87,51 @@ pub(crate) fn set_window_region(
         // SetWindowRgn 成功时由系统接管区域；失败时仍由调用方释放。
         unsafe { DeleteObject(region) };
         return Err("设置桌宠点击区域失败".into());
+    }
+    Ok(())
+}
+
+/// 原子更新无边框窗口的物理位置与物理尺寸。
+/// 若跨混合 DPI 显示器移动在 `SetWindowPos` 内同步触发了 `WM_DPICHANGED`，
+/// Tao 会按新旧 DPI 比例再次缩放窗口；此时窗口已切到目标显示器 DPI，
+/// 立即补一次目标物理矩形即可消除缩放偏差，而同屏/同 DPI 切换仍只调用一次 `SetWindowPos`。
+pub(crate) fn set_window_bounds(
+    window: &tauri::WebviewWindow,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
+    let handle = window.hwnd().map_err(|error| error.to_string())?.0;
+    let width = width.clamp(1, i32::MAX as u32);
+    let height = height.clamp(1, i32::MAX as u32);
+    let flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER;
+    let scale_before = window.scale_factor().ok();
+    let apply = || unsafe {
+        SetWindowPos(
+            handle,
+            std::ptr::null_mut(),
+            x,
+            y,
+            width as i32,
+            height as i32,
+            flags,
+        )
+    };
+    if apply() == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let rescaled = window.scale_factor().ok() != scale_before
+        || window
+            .outer_size()
+            .ok()
+            .is_some_and(|size| size.width != width || size.height != height)
+        || window
+            .outer_position()
+            .ok()
+            .is_some_and(|pos| pos.x != x || pos.y != y);
+    if rescaled && apply() == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
     }
     Ok(())
 }

@@ -300,15 +300,12 @@ pub(crate) fn open_annotate_window(
             source,
         });
     }
-    let monitor = window
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| window.primary_monitor().ok().flatten());
+    let monitor = annotate_target_monitor(app, &window, replacing.is_some());
     let scale = monitor
         .as_ref()
         .map(|monitor| monitor.scale_factor())
-        .unwrap_or_else(|| window.scale_factor().unwrap_or(1.0));
+        .unwrap_or_else(|| window.scale_factor().unwrap_or(1.0))
+        .max(0.1);
     let work_area = monitor.as_ref().map(|monitor| monitor.work_area().size);
     let (width, height) = annotate_window_logical_size(
         width_px,
@@ -319,25 +316,94 @@ pub(crate) fn open_annotate_window(
     );
     let _ = window.unminimize();
     let _ = window.unmaximize();
-    let _ = window.set_size(LogicalSize::new(width, height));
     if let Some(monitor) = monitor {
         let area = monitor.work_area();
-        let x = area.position.x as f64 + (area.size.width as f64 - width * scale) / 2.0;
-        let y = area.position.y as f64 + (area.size.height as f64 - height * scale) / 2.0;
+        let x = (area.position.x as f64 + (area.size.width as f64 - width * scale) / 2.0)
+            .max(area.position.x as f64);
+        let y = (area.position.y as f64 + (area.size.height as f64 - height * scale) / 2.0)
+            .max(area.position.y as f64);
         #[cfg(target_os = "macos")]
-        let _ = window.set_position(tauri::LogicalPosition::new(
-            (x / scale).round(),
-            (y / scale).round(),
-        ));
-        #[cfg(not(target_os = "macos"))]
-        let _ = window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+        {
+            // AppKit NSWindow 以左下角为 frame 原点：先定逻辑尺寸再设定顶左逻辑坐标，
+            // 否则后调 set_size 会保持底边不动而导致顶边竖直偏移。
+            let _ = window.set_size(LogicalSize::new(width, height));
+            let _ = window.set_position(tauri::LogicalPosition::new(
+                (x / scale).round(),
+                (y / scale).round(),
+            ));
+        }
+        #[cfg(target_os = "windows")]
+        {
+            // Win32 PerMonitorV2 下 LogicalSize、窗口边框与 minWidth/minHeight 均按当前所在屏 DPI 换算：
+            // 先把窗口移入目标屏并收敛到目标物理尺寸完成 WM_DPICHANGED 切换，再按目标屏 DPI 精确设定客户区逻辑尺寸与位置。
+            let pos = PhysicalPosition::new(x.round() as i32, y.round() as i32);
+            let _ = window.set_position(pos);
+            let _ = window.set_size(PhysicalSize::new(
+                (width * scale).round().max(1.0) as u32,
+                (height * scale).round().max(1.0) as u32,
+            ));
+            let _ = window.set_size(LogicalSize::new(width, height));
+            let _ = window.set_position(pos);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let _ = window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+            let _ = window.set_size(LogicalSize::new(width, height));
+        }
     } else {
+        let _ = window.set_size(LogicalSize::new(width, height));
         let _ = window.center();
     }
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())?;
     let _ = app.emit("annotate-ready", json!({ "title": title }));
     Ok(())
+}
+
+fn cursor_monitor(app: &AppHandle, window: &tauri::WebviewWindow) -> Option<tauri::Monitor> {
+    #[cfg(target_os = "macos")]
+    let point = os::cursor_position()?;
+    #[cfg(not(target_os = "macos"))]
+    let point = app.cursor_position().ok().map(|p| (p.x, p.y))?;
+
+    let monitors = window.available_monitors().unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    let rects: Vec<(f64, f64, f64, f64)> = monitors
+        .iter()
+        .map(|m| {
+            let scale = m.scale_factor().max(0.1);
+            let pos = m.position().to_logical::<f64>(scale);
+            let size = m.size().to_logical::<f64>(scale);
+            (pos.x, pos.y, size.width, size.height)
+        })
+        .collect();
+    #[cfg(not(target_os = "macos"))]
+    let rects: Vec<(f64, f64, f64, f64)> = monitors
+        .iter()
+        .map(actions::physical_monitor_rect)
+        .collect();
+    actions::nearest_monitor_index(&rects, point.0, point.1)
+        .and_then(|index| monitors.into_iter().nth(index))
+        .or_else(|| app.monitor_from_point(point.0, point.1).ok().flatten())
+}
+
+fn annotate_target_monitor(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    keep_current: bool,
+) -> Option<tauri::Monitor> {
+    if keep_current {
+        window
+            .current_monitor()
+            .ok()
+            .flatten()
+            .or_else(|| cursor_monitor(app, window))
+            .or_else(|| window.primary_monitor().ok().flatten())
+    } else {
+        cursor_monitor(app, window)
+            .or_else(|| window.current_monitor().ok().flatten())
+            .or_else(|| window.primary_monitor().ok().flatten())
+    }
 }
 
 /// 截图尺寸是物理像素，窗口尺寸是逻辑像素。按 DPI 换算后再限制到工作区，
