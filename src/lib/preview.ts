@@ -253,6 +253,7 @@ const capabilities: PlatformCapabilities = {
   autostart: { available: true },
   ...(previewOs === "linux" ? { scrolling: { available: true } } : {}),
   includeCursor: { available: true },
+  textRecognition: { available: true },
   region: { available: true },
   clipboardHistory: { available: true },
 };
@@ -418,6 +419,10 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       if (record) { record.favorite = args.favorite; record.pinned = args.pinned; }
       return;
     }
+    case "copy_image_text": return;
+    case "search_image_text": return snapshots.filter((item) =>
+      (item.appName + " " + item.width + " × " + item.height).toLowerCase().includes(String(args.query).toLowerCase())
+    ).map((item) => item.id);
     case "history_storage": return {trash:trashEntries.reduce((sum, item) => sum + item.record.sizeBytes, 0), thumbnails: 0, ocr: 0};
     case "clear_thumbnails": return;
     case "list_snapshots":

@@ -1,4 +1,11 @@
 export const historyEnglish: Record<string, string> = {
+  "搜索截图中的文字": "Search text in screenshots",
+  "仅在本机识别已有及新增截图，关闭后清除文字索引。": "Index existing and new screenshots locally. Turning this off clears the text index.",
+  "正在本机建立文字索引": "Indexing screenshots on this device",
+  "文字索引已清除": "Text index cleared",
+  "搜索应用、日期或图中文字": "Search apps, dates or image text",
+  "提取并复制文字": "Copy Text from Image",
+  "识别文字已复制": "Text copied from image",
   "筛选与排序": "Filter and sort",
   "返回筛选": "Back to filters",
   "仅截图": "Screenshots only",

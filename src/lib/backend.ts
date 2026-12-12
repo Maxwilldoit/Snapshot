@@ -121,6 +121,9 @@ export const openRecordingLocation = (id: string) => invoke<void>("open_recordin
 
 export const setMediaFlags = (kind: "snapshot" | "recording", id: string, favorite: boolean, pinned: boolean) =>
   invoke<void>("set_media_flags", { kind, id, favorite, pinned });
+export const copyImageText = (id: string) => invoke<void>("copy_image_text", { id });
+export const searchImageText = (query: string) => invoke<string[]>("search_image_text", { query });
+export const onTextIndexChanged = (callback: () => void) => listen("text-index-changed", () => callback());
 export const historyStorage = () => invoke<{ trash: number; thumbnails: number; ocr: number }>("history_storage");
 export const clearThumbnails = () => invoke<void>("clear_thumbnails");
 export const pinSnapshot = (id: string) => invoke<void>("pin_snapshot", { id });
