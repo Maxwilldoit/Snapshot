@@ -92,6 +92,7 @@ export const backendErrorEnglish: Record<string, string> = {
   "模型接口没有返回可识别的列表": "The server didn’t return a model list. Check the base URL.",
   "模型接口返回了空列表": "The server returned no models.",
   "无法确定录制保存目录": "Couldn’t find a folder for recordings. Choose one in Settings.",
+  "请等本次录像保存完毕后再更改保存位置": "Wait until the recording is saved before changing the folder.",
   "录制组件没有正常结束": "The recorder stopped unexpectedly.",
   "录制没有收到任何视频帧，未生成文件": "Nothing was recorded, so no file was saved.",
   "录制没有生成有效文件": "The recording couldn’t be saved.",

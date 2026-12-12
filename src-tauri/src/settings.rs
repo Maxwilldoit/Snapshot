@@ -399,10 +399,22 @@ pub(crate) fn apply_preferences_patch(
     state: &AppState,
     prefs: PreferencesPatch,
 ) -> Result<Settings, String> {
+    // 两次都在设置锁内校验，避免用户选目录或系统写启动项期间恰好开始录制。
+    let patched = |current: &Settings| -> Result<Settings, String> {
+        let mut next = current.clone();
+        apply_patch_fields(&mut next, &prefs)?;
+        if prefs.save_dir.is_some() || prefs.recording_dir.is_some() {
+            state.recorder.lock().validate_directory_change(
+                current,
+                &next,
+                state.recordings_dir.as_deref(),
+            )?;
+        }
+        Ok(next)
+    };
     let (previous_autostart, next_autostart, autostart_changed) = {
         let current = state.settings.lock();
-        let mut preview = current.clone();
-        apply_patch_fields(&mut preview, &prefs)?;
+        let preview = patched(&current)?;
         let changed =
             prefs.launch_on_boot.is_some() && preview.launch_on_boot != current.launch_on_boot;
         (current.launch_on_boot, preview.launch_on_boot, changed)
@@ -415,18 +427,22 @@ pub(crate) fn apply_preferences_patch(
 
     let committed = {
         let mut settings = state.settings.lock();
-        let mut next = settings.clone();
-        if let Err(error) = apply_patch_fields(&mut next, &prefs)
-            .and_then(|()| persist_settings(&state.settings_path, &next))
-        {
-            drop(settings);
-            if autostart_changed {
-                let _ = os::apply_autostart(previous_autostart);
+        match patched(&settings).and_then(|next| {
+            persist_settings(&state.settings_path, &next)?;
+            Ok(next)
+        }) {
+            Ok(next) => {
+                *settings = next.clone();
+                next
             }
-            return Err(error);
+            Err(error) => {
+                drop(settings);
+                if autostart_changed {
+                    let _ = os::apply_autostart(previous_autostart);
+                }
+                return Err(error);
+            }
         }
-        *settings = next.clone();
-        next
     };
 
     if prefs.launch_on_boot.is_some() {
@@ -437,7 +453,9 @@ pub(crate) fn apply_preferences_patch(
     if prefs.save_dir.is_some() {
         let _ = app.emit("snapshots-changed", ());
     }
-    if prefs.save_dir.is_some() || prefs.recording_dir.is_some() {
+    if prefs.recording_dir.is_some()
+        || (prefs.save_dir.is_some() && committed.recording_dir.trim().is_empty())
+    {
         let _ = app.emit("recordings-changed", ());
     }
     emit_settings(app, &committed);

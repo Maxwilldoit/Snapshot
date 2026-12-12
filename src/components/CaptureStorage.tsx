@@ -8,54 +8,88 @@ import { errorText, useApp } from "../app/context";
 import { useI18n } from "../lib/i18n";
 import { usePreferences } from "../hooks/usePreferences";
 
-/** 快照、录像的保存位置：读一次实际路径，设置里的目录变了再读 */
-function useStoragePaths() {
-  const { settings } = useApp();
-  const [snapshotPath, setSnapshotPath] = useState("");
-  const [recordingPath, setRecordingPath] = useState("");
-  useEffect(() => {
-    let alive = true;
-    void Promise.allSettled([getSnapshotDir(), getRecordingDir()]).then(([snapshot, recording]) => {
-      if (!alive) return;
-      if (snapshot.status === "fulfilled" && typeof snapshot.value === "string") setSnapshotPath(snapshot.value);
-      if (recording.status === "fulfilled" && typeof recording.value === "string") setRecordingPath(recording.value);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [settings.saveDir, settings.recordingDir]);
-  return { snapshotPath, setSnapshotPath, recordingPath, setRecordingPath };
-}
-
-function useStorageActions() {
-  const { notify } = useApp();
+function StoragePathRow({ field }: { field: "saveDir" | "recordingDir" }) {
+  const { settings, recording, notify } = useApp();
   const { t } = useI18n();
   const update = usePreferences();
-  async function pickDir(key: "saveDir" | "recordingDir") {
-    try {
-      const selected = await open({ directory: true, multiple: false });
-      if (typeof selected === "string") await update({ [key]: selected }, key === "saveDir" ? t("快照保存位置已更改") : t("录像保存位置已更改"));
-    } catch {
-      notify(t("当前环境不支持选择目录"), "error");
-    }
-  }
-  return { update, pickDir };
-}
+  const snapshot = field === "saveDir";
+  const [path, setPath] = useState<string | null>(null);
+  const recordingDir = settings.recordingDir.trim();
+  const affectsRecording = !snapshot || !recordingDir;
+  const locked = affectsRecording && (recording.active || !!recording.transitioning);
+  const reason = locked ? t("录像保存完毕后可更改位置") : undefined;
 
-/** 截图怎么存：图片格式、存到哪个文件夹。放在「截图与录制」左栏 */
-export function SnapshotStorageRows() {
-  const { settings, caps, notify } = useApp();
-  const { t } = useI18n();
-  const { snapshotPath, setSnapshotPath } = useStoragePaths();
-  const { update, pickDir } = useStorageActions();
+  // 只在本行依赖的目录发生变化时读取实际路径。录制状态变化无需重新请求。
+  const explicit = snapshot ? "" : recordingDir;
+  const inherited = explicit ? "" : settings.saveDir;
+  useEffect(() => {
+    let alive = true;
+    setPath(null);
+    const read = snapshot ? getSnapshotDir : getRecordingDir;
+    void read().then((value) => {
+      if (alive) setPath(value || "");
+    }).catch(() => {
+      if (alive) setPath("");
+    });
+    return () => { alive = false; };
+  }, [snapshot, explicit, inherited]);
 
-  async function openSnapshotFolder() {
+  async function openFolder() {
     try {
-      setSnapshotPath(await openSnapshotsDir());
+      setPath(await (snapshot ? openSnapshotsDir() : openRecordingsDir()));
     } catch (error) {
       notify(errorText(error), "error");
     }
   }
+
+  async function pickDir() {
+    try {
+      const selected = await open({ directory: true, multiple: false });
+      if (typeof selected === "string") {
+        await update({ [field]: selected }, snapshot ? t("快照保存位置已更改") : t("录像保存位置已更改"));
+      }
+    } catch {
+      notify(t("当前环境不支持选择目录"), "error");
+    }
+  }
+
+  const location = path ?? t("正在读取路径");
+  const label = location
+    ? snapshot ? t("打开快照文件夹：{path}", { path: location }) : t("打开录像文件夹：{path}", { path: location })
+    : snapshot ? t("打开快照文件夹") : t("打开录像文件夹");
+  return (
+    <div className="row storage-path-row">
+      <span className="row-label">{snapshot ? t("保存快照到") : t("保存录像到")}</span>
+      <span className="row-links">
+        <button
+          type="button"
+          className="storage-path mono small"
+          title={path || undefined}
+          aria-label={label}
+          onClick={() => void openFolder()}
+        >
+          {path === null ? t("正在读取路径…") : path ? middleTruncatePath(path, 30) : t("打开文件夹")}
+        </button>
+        <button type="button" className="link" disabled={locked} title={reason} aria-description={reason}
+          onClick={() => void pickDir()}>
+          {t("更改")}
+        </button>
+        {settings[field] && (
+          <button type="button" className="link" disabled={locked} title={reason} aria-description={reason}
+            onClick={() => void update({ [field]: "" }, snapshot ? t("已恢复默认快照位置") : t("已恢复默认录像位置"))}>
+            {t("恢复默认")}
+          </button>
+        )}
+      </span>
+    </div>
+  );
+}
+
+/** 截图怎么存：图片格式、存到哪个文件夹。放在「截图与录制」左栏 */
+export function SnapshotStorageRows() {
+  const { settings, caps } = useApp();
+  const { t } = useI18n();
+  const update = usePreferences();
 
   return (
     <>
@@ -81,47 +115,21 @@ export function SnapshotStorageRows() {
             onChange={(indexText) => void update({indexText}, indexText ? t("正在本机建立文字索引") : t("文字索引已清除"))} />
         </div>
       )}
-      <div className="row storage-path-row">
-        <span className="row-label">{t("保存快照到")}</span>
-        <span className="row-links">
-          <button
-            type="button"
-            className="storage-path mono small"
-            title={snapshotPath || undefined}
-            aria-label={t("打开快照文件夹：{path}", { path: snapshotPath || t("正在读取路径") })}
-            onClick={() => void openSnapshotFolder()}
-          >
-            {snapshotPath ? middleTruncatePath(snapshotPath, 30) : t("正在读取路径…")}
-          </button>
-          <button type="button" className="link" onClick={() => void pickDir("saveDir")}>{t("更改")}</button>
-          {settings.saveDir && (
-            <button type="button" className="link" onClick={() => void update({ saveDir: "" }, t("已恢复默认快照位置"))}>{t("恢复默认")}</button>
-          )}
-        </span>
-      </div>
+      <StoragePathRow field="saveDir" />
     </>
   );
 }
 
 /** 录像存到哪、录不录声音。放在「截图与录制」右栏 */
 export function RecordingPanel() {
-  const { settings, caps, notify } = useApp();
+  const { settings, caps } = useApp();
   const { t } = useI18n();
-  const { recordingPath, setRecordingPath } = useStoragePaths();
-  const { update, pickDir } = useStorageActions();
+  const update = usePreferences();
   // Hide unavailable inputs without clearing preferences saved on another system.
   const audioToggles = [
     { key: "recordSystemAudio" as const, label: t("同时录系统声音"), available: !caps || caps.recordingSystemAudio.available },
     { key: "recordMicrophone" as const, label: t("同时录麦克风"), available: !caps || caps.recordingMicrophone.available },
   ].filter((toggle) => toggle.available);
-
-  async function openRecordingFolder() {
-    try {
-      setRecordingPath(await openRecordingsDir());
-    } catch (error) {
-      notify(errorText(error), "error");
-    }
-  }
 
   if (caps && !caps.recording.available) return null;
 
@@ -129,24 +137,7 @@ export function RecordingPanel() {
     <section className="panel panel-storage">
       <h2 className="panel-title">{t("录制")}</h2>
       <div className="rows">
-        <div className="row storage-path-row">
-          <span className="row-label">{t("保存录像到")}</span>
-          <span className="row-links">
-            <button
-              type="button"
-              className="storage-path mono small"
-              title={recordingPath || undefined}
-              aria-label={t("打开录像文件夹：{path}", { path: recordingPath || t("正在读取路径") })}
-              onClick={() => void openRecordingFolder()}
-            >
-              {recordingPath ? middleTruncatePath(recordingPath, 30) : t("正在读取路径…")}
-            </button>
-            <button type="button" className="link" onClick={() => void pickDir("recordingDir")}>{t("更改")}</button>
-            {settings.recordingDir && (
-              <button type="button" className="link" onClick={() => void update({ recordingDir: "" }, t("已恢复默认录像位置"))}>{t("恢复默认")}</button>
-            )}
-          </span>
-        </div>
+        <StoragePathRow field="recordingDir" />
         {audioToggles.map((toggle) => (
           <div className="row" key={toggle.key}>
             <label className="row-label" htmlFor={`pref-${toggle.key}`}>{toggle.label}</label>

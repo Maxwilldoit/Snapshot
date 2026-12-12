@@ -37,6 +37,8 @@ struct Active {
 #[derive(Default)]
 pub(crate) struct Recorder {
     active: Option<Active>,
+    /// 系统选窗、启动和落盘时，active 暂时为空，但本次录像已占用保存位置。
+    transitioning: bool,
     /// 上一次录制异常结束的原因，在下一次状态查询里带给界面
     last_message: Option<String>,
     /// 应用已进入退出流程：拒绝在退出后登记新启动的录制会话
@@ -52,9 +54,25 @@ impl Recorder {
         self.active.is_some()
     }
 
+    pub(crate) fn validate_directory_change(
+        &self,
+        current: &settings::Settings,
+        next: &settings::Settings,
+        default_dir: Option<&Path>,
+    ) -> Result<(), String> {
+        if (self.is_active() || self.transitioning || self.quitting)
+            && resolve_recording_dir(current, default_dir)
+                != resolve_recording_dir(next, default_dir)
+        {
+            return Err("请等本次录像保存完毕后再更改保存位置".into());
+        }
+        Ok(())
+    }
+
     fn status(&self, message: Option<String>) -> RecordingStatus {
         RecordingStatus {
             active: self.active.is_some(),
+            transitioning: self.transitioning,
             target: self.active.as_ref().map(|active| active.target.clone()),
             started_at: self.active.as_ref().map(|active| active.started_at),
             message: message.or_else(|| self.last_message.clone()),
@@ -188,6 +206,8 @@ fn validate_recording_output(path: &Path) -> Result<(), String> {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecordingStatus {
     pub(crate) active: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) transitioning: bool,
     pub(crate) target: Option<String>,
     pub(crate) started_at: Option<u64>,
     /// 启动时的 UI 提示（如 Linux portal 需重新选窗）；停止时为 None。
@@ -255,11 +275,10 @@ fn list_tracked_window(app: &AppHandle, id: u32) -> Result<tracker::TrackedWindo
     }
 }
 
-/// 录制产物目录：优先 recording_dir，其次沿用截图的 save_dir，都没填就落到默认录制目录
-/// （正式版为「下载」，开发态隔离到应用开发数据目录，避免测试录屏混入正式版历史）。
+/// 独立录像目录优先，否则使用截图目录下的 Recordings，最后使用本次启动的默认目录。
 fn resolve_recording_dir(
-    state: &AppState,
     settings: &settings::Settings,
+    default_dir: Option<&Path>,
 ) -> Result<PathBuf, String> {
     if !settings.recording_dir.trim().is_empty() {
         return Ok(PathBuf::from(snapshots::expand_user_path(
@@ -271,9 +290,8 @@ fn resolve_recording_dir(
             PathBuf::from(snapshots::expand_user_path(settings.save_dir.trim())).join("Recordings"),
         );
     }
-    state
-        .recordings_dir
-        .clone()
+    default_dir
+        .map(Path::to_owned)
         .ok_or_else(|| "无法确定录制保存目录".to_string())
 }
 
@@ -295,7 +313,7 @@ pub(crate) fn default_recording_dir() -> Option<PathBuf> {
 /// 在系统文件管理器里打开录制目录。目录可能还没建过，先建出来再打开。
 #[tauri::command]
 pub(crate) fn open_recordings_dir(state: State<'_, AppState>) -> Result<String, String> {
-    let path = resolve_recording_dir(&state, &state.settings.lock())?;
+    let path = resolve_recording_dir(&state.settings.lock(), state.recordings_dir.as_deref())?;
     fs::create_dir_all(&path).map_err(|error| format!("无法创建录制目录：{error}"))?;
     os::open_folder(&path)?;
     Ok(path.to_string_lossy().to_string())
@@ -303,9 +321,11 @@ pub(crate) fn open_recordings_dir(state: State<'_, AppState>) -> Result<String, 
 
 #[tauri::command]
 pub(crate) fn get_recording_dir(state: State<'_, AppState>) -> Result<String, String> {
-    Ok(resolve_recording_dir(&state, &state.settings.lock())?
-        .to_string_lossy()
-        .to_string())
+    Ok(
+        resolve_recording_dir(&state.settings.lock(), state.recordings_dir.as_deref())?
+            .to_string_lossy()
+            .to_string(),
+    )
 }
 
 #[tauri::command]
@@ -351,7 +371,7 @@ fn change_recording(
 ) -> Result<RecordingStatus, String> {
     let _op_guard = RECORDING_OP_LOCK.lock();
     let finalize_guard = RECORDING_FINALIZE_LOCK.lock();
-    let active_to_stop = {
+    let (active_to_stop, transition) = {
         let mut recorder = state.recorder.lock();
         if recorder.quitting {
             return Ok(recorder.status(None));
@@ -370,14 +390,18 @@ fn change_recording(
         if recorder.active.as_ref().map(|a| a.started_at) != expected {
             return Ok(recorder.status(None));
         }
-        recorder.active.take()
+        recorder.transitioning = true;
+        (recorder.active.take(), recorder.status(None))
     };
+    // 主窗口的保存位置控件需要覆盖选窗和收尾。桌宠和快捷菜单仍只接收最终状态。
+    let _ = app.emit_to("main", "recording-changed", transition);
 
     if let Some(active) = active_to_stop {
         let stop_result = finish_recording(state, active);
         let (finished, status) = {
             let mut recorder = state.recorder.lock();
 
+            recorder.transitioning = false;
             let finished = match stop_result {
                 Ok(()) => Some(()),
                 Err(error) => {
@@ -414,6 +438,43 @@ fn change_recording(
     }
     drop(finalize_guard);
 
+    let (active, message) = match prepare_recording(app, state, target_id) {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            let status = {
+                let mut recorder = state.recorder.lock();
+                recorder.transitioning = false;
+                recorder.status(None)
+            };
+            let _ = app.emit_to("main", "recording-changed", status);
+            return Err(error);
+        }
+    };
+    let _finalize_guard = RECORDING_FINALIZE_LOCK.lock();
+    let mut recorder = state.recorder.lock();
+    recorder.transitioning = false;
+    if recorder.quitting {
+        let status = recorder.status(None);
+        drop(recorder);
+        let _ = active.session.stop();
+        let _ = fs::remove_file(&active.output);
+        let _ = fs::remove_dir(active.output.parent().unwrap());
+        return Ok(status);
+    }
+    recorder.last_message = None;
+    recorder.active = Some(active);
+    let status = recorder.status(message);
+    drop(recorder);
+    let _ = app.emit("recording-changed", &status);
+    let _ = app.emit("pet-event", "recording.started");
+    Ok(status)
+}
+
+fn prepare_recording(
+    app: &AppHandle,
+    state: &AppState,
+    target_id: Option<u32>,
+) -> Result<(Active, Option<String>), String> {
     // Wayland 门户录制由系统弹窗挑选窗口或屏幕，不强依赖 X11 的窗口列表或「上一个应用」；
     // 其余后端指定了窗口就录它，没指定回到「上一个应用」。
     let target = if os::recording_uses_system_picker() {
@@ -439,7 +500,7 @@ fn change_recording(
         }
     };
     let settings = state.settings.lock().clone();
-    let output_dir = resolve_recording_dir(state, &settings)?;
+    let output_dir = resolve_recording_dir(&settings, state.recordings_dir.as_deref())?;
     fs::create_dir_all(&output_dir).map_err(|error| error.to_string())?;
     let output = staging_output(&output_dir)?;
 
@@ -458,34 +519,16 @@ fn change_recording(
     let app_id = (target.pid != 0)
         .then(|| os::app_stable_id(target.pid))
         .flatten();
-    let _finalize_guard = RECORDING_FINALIZE_LOCK.lock();
-    let mut orphaned_session = None;
-    let status = {
-        let mut recorder = state.recorder.lock();
-        if recorder.quitting {
-            orphaned_session = Some(session);
-            recorder.status(None)
-        } else {
-            recorder.last_message = None;
-            recorder.active = Some(Active {
-                session,
-                target: target.app_name,
-                app_id,
-                started_at: now_millis(),
-                output: output.clone(),
-            });
-            recorder.status(message)
-        }
-    };
-    if let Some(session) = orphaned_session {
-        let _ = session.stop();
-        let _ = fs::remove_file(&output);
-        let _ = fs::remove_dir(output.parent().unwrap());
-        return Ok(status);
-    }
-    let _ = app.emit("recording-changed", &status);
-    let _ = app.emit("pet-event", "recording.started");
-    Ok(status)
+    Ok((
+        Active {
+            session,
+            target: target.app_name,
+            app_id,
+            started_at: now_millis(),
+            output,
+        },
+        message,
+    ))
 }
 
 /// Managed recordings have a stable ID. Unregistered old timestamp files are read-only.
@@ -669,7 +712,7 @@ impl ActiveRecordingDirs {
     }
 
     fn resolve(state: &AppState) -> Result<Self, String> {
-        let dir = resolve_recording_dir(state, &state.settings.lock())?;
+        let dir = resolve_recording_dir(&state.settings.lock(), state.recordings_dir.as_deref())?;
         let legacy = legacy_dir(state, &dir);
         Ok(Self::new(dir, legacy))
     }
@@ -916,7 +959,7 @@ pub(crate) fn restore_recording(
     if recording_stem(&record.file_name).is_none() {
         return Err("录像路径无效".into());
     }
-    let dir = resolve_recording_dir(state, &state.settings.lock())?;
+    let dir = resolve_recording_dir(&state.settings.lock(), state.recordings_dir.as_deref())?;
     let destination = trash::checked_file(&dir, &record.file_name)?;
     trash::copy_out(&state.trash_dir, entry, &destination)?;
     if let Err(error) = register_then(
@@ -1145,6 +1188,47 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(crate::json_backup_path(&path));
         assert!(super::read_recording_meta(&path).is_empty());
+    }
+
+    #[test]
+    fn starting_and_saving_lock_only_the_effective_recording_directory() {
+        use super::{settings::Settings, Path, Recorder};
+        let default = Some(Path::new("default"));
+        let inherited = Settings {
+            save_dir: "shots".into(),
+            ..Default::default()
+        };
+        let explicit = Settings {
+            recording_dir: "clips".into(),
+            ..inherited.clone()
+        };
+        let mut recorder = Recorder {
+            transitioning: true,
+            ..Default::default()
+        };
+        let status = recorder.status(None);
+        assert!(status.transitioning && !status.active);
+        let check =
+            |from: &Settings, to: &Settings| recorder.validate_directory_change(from, to, default);
+        assert!(check(&inherited, &explicit).is_err());
+        assert!(check(&explicit, &inherited).is_err());
+        assert!(check(&inherited, &Settings::default()).is_err());
+        assert!(check(&Settings::default(), &inherited).is_err());
+        let mut changed = explicit.clone();
+        changed.save_dir.clear();
+        assert!(check(&explicit, &changed).is_ok());
+        changed.recording_dir = "other".into();
+        assert!(check(&explicit, &changed).is_err());
+        changed.recording_dir = "shots/Recordings".into();
+        assert!(check(&inherited, &changed).is_ok());
+        recorder.transitioning = false;
+        assert!(recorder
+            .validate_directory_change(&inherited, &explicit, default)
+            .is_ok());
+        recorder.quitting = true;
+        assert!(recorder
+            .validate_directory_change(&inherited, &explicit, default)
+            .is_err());
     }
 
     #[test]
