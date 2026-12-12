@@ -76,7 +76,7 @@ use xcap::{Monitor, Window};
 struct AppState {
     settings_path: PathBuf,
     snapshots_dir: PathBuf,
-    recordings_dir: Option<PathBuf>,
+    default_recording_dirs: Option<recording::ActiveRecordingDirs>,
     /// 快照缩略图，放在应用数据目录，不往用户选的保存目录里塞东西
     thumbs_dir: PathBuf,
     text_dir: PathBuf,
@@ -302,8 +302,8 @@ pub fn run() {
         .join(&profile_id);
     let snapshots_dir =
         snapshots::default_history_dir_for_mode(&data_dir.join("snapshots"), dev_isolated);
-    let recordings_dir =
-        recording::default_recording_dir_for_mode(&data_dir.join("recordings"), dev_isolated);
+    let default_recording_dirs =
+        recording::default_recording_dirs_for_mode(&data_dir.join("recordings"), dev_isolated);
     let thumbs_dir = data_dir.join("thumbs");
     let pets_dir = data_dir.join("pets");
     let sounds_dir = data_dir.join("sounds");
@@ -330,7 +330,7 @@ pub fn run() {
         .manage(AppState {
             settings_path,
             snapshots_dir,
-            recordings_dir,
+            default_recording_dirs,
             thumbs_dir,
             text_index: Mutex::default(),
             text_dir: data_dir.join("recognized-text"),
