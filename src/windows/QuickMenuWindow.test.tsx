@@ -178,6 +178,19 @@ describe("快捷菜单：截取自身主窗口", () => {
 });
 
 describe("快捷菜单：macOS 屏幕录制授权", () => {
+  it.each(["region", "fullscreen"])("%s 缺少权限时沿用原面板，授权后继续原操作", async (action) => {
+    const { calls, user } = await renderPalette((command) => {
+      if (command === "authorize_screen_capture") return true;
+    });
+    await screen.findByRole("option", { name: "窗口截图" });
+    await act(async () => { await emit("palette-opened", action); });
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(calls.some((call) => call.command === "authorize_screen_capture")).toBe(false);
+    await user.click(screen.getByRole("button", { name: "打开系统设置" }));
+    expect(calls.find((call) => call.command === "run_action")?.payload).toEqual({ action, targetId: null });
+    expect(calls.some((call) => call.command === "list_capturable_windows")).toBe(false);
+  });
+
   const permissionError = {
     kind: "screenCapturePermission",
     message: "需要「屏幕录制」权限才能读取和截取窗口",

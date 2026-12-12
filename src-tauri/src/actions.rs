@@ -524,6 +524,12 @@ async fn perform_with_trace(
     target_id: Option<u32>,
     trace: Option<&CaptureTrace>,
 ) -> Result<String, String> {
+    // Screen-wide actions have no picker of their own. Reuse the usual
+    // permission recovery page and resume exactly the requested action.
+    #[cfg(target_os = "macos")]
+    if matches!(action, "region" | "fullscreen") && os::require_screen_capture_access().is_err() {
+        return show_picker_at_pet(app, action).map(|_| String::new());
+    }
     let state = app.state::<AppState>();
     match action {
         "capture" | "snapshot" => {

@@ -270,21 +270,25 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     }
   }, [active, dismissHoverCold, refresh]);
 
+  const items = useMemo(
+    () => (snapshots === null ? null : mergeTimeline(snapshots, recordings, recordingMeta)),
+    [snapshots, recordings, recordingMeta],
+  );
+
   useEffect(() => {
     if (!pendingPreviewId) {
       pendingHandled.current = null;
       return;
     }
-    if (!active || snapshots === null || pendingHandled.current === pendingPreviewId) return;
+    if (!active || items === null || pendingHandled.current === pendingPreviewId) return;
     pendingHandled.current = pendingPreviewId;
-    const items = mergeTimeline(snapshots, recordings, metaRef.current);
     const item = items.find((item) => item.id === pendingPreviewId);
     if (item) {
       if (item.kind === "snapshot") annotateItem(item);
       else setPreviewId(item.id);
     }
     consumePreviewId();
-  }, [active, pendingPreviewId, snapshots, recordings, consumePreviewId, annotateItem]);
+  }, [active, pendingPreviewId, items, consumePreviewId, annotateItem]);
 
   useEffect(() => {
     if (!fresh.size) return;
@@ -292,10 +296,6 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     return () => window.clearTimeout(timer);
   }, [fresh]);
 
-  const items = useMemo(
-    () => (snapshots === null ? null : mergeTimeline(snapshots, recordings, recordingMeta)),
-    [snapshots, recordings, recordingMeta],
-  );
   useEffect(() => {
     if (!items) return;
     const previous = known.current;

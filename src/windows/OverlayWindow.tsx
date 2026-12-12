@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow, PhysicalSize } from "@tauri-apps/api/window";
 import { Lock, Unlock, X } from "lucide-react";
@@ -44,22 +44,22 @@ function RegionWindow() {
       coords: [from.x / innerWidth, from.y / innerHeight, end.x / innerWidth, end.y / innerHeight],
     }).catch(() => native.close());
   }
+  const keyboard = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key === "Escape") void native.close();
+    if (!pointer || !start.current || !scaleX || !scaleY) return;
+    if (event.key === "Enter") commit(pointer);
+    if (event.key.startsWith("Arrow")) {
+      event.preventDefault();
+      setAdjusting(true);
+      const dx = Number(event.key === "ArrowRight") - Number(event.key === "ArrowLeft");
+      const dy = Number(event.key === "ArrowDown") - Number(event.key === "ArrowUp");
+      setPointer({
+        x: clamp(pointer.x + dx / scaleX, innerWidth),
+        y: clamp(pointer.y + dy / scaleY, innerHeight),
+      });
+    }
+  });
   useEffect(() => {
-    const keyboard = (event: KeyboardEvent) => {
-      if (event.key === "Escape") void native.close();
-      if (!pointer || !start.current) return;
-      if (event.key === "Enter") commit(pointer);
-      if (event.key.startsWith("Arrow")) {
-        event.preventDefault();
-        setAdjusting(true);
-        const dx = Number(event.key === "ArrowRight") - Number(event.key === "ArrowLeft");
-        const dy = Number(event.key === "ArrowDown") - Number(event.key === "ArrowUp");
-        setPointer({
-          x: clamp(pointer.x + dx / scaleX, innerWidth),
-          y: clamp(pointer.y + dy / scaleY, innerHeight),
-        });
-      }
-    };
     const cancel = () => {
       if (!busy.current) void native.close();
     };
@@ -69,7 +69,7 @@ function RegionWindow() {
       window.removeEventListener("keydown", keyboard);
       window.removeEventListener("blur", cancel);
     };
-  });
+  }, []);
   return (
     <main
       className="region-view"
@@ -85,12 +85,13 @@ function RegionWindow() {
         setAdjusting(false);
       }}
       onPointerMove={(event) => {
-        if (!adjusting)
+        if (start.current && !adjusting)
           setPointer({ x: clamp(event.clientX, innerWidth), y: clamp(event.clientY, innerHeight) });
       }}
       onPointerUp={(event) => {
         if (event.button !== 0 || !start.current || adjusting) return;
         if (event.shiftKey) {
+          setPointer({ x: clamp(event.clientX, innerWidth), y: clamp(event.clientY, innerHeight) });
           setAdjusting(true);
           return;
         }
@@ -102,7 +103,7 @@ function RegionWindow() {
         src={convertFileSrc("region/" + native.label, "media")}
         alt=""
         ref={image}
-        onLoad={() => void invoke("show_overlay")}
+        onLoad={() => void invoke("show_overlay").catch(() => native.close())}
         onError={() => void native.close()}
       />
       {box ? (
@@ -112,7 +113,8 @@ function RegionWindow() {
             className="region-size"
             style={{ top: Math.max(8, box.top - 34), left: clamp(box.left, innerWidth - 150) }}
           >
-            {Math.round(box.width * scaleX)} × {Math.round(box.height * scaleY)}
+            {Math.round((box.left + box.width) * scaleX) - Math.round(box.left * scaleX)} ×{" "}
+            {Math.round((box.top + box.height) * scaleY) - Math.round(box.top * scaleY)}
           </div>
         </>
       ) : (
@@ -161,7 +163,7 @@ function PinWindow() {
         pending.current = requestAnimationFrame(() => {
           const target = Math.min(width.current, 4096 * ratio.current);
           void native.setSize(
-            new PhysicalSize(Math.round(target), Math.max(1, Math.round(target / ratio.current))),
+            new PhysicalSize(Math.max(1, Math.round(target)), Math.max(1, Math.round(target / ratio.current))),
           );
         });
       }}
@@ -177,7 +179,7 @@ function PinWindow() {
         onError={() => void native.close()}
         onLoad={(event) => {
           ratio.current = event.currentTarget.naturalWidth / event.currentTarget.naturalHeight;
-          void invoke("show_overlay");
+          void invoke("show_overlay").catch(() => native.close());
         }}
       />
       <div className="pin-controls">

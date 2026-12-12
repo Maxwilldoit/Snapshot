@@ -60,9 +60,7 @@ fn is_selection_concealed() -> bool {
 }
 
 pub(crate) fn sample(last_marker: &str) -> Option<Sample> {
-    if super::session::x11_display().is_none() {
-        return None;
-    }
+    super::session::x11_display()?;
     THREAD_CLIPBOARD.with(|slot| {
         let mut borrow = slot.borrow_mut();
         if borrow.is_none() {

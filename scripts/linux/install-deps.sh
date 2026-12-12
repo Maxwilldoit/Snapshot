@@ -42,6 +42,7 @@ sudo apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--
   libgbm-dev \
   libwayland-dev \
   xdotool \
+  xclip \
   ffmpeg \
   librsvg2-bin
 

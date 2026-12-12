@@ -8,6 +8,7 @@ import {
   hideQuickMenu,
   loadSettings,
   onPaletteOpened,
+  type PaletteMode,
   onSettingsChanged,
   polishText,
   platformCapabilities,
@@ -54,7 +55,7 @@ export function QuickMenuWindow() {
   const [view, setView] = useState<View>("menu");
   const [directPicker, setDirectPicker] = useState(false);
   const [cursor, setCursor] = useState(0);
-  const [pickerMode, setPickerMode] = useState<"capture" | "record">("capture");
+  const [pickerMode, setPickerMode] = useState<PaletteMode>("capture");
   const [windows, setWindows] = useState<CapturableWindow[] | null>(null);
   const [capturePermissionRequired, setCapturePermissionRequired] = useState(false);
   const [pickerLoading, setPickerLoading] = useState(false);
@@ -121,6 +122,13 @@ export function QuickMenuWindow() {
     const opened = onPaletteOpened((mode) => {
       setNow(Date.now());
       setVisible(true);
+      if (mode === "region" || mode === "fullscreen") {
+        reset("windows", true);
+        setPickerMode(mode);
+        setWindows([]);
+        setCapturePermissionRequired(true);
+        return;
+      }
       if (mode === "capture" || mode === "record") {
         reset("windows", true);
         refresh();
@@ -240,6 +248,18 @@ export function QuickMenuWindow() {
   }
   openPickerRef.current = openPicker;
 
+  const pickerTitle = pickerMode === "region" ? t("区域截图")
+    : pickerMode === "fullscreen" ? t("全屏截图")
+    : t(pickerMode === "capture" ? "选择要截取的窗口" : "选择要录制的窗口");
+
+  async function retryCapture() {
+    if (pickerMode === "region" || pickerMode === "fullscreen") {
+      await runAction(pickerMode).catch((error) => showStatus({ kind: "error", text: errorText(error) }));
+    } else {
+      await openPicker(pickerMode, true);
+    }
+  }
+
   async function authorizeCapture() {
     const token = ++pickerToken.current;
     setPickerLoading(true);
@@ -248,7 +268,7 @@ export function QuickMenuWindow() {
     try {
       const granted = await authorizeScreenCapture();
       if (token !== pickerToken.current) return;
-      if (granted) await openPicker(pickerMode, true);
+      if (granted) await retryCapture();
     } catch (error) {
       if (token === pickerToken.current) showStatus({ kind: "error", text: t(errorText(error)) });
     } finally {
@@ -632,7 +652,7 @@ export function QuickMenuWindow() {
                     </button>
                   )}
                   <span className="palette-window-heading">
-                    {t(pickerMode === "capture" ? "选择要截取的窗口" : "选择要录制的窗口")}
+                    {pickerTitle}
                   </span>
                   <span className="mono small quiet">Esc</span>
                 </div>
@@ -656,7 +676,7 @@ export function QuickMenuWindow() {
                   ))}
                 </div>
               ) : (
-                <div ref={windowListRef} className={`palette-list palette-windows${capturePermissionRequired ? " is-permission" : ""}`} role={capturePermissionRequired ? "group" : "listbox"} aria-label={t(pickerMode === "capture" ? "选择要截取的窗口" : "选择要录制的窗口")}>
+                <div ref={windowListRef} className={`palette-list palette-windows${capturePermissionRequired ? " is-permission" : ""}`} role={capturePermissionRequired ? "group" : "listbox"} aria-label={pickerTitle}>
                   {windows === null && <p className="palette-empty small quiet">{t("正在读取窗口…")}</p>}
                   {capturePermissionRequired && (
                     <div className="palette-permission">
@@ -668,7 +688,7 @@ export function QuickMenuWindow() {
                       </details>
                       <div className="palette-permission-actions">
                         <button type="button" className="btn btn-small" disabled={pickerLoading} onClick={() => void authorizeCapture()}>{t("打开系统设置")}</button>
-                        <button type="button" className="text-btn small" disabled={pickerLoading} onClick={() => void openPicker(pickerMode, true)}>{t("重新读取")}</button>
+                        <button type="button" className="text-btn small" disabled={pickerLoading} onClick={() => void retryCapture()}>{t("重新读取")}</button>
                       </div>
                     </div>
                   )}

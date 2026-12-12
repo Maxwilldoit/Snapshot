@@ -5,6 +5,8 @@
 //! 重新编码一遍。走协议后，字节直接进 WebView 的图片管线，懒加载、缓存、解码都交给浏览器。
 //!
 //! 只认下面几种路径，每种都先在设置 / 索引里按 id 查到真实文件，页面拿不到任意文件的读权限：
+//!   region/<选区窗口标签>           只对发起选择的窗口可用
+//!   markup/<标注会话 id>             按当前会话读取源图
 //!   snapshot/<快照 id>
 //!   thumb/<快照 id>              缩略图（没有就现做）
 //!   recording/<录像 id>          录屏成品，支持 HTTP Range（播放器要拖动进度条）
@@ -34,6 +36,7 @@ pub(crate) fn handle(
     responder: tauri::UriSchemeResponder,
 ) {
     let app = context.app_handle().clone();
+    let label = context.webview_label().to_owned();
     // 读盘、解压、取图标都会阻塞，挪到阻塞线程池，别占住 WebView 发请求的线程
     tauri::async_runtime::spawn_blocking(move || {
         let path = percent_decode_str(request.uri().path().trim_start_matches('/'))
@@ -41,6 +44,18 @@ pub(crate) fn handle(
             .into_owned();
         let response = match path.strip_prefix("recording/") {
             Some(id) => recording_response(&app, id, request.headers().get(header::RANGE)),
+            None if path.starts_with("region/") || path.starts_with("markup/") => {
+                let mut response = if session_media_allowed(&label, &path) {
+                    into_response(serve(&app, &path))
+                } else {
+                    into_response(Err("资源路径不完整".into()))
+                };
+                response.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    header::HeaderValue::from_static("no-store"),
+                );
+                response
+            }
             None => into_response(serve(&app, &path)),
         };
         // macOS 的 WKURLSchemeTask 在主线程取消。若在后台线程回包，Wry 的
@@ -54,6 +69,14 @@ pub(crate) fn handle(
         #[cfg(not(target_os = "macos"))]
         responder.respond(response);
     });
+}
+
+fn session_media_allowed(label: &str, path: &str) -> bool {
+    match path.split_once('/') {
+        Some(("region", target)) => label.starts_with("region-") && label == target,
+        Some(("markup", _)) => label == "annotate",
+        _ => false,
+    }
 }
 
 fn into_response(result: Result<Media, String>) -> Response<Vec<u8>> {
@@ -327,6 +350,15 @@ fn audio_mime(path: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn temporary_media_is_scoped_to_its_window() {
+        assert!(super::session_media_allowed("region-1", "region/region-1"));
+        assert!(!super::session_media_allowed("region-1", "region/region-2"));
+        assert!(!super::session_media_allowed("pet", "region/pet"));
+        assert!(super::session_media_allowed("annotate", "markup/1"));
+        assert!(!super::session_media_allowed("main", "markup/1"));
+    }
+
     use super::*;
 
     #[test]
