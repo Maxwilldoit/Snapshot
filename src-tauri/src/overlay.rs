@@ -37,9 +37,7 @@ fn pointer(app: &AppHandle) -> Result<(f64, f64), String> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        app.cursor_position()
-            .map(|point| (point.x, point.y))
-            .map_err(|e| e.to_string())
+        actions::native_cursor_position(app).ok_or_else(|| "找不到显示器".into())
     }
 }
 
@@ -104,12 +102,13 @@ fn place(
     }
     #[cfg(target_os = "linux")]
     {
-        let logical_size = size.to_logical::<f64>(display.scale_factor());
-        if !os::region_available() {
+        let scale = display.scale_factor();
+        let logical_size = size.to_logical::<f64>(scale);
+        if !os::global_coordinates_available() {
             // Wayland owns placement. The compositor can still support manual drag.
             return window.set_size(logical_size);
         }
-        window.set_position(position)?;
+        window.set_position(position.to_logical::<f64>(scale))?;
         window.set_size(logical_size)
     }
 }
@@ -310,8 +309,14 @@ pub(crate) async fn pin_snapshot(app: AppHandle, id: String) -> Result<(), Strin
         let monitor = pointer(app)
             .and_then(|point| display_at(app, point))
             .or_else(|_| {
-                app.primary_monitor()
-                    .map_err(|e| e.to_string())?
+                ["main", "pet"]
+                    .into_iter()
+                    .find_map(|label| {
+                        app.get_webview_window(label)
+                            .filter(|w| w.is_visible().unwrap_or(false))
+                            .and_then(|w| w.current_monitor().ok().flatten())
+                    })
+                    .or_else(|| app.primary_monitor().ok().flatten())
                     .ok_or_else(|| "找不到显示器".to_string())
             })?;
         let area = monitor.work_area();

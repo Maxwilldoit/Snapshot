@@ -221,26 +221,45 @@ pub(crate) fn physical_monitor_rect(monitor: &tauri::Monitor) -> (f64, f64, f64,
 }
 
 #[cfg(not(target_os = "macos"))]
+pub(crate) fn native_cursor_position(app: &AppHandle) -> Option<(f64, f64)> {
+    #[cfg(target_os = "linux")]
+    if !os::global_coordinates_available() {
+        return None;
+    }
+    app.cursor_position()
+        .ok()
+        .map(|point| (point.x, point.y))
+        .filter(|(cx, cy)| cx.is_finite() && cy.is_finite())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn native_window_outer_rect(window: &tauri::WebviewWindow) -> Option<(f64, f64, f64, f64)> {
+    #[cfg(target_os = "linux")]
+    if !os::global_coordinates_available() {
+        return None;
+    }
+    let pos = window.outer_position().ok()?;
+    let size = window.outer_size().ok()?;
+    Some((
+        f64::from(pos.x),
+        f64::from(pos.y),
+        f64::from(size.width),
+        f64::from(size.height),
+    ))
+}
+
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn physical_pet_interaction_point(
     app: &AppHandle,
     x: f64,
     y: f64,
 ) -> Option<(f64, f64)> {
-    let cursor = app.cursor_position().ok().map(|point| (point.x, point.y));
+    let cursor = native_cursor_position(app);
     let pet = app.get_webview_window("pet");
     let visible_pet = pet
         .as_ref()
         .filter(|window| window.is_visible().unwrap_or(false));
-    let pet_rect = visible_pet.and_then(|window| {
-        let pos = window.outer_position().ok()?;
-        let size = window.outer_size().ok()?;
-        Some((
-            f64::from(pos.x),
-            f64::from(pos.y),
-            f64::from(size.width),
-            f64::from(size.height),
-        ))
-    });
+    let pet_rect = visible_pet.and_then(native_window_outer_rect);
     let pet_monitor_rect = visible_pet
         .and_then(|window| window.current_monitor().ok().flatten())
         .map(|monitor| physical_monitor_rect(&monitor));
@@ -276,19 +295,15 @@ fn pet_anchor(app: &AppHandle, state: &AppState) -> Option<(f64, f64)> {
         if !pet.is_visible().unwrap_or(false) {
             return None;
         }
-        let pos = pet.outer_position().ok()?;
-        let size = pet.outer_size().ok()?;
-        let pet_rect = Some((
-            f64::from(pos.x),
-            f64::from(pos.y),
-            f64::from(size.width),
-            f64::from(size.height),
-        ));
+        let pet_rect = native_window_outer_rect(&pet);
         let pet_monitor_rect = pet
             .current_monitor()
             .ok()
             .flatten()
             .map(|monitor| physical_monitor_rect(&monitor));
+        if pet_rect.is_none() && pet_monitor_rect.is_none() {
+            return None;
+        }
         let scale = pet.scale_factor().unwrap_or(1.0);
         resolve_physical_pet_interaction(
             None,
@@ -307,12 +322,24 @@ pub(crate) fn show_picker_at_pet(app: &AppHandle, mode: &str) -> Result<(), Stri
     open_palette(app, &state, Some(mode))
 }
 
+fn next_palette_show_generation() -> u64 {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+    SEQUENCE
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            Some(current.wrapping_add(1).max(1))
+        })
+        .unwrap_or(1)
+}
+
 fn open_palette(app: &AppHandle, state: &AppState, mode: Option<&str>) -> Result<(), String> {
     app.get_webview_window("quick-menu")
         .ok_or_else(|| "输入框窗口不存在".to_string())?;
     // The frontend resets content and remounts the panel on palette-opened. Wait until
     // that mount reports its measured size before showing the native window.
-    state.quick_menu_pending_show.store(true, Ordering::SeqCst);
+    let generation = next_palette_show_generation();
+    state
+        .quick_menu_pending_show
+        .store(generation, Ordering::SeqCst);
     let _ = app.emit_to("quick-menu", "palette-opened", mode);
 
     // If the webview is still starting, do not leave the menu permanently hidden.
@@ -325,7 +352,11 @@ fn open_palette(app: &AppHandle, state: &AppState, mode: Option<&str>) -> Result
         let Some(state) = fallback_app.try_state::<AppState>() else {
             return;
         };
-        if !state.quick_menu_pending_show.swap(false, Ordering::SeqCst) {
+        if state
+            .quick_menu_pending_show
+            .compare_exchange(generation, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
             return;
         }
         if let Some(window) = fallback_app.get_webview_window("quick-menu") {
@@ -340,10 +371,26 @@ fn open_palette(app: &AppHandle, state: &AppState, mode: Option<&str>) -> Result
     Ok(())
 }
 
+fn valid_palette_logical_size(width: f64, height: f64) -> Option<(f64, f64)> {
+    (width.is_finite()
+        && height.is_finite()
+        && width >= PALETTE_WIDTH_RANGE.0
+        && height >= PALETTE_HEIGHT_RANGE.0)
+        .then(|| {
+            (
+                width.min(PALETTE_WIDTH_RANGE.1),
+                height.min(PALETTE_HEIGHT_RANGE.1),
+            )
+        })
+}
+
 fn current_logical_size(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
-    let scale = window.scale_factor().ok()?;
+    let scale = window
+        .scale_factor()
+        .ok()
+        .filter(|&s| s.is_finite() && s > 0.0)?;
     let size = window.inner_size().ok()?;
-    Some((size.width as f64 / scale, size.height as f64 / scale))
+    valid_palette_logical_size(size.width as f64 / scale, size.height as f64 / scale)
 }
 
 /// 页面换了视图、内容变多变少（进润色、展开窗口列表）时由页面告诉窗口该多大
@@ -366,7 +413,7 @@ pub(crate) fn resize_quick_menu(
         width,
         height,
     )?;
-    if state.quick_menu_pending_show.swap(false, Ordering::SeqCst) {
+    if state.quick_menu_pending_show.swap(0, Ordering::SeqCst) != 0 {
         window.show().map_err(|e| e.to_string())?;
         window.set_focus().map_err(|e| e.to_string())?;
     }
@@ -462,7 +509,11 @@ fn compute_palette_physical_bounds(
     fallback_scale: f64,
     logical_width: f64,
     logical_height: f64,
-) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+) -> (
+    PhysicalPosition<i32>,
+    PhysicalSize<u32>,
+    tauri::LogicalPosition<f64>,
+) {
     let rects: Vec<(f64, f64, f64, f64)> = monitors
         .iter()
         .map(|&(x, y, w, h, _)| (x, y, w, h))
@@ -483,6 +534,7 @@ fn compute_palette_physical_bounds(
     (
         PhysicalPosition::new(px.round() as i32, py.round() as i32),
         PhysicalSize::new(width as u32, height as u32),
+        tauri::LogicalPosition::new((px / scale).round(), (py / scale).round()),
     )
 }
 
@@ -497,7 +549,7 @@ fn set_palette_bounds(
 ) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        let (position, size) =
+        let (position, size, _) =
             palette_physical_bounds(app, window, anchor, logical_width, logical_height);
         os::set_window_bounds(window, position.x, position.y, size.width, size.height)?;
     }
@@ -511,9 +563,13 @@ fn set_palette_bounds(
     }
     #[cfg(target_os = "linux")]
     {
-        let (position, _) =
+        let (_, _, logical_position) =
             palette_physical_bounds(app, window, anchor, logical_width, logical_height);
-        window.set_position(position).map_err(|e| e.to_string())?;
+        if os::global_coordinates_available() {
+            window
+                .set_position(logical_position)
+                .map_err(|e| e.to_string())?;
+        }
         window
             .set_size(LogicalSize::new(logical_width, logical_height))
             .map_err(|e| e.to_string())?;
@@ -576,7 +632,11 @@ fn palette_physical_bounds(
     anchor: Option<(f64, f64)>,
     logical_width: f64,
     logical_height: f64,
-) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+) -> (
+    PhysicalPosition<i32>,
+    PhysicalSize<u32>,
+    tauri::LogicalPosition<f64>,
+) {
     let mut monitors: Vec<(f64, f64, f64, f64, f64)> = window
         .available_monitors()
         .unwrap_or_default()
@@ -602,7 +662,7 @@ fn palette_physical_bounds(
                 .position(|&(x, y, w, h, _)| x == px && y == py && w == pw && h == ph)
         })
         .or_else(|| (!monitors.is_empty()).then_some(0));
-    let cursor = app.cursor_position().ok().map(|point| (point.x, point.y));
+    let cursor = native_cursor_position(app);
     let fallback_scale = window.scale_factor().unwrap_or(1.0);
     compute_palette_physical_bounds(
         anchor,
@@ -622,7 +682,7 @@ pub(crate) fn hide_quick_menu(app: AppHandle) {
 
 fn hide_quick_menu_window(app: &AppHandle) -> Result<Option<tauri::WebviewWindow>, String> {
     if let Some(state) = app.try_state::<AppState>() {
-        state.quick_menu_pending_show.store(false, Ordering::SeqCst);
+        state.quick_menu_pending_show.store(0, Ordering::SeqCst);
     }
     if let Some(window) = app.get_webview_window("quick-menu") {
         if matches!(window.is_visible(), Ok(false)) {
@@ -891,7 +951,8 @@ async fn perform_with_trace(
 mod tests {
     use super::{
         compute_palette_origin, compute_palette_physical_bounds, nearest_monitor_index,
-        resolve_macos_pet_interaction, resolve_physical_pet_interaction, PALETTE_EDGE,
+        resolve_macos_pet_interaction, resolve_physical_pet_interaction,
+        valid_palette_logical_size, PALETTE_EDGE,
     };
 
     #[test]
@@ -938,7 +999,7 @@ mod tests {
 
         // Pet in bottom-right of 1.0x secondary monitor: size and quadrant flip must use 1.0x (244x192, edge 12),
         // not the hidden window's stale 2.0x (488x384, edge 24).
-        let (pos_right, size_right) = compute_palette_physical_bounds(
+        let (pos_right, size_right, logical_right) = compute_palette_physical_bounds(
             Some((5700.0, 1000.0)),
             &monitors,
             None,
@@ -949,10 +1010,29 @@ mod tests {
         );
         assert_eq!((size_right.width, size_right.height), (244, 192));
         assert_eq!((pos_right.x, pos_right.y), (5468, 820));
+        assert_eq!((logical_right.x, logical_right.y), (5468.0, 820.0));
+
+        // Linux GDK mixed-DPI: Primary 2x (0..3840 physical = 0..1920 logical), Secondary 1x (1920..3840).
+        // Moving from 1x Secondary back to 2x Primary must emit LogicalPosition in Primary's GDK logical space
+        // (1618, 820) rather than PhysicalPosition (3236, 1640) divided by hidden window's stale 1x scale.
+        let (_, size_primary_2x, logical_primary_2x) = compute_palette_physical_bounds(
+            Some((3700.0, 2000.0)),
+            &monitors,
+            None,
+            Some(0),
+            1.0,
+            244.0,
+            192.0,
+        );
+        assert_eq!((size_primary_2x.width, size_primary_2x.height), (488, 384));
+        assert_eq!(
+            (logical_primary_2x.x, logical_primary_2x.y),
+            (1618.0, 820.0)
+        );
 
         // Centered shortcut on 1.5x negative-origin left monitor while hidden window is on 1.0x/2.0x:
         // size must be 244*1.5 = 366 x 192*1.5 = 288, centered inside -2560..0.
-        let (pos_left, size_left) = compute_palette_physical_bounds(
+        let (pos_left, size_left, _) = compute_palette_physical_bounds(
             None,
             &monitors,
             Some((-1200.0, 400.0)),
@@ -967,7 +1047,7 @@ mod tests {
 
         // Slightly overhanging transparent pet anchor (-6, 500) snaps to nearest monitor and stays clamped.
         let single = [(0.0, 0.0, 1920.0, 1080.0, 1.0)];
-        let (pos_overhang, size_overhang) = compute_palette_physical_bounds(
+        let (pos_overhang, size_overhang, _) = compute_palette_physical_bounds(
             Some((-6.0, 500.0)),
             &single,
             None,
@@ -979,6 +1059,18 @@ mod tests {
         assert_eq!((size_overhang.width, size_overhang.height), (244, 192));
         assert_eq!(pos_overhang.x, 0);
         assert_eq!(pos_overhang.y, 488);
+
+        // Unmapped 0x0 / 1x1 hidden WebView sizes fall back to PALETTE_INITIAL_SIZE instead of 1x1.
+        assert_eq!(valid_palette_logical_size(0.0, 0.0), None);
+        assert_eq!(valid_palette_logical_size(1.0, 1.0), None);
+        assert_eq!(
+            valid_palette_logical_size(244.0, 192.0),
+            Some((244.0, 192.0))
+        );
+        assert_eq!(
+            valid_palette_logical_size(900.0, 900.0),
+            Some((760.0, 760.0))
+        );
     }
 
     #[test]
@@ -1011,7 +1103,18 @@ mod tests {
             Some((4260.0, 360.0))
         );
 
-        // Wayland: outer_position returns dummy (0, 0) while current_monitor is Secondary (1920..5760).
+        // Wayland: native_cursor_position / native_window_outer_rect filter out Tao's dummy Ok((0, 0))
+        // values and resolve directly from current_monitor even when current_monitor starts at (0, 0).
+        assert_eq!(
+            resolve_physical_pet_interaction(
+                None,
+                None,
+                Some((0.0, 0.0, 1920.0, 1080.0)),
+                1.0,
+                (0.0, 0.0),
+            ),
+            Some((960.0, 540.0))
+        );
         assert_eq!(
             resolve_physical_pet_interaction(
                 None,

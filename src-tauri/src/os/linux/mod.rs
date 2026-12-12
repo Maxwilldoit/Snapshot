@@ -31,6 +31,7 @@ pub(crate) use clipboard::{
     supported as clipboard_history_supported,
 };
 pub(crate) use scrolling::capture_scrolling_window;
+pub(crate) use session::global_coordinates_available;
 pub(crate) use window::restore_minimized;
 
 /// Wayland 门户录制由系统对话框挑选窗口或屏幕，不依赖应用内的 X11 窗口列表或「上一个应用」。

@@ -11,7 +11,7 @@ use windows_sys::Win32::{
     Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn},
     UI::WindowsAndMessaging::{
         IsIconic, IsWindowVisible, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
-        SWP_NOZORDER, SW_RESTORE,
+        SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
     },
 };
 
@@ -91,7 +91,21 @@ pub(crate) fn set_window_region(
     Ok(())
 }
 
-/// 原子更新无边框窗口的物理位置与物理尺寸。
+fn run_on_window_thread<T: Send + 'static>(
+    window: &tauri::WebviewWindow,
+    f: impl FnOnce(&tauri::WebviewWindow) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let target = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let _ = sender.send(f(&target));
+        })
+        .map_err(|error| error.to_string())?;
+    receiver.recv().map_err(|error| error.to_string())?
+}
+
+/// 在拥有 HWND 的主线程上原子更新无边框窗口的物理位置与物理尺寸，避免后台线程跨线程同步 `SendMessage`。
 /// 若跨混合 DPI 显示器移动在 `SetWindowPos` 内同步触发了 `WM_DPICHANGED`，
 /// Tao 会按新旧 DPI 比例再次缩放窗口；此时窗口已切到目标显示器 DPI，
 /// 立即补一次目标物理矩形即可消除缩放偏差，而同屏/同 DPI 切换仍只调用一次 `SetWindowPos`。
@@ -102,36 +116,91 @@ pub(crate) fn set_window_bounds(
     width: u32,
     height: u32,
 ) -> Result<(), String> {
-    let handle = window.hwnd().map_err(|error| error.to_string())?.0;
-    let width = width.clamp(1, i32::MAX as u32);
-    let height = height.clamp(1, i32::MAX as u32);
-    let flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER;
-    let scale_before = window.scale_factor().ok();
-    let apply = || unsafe {
-        SetWindowPos(
-            handle,
-            std::ptr::null_mut(),
-            x,
-            y,
-            width as i32,
-            height as i32,
-            flags,
-        )
-    };
-    if apply() == 0 {
-        return Err(std::io::Error::last_os_error().to_string());
-    }
-    let rescaled = window.scale_factor().ok() != scale_before
-        || window
-            .outer_size()
-            .ok()
-            .is_some_and(|size| size.width != width || size.height != height)
-        || window
-            .outer_position()
-            .ok()
-            .is_some_and(|pos| pos.x != x || pos.y != y);
-    if rescaled && apply() == 0 {
-        return Err(std::io::Error::last_os_error().to_string());
-    }
-    Ok(())
+    run_on_window_thread(window, move |window| {
+        let handle = window.hwnd().map_err(|error| error.to_string())?.0;
+        let width = width.clamp(1, i32::MAX as u32);
+        let height = height.clamp(1, i32::MAX as u32);
+        let flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER;
+        let scale_before = window.scale_factor().ok();
+        let apply = || unsafe {
+            SetWindowPos(
+                handle,
+                std::ptr::null_mut(),
+                x,
+                y,
+                width as i32,
+                height as i32,
+                flags,
+            )
+        };
+        if apply() == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let rescaled = window.scale_factor().ok() != scale_before
+            || window
+                .outer_size()
+                .ok()
+                .is_some_and(|size| size.width != width || size.height != height)
+            || window
+                .outer_position()
+                .ok()
+                .is_some_and(|pos| pos.x != x || pos.y != y);
+        if rescaled && apply() == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        Ok(())
+    })
+}
+
+/// 将带标题栏与最小尺寸约束的窗口放入目标显示器工作区居中。
+/// 先在主线程把窗口移入目标工作区内部以同步完成 `WM_DPICHANGED`，
+/// 使 `AdjustWindowRectExForDpi` 与 `WM_GETMINMAXINFO` 均切到目标屏 DPI，
+/// 再设定精确客户区逻辑尺寸并按包含标题栏/边框的实际外框居中。
+pub(crate) fn place_decorated_window(
+    window: &tauri::WebviewWindow,
+    work_area: (i32, i32, u32, u32),
+    logical_width: f64,
+    logical_height: f64,
+    target_scale: f64,
+) -> Result<(), String> {
+    let (work_x, work_y, work_width, work_height) = work_area;
+    run_on_window_thread(window, move |window| {
+        let handle = window.hwnd().map_err(|error| error.to_string())?.0;
+        let scale = target_scale.max(0.1);
+        let prelim_w = ((logical_width * scale).round().max(1.0) as u32)
+            .min(work_width.max(1))
+            .min(i32::MAX as u32) as i32;
+        let prelim_h = ((logical_height * scale).round().max(1.0) as u32)
+            .min(work_height.max(1))
+            .min(i32::MAX as u32) as i32;
+        let flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER;
+        if unsafe {
+            SetWindowPos(
+                handle,
+                std::ptr::null_mut(),
+                work_x,
+                work_y,
+                prelim_w,
+                prelim_h,
+                flags,
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        window
+            .set_size(tauri::LogicalSize::new(logical_width, logical_height))
+            .map_err(|error| error.to_string())?;
+        let outer = window.outer_size().map_err(|error| error.to_string())?;
+        let (x, y) = crate::capture::centered_work_area_origin(
+            (work_x, work_y, work_width, work_height),
+            (outer.width, outer.height),
+        );
+        if unsafe { SetWindowPos(handle, std::ptr::null_mut(), x, y, 0, 0, flags | SWP_NOSIZE) }
+            == 0
+        {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        Ok(())
+    })
 }
