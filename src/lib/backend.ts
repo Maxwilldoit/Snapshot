@@ -119,6 +119,9 @@ export const stopCurrentRecording = (startedAt: number) =>
   invoke<RecordingStatus>("stop_recording", { startedAt });
 export const openRecordingLocation = (id: string) => invoke<void>("open_recording_location", { id });
 
+export const pinSnapshot = (id: string) => invoke<void>("pin_snapshot", { id });
+export const overlayStatus = () => invoke<{ pinned: boolean; visible: boolean }>("overlay_status");
+
 export const getRecordingStatus = () => invoke<RecordingStatus>("get_recording_status");
 
 /** 桌宠的语义反馈；一次性事件错过即可，持续状态由设置和录制状态查询补齐 */

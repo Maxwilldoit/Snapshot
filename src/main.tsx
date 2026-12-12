@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { App } from "./App";
@@ -20,7 +20,8 @@ import "./styles/library.css";
 
 function mount() {
   const label = getCurrentWindow().label;
-  const usesTransparentSurface = label === "pet" || label === "quick-menu" || label === "launchpad";
+  const overlay = label.startsWith("pin-") || label.startsWith("region-");
+  const usesTransparentSurface = label.startsWith("pin-") || label === "pet" || label === "quick-menu" || label === "launchpad";
   document.documentElement.classList.toggle("transparent-window", usesTransparentSurface);
   // 主窗口的新外观只挂在 data-window="main" 下，桌宠、快捷菜单等其它窗口不受影响
   document.documentElement.dataset.window = label;
@@ -45,13 +46,14 @@ function mount() {
   // macOS 触控板和鼠标滚轮本身已有原生 120Hz 惯性滚动；挂 passive: false 的全局 wheel 监听
   // 会迫使 WKWebView 退回主线程同步滚动并误拦快速触控板滑动，造成滑动掉帧。
   const isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
-  if (label !== "launchpad" && label !== "pet" && !isMac) {
+  if (!overlay && label !== "launchpad" && label !== "pet" && !isMac) {
     const uninstallWheel = installWheelPace(document.documentElement);
     import.meta.hot?.dispose(uninstallWheel);
   }
 
   const CurrentWindow =
-    label === "pet" ? PetWindow
+    overlay ? lazy(() => import("./windows/OverlayWindow"))
+    : label === "pet" ? PetWindow
     : label === "quick-menu" ? QuickMenuWindow
     : label === "annotate" ? AnnotateWindow
     : label === "launchpad" ? LaunchpadWindow
@@ -60,7 +62,7 @@ function mount() {
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <I18nProvider>
-        <CurrentWindow />
+        <Suspense fallback={null}><CurrentWindow /></Suspense>
       </I18nProvider>
     </StrictMode>,
   );

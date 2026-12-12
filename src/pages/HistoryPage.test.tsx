@@ -140,15 +140,15 @@ describe("history opens markup directly and previews uncompressed media on hover
     await waitFor(() => expect(annotate).toHaveBeenCalledWith("1"));
   });
 
-  it("the context menu offers markup for snapshots", async () => {
-    const annotate = vi.fn();
+  it("left click opens markup and the context menu can pin without duplicating the markup action", async () => {
+    const pin = vi.fn();
     renderHistory((command, args) => {
-      if (command === "annotate_snapshot") annotate(invokeArgs(args).id);
+      if (command === "pin_snapshot") pin(invokeArgs(args).id);
     });
     fireEvent.contextMenu(await screen.findByRole("button", { name: "标注：Alpha" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "标注" }));
-    await waitFor(() => expect(annotate).toHaveBeenCalledWith("1"));
-    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "标注" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "贴到桌面" }));
+    await waitFor(() => expect(pin).toHaveBeenCalledWith("1"));
   });
 
   it("right-click copy targets that screenshot and deletion waits for confirmation", async () => {

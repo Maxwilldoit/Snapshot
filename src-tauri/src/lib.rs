@@ -9,6 +9,7 @@ mod launchpad;
 #[cfg(not(target_os = "macos"))]
 mod launchpad_cache;
 mod media;
+mod overlay;
 mod pet;
 mod pet_alpha;
 mod pet_catalog;
@@ -576,6 +577,9 @@ pub fn run() {
                     os::refresh_scroll_bounce(&webview);
                 }
             }
+            if window.label().starts_with("region-") && matches!(event, WindowEvent::Destroyed) {
+                overlay::discard(window.label());
+            }
             if matches!(window.label(), "main" | "pet-catalog") {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
@@ -713,6 +717,10 @@ pub fn run() {
             launchpad::save_launchpad,
             #[cfg(not(target_os = "macos"))]
             launchpad::launch_app,
+            overlay::finish_region,
+            overlay::show_overlay,
+            overlay::pin_snapshot,
+            overlay::overlay_status,
             capture::get_annotate_session,
             capture::commit_markup,
             snapshots::annotate_snapshot,
@@ -799,6 +807,10 @@ mod pet_asset_tests {
                 "record",
                 "polish",
                 "scrolling",
+                "region",
+                "markup",
+                "pin",
+                "pins",
                 "fullscreen",
                 "prompts",
                 "palette"
@@ -811,6 +823,10 @@ mod pet_asset_tests {
                 "snapshot",
                 "record",
                 "polish",
+                "region",
+                "markup",
+                "pin",
+                "pins",
                 "fullscreen",
                 "prompts",
                 "palette"

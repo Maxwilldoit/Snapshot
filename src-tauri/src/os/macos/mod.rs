@@ -25,6 +25,7 @@ pub(crate) use clipboard::{
     current_marker as clipboard_marker, sample as clipboard_sample,
     supported as clipboard_history_supported,
 };
+pub(crate) use cursor::cursor_position;
 pub(crate) use icon::frontmost_pid;
 pub(crate) use icon::png_for_app_name as app_icon_for_name;
 pub(crate) use icon::png_for_pid as app_icon_png;
@@ -38,6 +39,10 @@ pub(crate) use window::{capture_window_image, list_windows, window_server_has_wi
 /// 本平台支持的全局快捷键动作，顺序即设置页的显示顺序
 pub(crate) const SHORTCUT_ACTIONS: &[&str] = &[
     "snapshot",
+    "region",
+    "markup",
+    "pin",
+    "pins",
     "fullscreen",
     "record",
     "polish",
@@ -110,6 +115,7 @@ pub(crate) fn capabilities() -> PlatformCapabilities {
         autostart: CapabilityStatus::probe(autostart::autostart_capability()),
         scrolling: None,
         include_cursor: CapabilityStatus::yes(),
+        region: CapabilityStatus { available: true },
         clipboard_history: CapabilityStatus::yes(),
     }
 }

@@ -9,7 +9,7 @@ import {
   listSnapshots,
   onRecordingsChanged,
   onSnapshotsChanged,
-  openSnapshotsDir, openRecordingLocation,
+  pinSnapshot, openSnapshotsDir, openRecordingLocation,
 } from "../lib/backend";
 import { formatBytes, groupByDay } from "../lib/format";
 import { appIdSearchName, matchesSearchEntry } from "../lib/dateSearch";
@@ -787,7 +787,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
             {selecting ? t(selected.has(contextMenu.item.id) ? "取消选择" : "选择") : t("多选")}
           </MenuItem>}
           {contextMenu.item.kind === "snapshot" && <MenuItem onSelect={() => menuAction(copyItem)}>{t("复制")}</MenuItem>}
-          {contextMenu.item.kind === "snapshot" && <MenuItem onSelect={() => menuAction(annotateItem)}>{t("标注")}</MenuItem>}
+          {contextMenu.item.kind === "snapshot" && <MenuItem onSelect={() => menuAction((item) => void pinSnapshot(item.id).catch((e) => notify(errorText(e), "error")))}>{t("贴到桌面")}</MenuItem>}
           {contextMenu.item.kind === "recording" && <MenuItem onSelect={() => menuAction((item) => void openRecordingLocation(item.id).catch((e) => notify(errorText(e), "error")))}>{t("打开所在文件夹")}</MenuItem>}
           {contextMenu.item.managed !== false && <MenuItem danger onSelect={() => menuAction(deleteItem)}>{t("删除")}</MenuItem>}
         </Menu>

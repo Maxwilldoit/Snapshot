@@ -374,7 +374,7 @@ fn list_snapshots_now(state: &AppState) -> Vec<SnapshotRecord> {
     alive
 }
 
-fn find_record(state: &AppState, id: &str) -> Result<SnapshotRecord, String> {
+pub(crate) fn find_record(state: &AppState, id: &str) -> Result<SnapshotRecord, String> {
     let index_path = snapshot_index_path(state);
     let _guard = state.snapshot_index_lock.lock();
     find_snapshot_record(&index_path, id).ok_or_else(|| "找不到这条快照".to_string())
@@ -424,6 +424,7 @@ fn delete_snapshots_now(
         .partition(|item| ids.contains(&item.id));
     update_snapshot_history(&state.trash_dir, &dir, &removed, &kept)?;
     for record in removed {
+        overlay::dismiss_pin(app, &record.id);
         remove_thumbnail_files(state, &record.id);
     }
     let _ = app.emit("snapshots-changed", ());
@@ -543,6 +544,19 @@ pub(crate) fn replace_snapshot(
     remove_thumbnail_files(state, &original.id);
     let _ = write_thumbnail(state, &edited.id, image, None);
     Ok(edited)
+}
+
+pub(crate) async fn latest(app: AppHandle) -> Result<String, String> {
+    on_worker(app, |_, state| {
+        let dir = history_dir(state);
+        let _guard = state.snapshot_index_lock.lock();
+        read_snapshot_index(&dir.join("index.json"))
+            .into_iter()
+            .find(|r| dir.join(&r.file_name).is_file())
+            .map(|r| r.id)
+            .ok_or_else(|| "找不到这条快照".to_string())
+    })
+    .await
 }
 
 #[tauri::command]
