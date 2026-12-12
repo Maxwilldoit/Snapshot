@@ -6,6 +6,7 @@ type MediaKind = "snapshot" | "recording";
 export type MediaItem = {
   id: string;
   kind: MediaKind;
+  managed?: boolean;
   fileName: string;
   appName: string;
   width: number;
@@ -26,6 +27,7 @@ const snapshotItem = (record: SnapshotRecord): MediaItem => ({ ...record, kind: 
 const recordingItem = (record: RecordingRecord, meta?: RecordingMeta): MediaItem => ({
   id: record.id,
   kind: "recording",
+  managed: record.managed,
   fileName: record.fileName,
   appName: record.appName,
   width: meta?.width || 16,

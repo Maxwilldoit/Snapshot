@@ -1,4 +1,5 @@
 export const historyEnglish: Record<string, string> = {
+  "打开所在文件夹": "Show in folder",
   "清空润色历史": "Clear enhancement history",
   "删除润色记录？": "Delete enhancement history entries?",
   "将永久删除 {count} 条润色记录，Prompt 库不受影响。": "Permanently delete {count} entries. Your Prompt Library is unaffected.",

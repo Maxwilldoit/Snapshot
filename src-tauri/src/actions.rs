@@ -514,7 +514,7 @@ async fn perform_with_trace(
         "prompts" => prompt_library::show_prompt_library(app.clone())
             .await
             .map(|_| String::new()),
-        "record" => recording::toggle_recording(app.clone(), None)
+        "record" => recording::recording_shortcut(app.clone())
             .await
             .map(|status| {
                 if status.active {

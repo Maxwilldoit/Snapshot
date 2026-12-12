@@ -76,7 +76,7 @@ pub(crate) struct Settings {
     pub(crate) snapshot_format: String,
     #[serde(default)]
     pub(crate) save_dir: String,
-    /// 录制产物目录。留空则沿用 save_dir，再空则落到「下载」。
+    /// 录制产物目录。留空时使用截图目录下的 Recordings，默认下载/Snapshot/Recordings。
     #[serde(default)]
     pub(crate) recording_dir: String,
     #[serde(default = "default_shutter_sound")]

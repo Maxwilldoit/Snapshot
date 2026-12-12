@@ -15,7 +15,7 @@ import {
   resizeQuickMenu,
   runAction,
   showPromptLibrary,
-  toggleRecording,
+  startRecording, stopCurrentRecording, onRecordingChanged,
 } from "../lib/backend";
 import { cachedWindows, confirmWindow, ensureFreshWindows, isScreenCapturePermissionError, prefetchWindows, refreshWindows } from "../lib/windowList";
 import { formatDuration } from "../lib/format";
@@ -82,10 +82,12 @@ export function QuickMenuWindow() {
   const openPickerRef = useRef<(mode: "capture" | "record", force?: boolean) => Promise<void>>(async () => {});
   const lastQuickMenuSize = useRef<{ width: number; height: number } | null>(null);
 
+  const recordingRevision = useRef(0);
   const refresh = useCallback(() => {
     loadSettings().then(setSettings).catch(() => {});
     platformCapabilities().then((value) => setCaps(value ?? null)).catch(() => {});
-    getRecordingStatus().then((value) => value && setRecording(value)).catch(() => {});
+    const revision = ++recordingRevision.current;
+    getRecordingStatus().then((value) => value && revision === recordingRevision.current && setRecording(value)).catch(() => {});
     getShortcutConflicts()
       .then((list) => setConflicts(Array.isArray(list) ? list : []))
       .catch(() => {});
@@ -125,12 +127,14 @@ export function QuickMenuWindow() {
       // 菜单一出来就提前读窗口列表，选「快照」「录制」时多半已经读好了
       prefetchWindows();
     });
+    const recordingListener = onRecordingChanged((next) => { ++recordingRevision.current; setRecording(next); });
     const settingsListener = onSettingsChanged(setSettings);
     const focus = getCurrentWindow().onFocusChanged(({ payload }) => {
       if (!payload) void hideQuickMenu();
     });
     return () => {
       void opened.then((unlisten) => unlisten()).catch(() => {});
+      void recordingListener.then((off) => off()).catch(() => {});
       void settingsListener.then((unlisten) => unlisten()).catch(() => {});
       void focus.then((unlisten) => unlisten()).catch(() => {});
       // 自动收起那次 hideQuickMenu 还挂在计时器上。不撤掉的话，窗口已经关了它才触发，
@@ -286,7 +290,7 @@ export function QuickMenuWindow() {
     }
     showStatus({ kind: "busy", text: t("正在开始录 {app}…", { app: item.appName }) });
     try {
-      const next = await toggleRecording(item.id);
+      const next = await startRecording(item.id);
       setRecording(next);
       if (!directPicker) setView("menu");
       const message = next.message?.trim();
@@ -302,7 +306,7 @@ export function QuickMenuWindow() {
   async function startSystemRecording() {
     showStatus({ kind: "busy", text: t("正在开始录 {app}…", { app: t("录制") }) });
     try {
-      const next = await toggleRecording();
+      const next = await startRecording();
       setRecording(next);
       const message = next.message?.trim();
       showStatus({
@@ -317,7 +321,8 @@ export function QuickMenuWindow() {
   async function stopRecording() {
     showStatus({ kind: "busy", text: t("正在停止并保存录像…") });
     try {
-      const next = await toggleRecording();
+      if (recording.startedAt == null) return;
+      const next = await stopCurrentRecording(recording.startedAt);
       setRecording(next);
       if (next.active) {
         showStatus({ kind: "ok", text: t("录制还在继续") });
