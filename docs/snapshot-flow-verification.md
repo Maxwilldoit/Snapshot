@@ -4,7 +4,7 @@
 
 ## 自动检查
 
-- `npm run check` 通过。18 项脚本测试、739 项前端测试和 200 项 Rust 测试通过。依赖单独下载的 Pets 素材库的 1 项测试按项目配置跳过。翻译覆盖、架构检查、生产构建、Knip、格式、Clippy 和文档测试均通过。
+- `npm run check` 通过。18 项脚本测试、739 项前端测试和 202 项 Rust 测试通过。依赖单独下载的 Pets 素材库的 1 项测试按项目配置跳过。翻译覆盖、架构检查、生产构建、Knip、格式、Clippy 和文档测试均通过。
 - `swift test --package-path src-tauri/snapshot-recorder` 的 19 项测试通过。使用本地测试包的录屏组件执行 `--probe`，并用 `--recognize` 识别预览界面截图，得到「提取并复制文字」「贴到桌面」「收藏」「置顶」。
 - 对比 `bash scripts/contract-snapshot.sh` 的输出。标注改用 `commit_markup`，录屏改用 `start_recording` 与 `stop_recording`。新增的区域截图、贴图、历史管理和文字识别命令在前后端均有对应调用。新增设置 `indexText` 默认关闭。
 - 分别检查中文浅色和英文深色预览，覆盖键盘打开菜单、收藏与置顶、组合筛选、删除和恢复、Prompt 清空、快捷键冲突、标注复制与关闭确认、反向框选和微调。测试使用演示数据，网页预览不会操作系统剪贴板或采集桌面。
@@ -50,6 +50,7 @@
 - **标注与选区生命周期**：覆盖层底图未加载完成前忽略按下事件，`pointercancel` 后彻底复位选框；标注窗口在读取会话、保存完成倒计时与切换会话期间收到新的 `markup-request` 时按队列顺序衔接，不丢失请求或误关新会话。
 - **历史列表刷新与多词跨字段检索**：历史刷新按快照与录屏各自的版本号丢弃过期响应；开启本地文字识别后，对短多词查询同时按词元检索图片文字索引，使「应用名 / 日期 + 图片内文字」的组合查询无需跨进程传输全文即可命中，并在写入剪贴板历史删除或裁剪时同步清理备份以防已删敏感文本从备份复活。
 - **跨平台混合 DPI 多显示器窗口定位**：
-  - macOS 快捷菜单、标注窗口与覆盖层统一按目标屏幕逻辑点计算并维持「先 `LogicalSize` 后 `LogicalPosition`」（适配 AppKit 左下角原点）；
-  - Windows / Linux 的桌宠快捷菜单与启动台改为结合原生物理光标、桌宠物理外框与 Wayland `current_monitor` 解析锚点，不再用单一 `scale_factor` 乘 WebView 拼接 DIP 坐标；快捷菜单物理尺寸与象限偏移统一采用目标显示器的 `scale_factor`，并合并 `open_palette` 超时兜底与常规尺寸更新路径；
-  - Windows 无边框浮动窗口（快捷菜单、启动台、区域选框与桌面贴图）经 `os::set_window_bounds` 更新，若跨屏移动同步触发 `WM_DPICHANGED` 导致二次缩放或位移则当场按目标屏 DPI 补齐精确物理矩形；带标题栏的标注窗口首次打开优先落在光标所在屏幕，并在 Windows / Linux 上先移入目标屏再按目标屏缩放设定客户区逻辑尺寸。
+  - macOS 快捷菜单、标注窗口、覆盖层与桌宠启动恢复统一按目标屏幕逻辑点计算（桌宠按目标屏缩放换算恢复高度），并在 macOS 上维持「先 `LogicalSize` 后 `LogicalPosition`」（适配 AppKit 左下角原点）；
+  - Linux（GTK/GDK）统一按目标显示器的 `scale_factor` 换算为 `LogicalPosition` 与 `LogicalSize`，避免隐藏或跨屏窗口在 `PhysicalPosition` 下被旧 `window.scale_factor()` 错除，并在原生 Wayland 后端下显式忽略 Tao 返回的 `Ok((0, 0))` 光标与外框占位坐标（仅纯 X11 或 `GDK_BACKEND=x11` 启用全局坐标）；
+  - Windows / Linux 的桌宠快捷菜单与启动台结合原生光标、桌宠外框与 `current_monitor` 解析锚点，不再用单一 `scale_factor` 乘 WebView 拼接 DIP 坐标；快捷菜单尺寸与象限偏移统一采用目标显示器的 `scale_factor`，并用递增代数与有效尺寸校验收口 `open_palette` 超时兜底；
+  - Windows 无边框浮动窗口（桌宠初始落位、快捷菜单、启动台、区域选框与桌面贴图）在主线程经 `os::set_window_bounds` 原子更新并在 `WM_DPICHANGED` 二次缩放后立即补齐物理矩形；带标题栏的标注窗口首次打开优先落在光标所在屏幕，在主线程经 `os::place_decorated_window` 先移入目标工作区切换 DPI、再设定客户区 `LogicalSize` 并按包含标题栏/边框的实际外框居中。

@@ -341,10 +341,13 @@ pub(crate) fn show_launchpad(app: AppHandle, x: f64, y: f64) -> Result<(), Strin
         let size = monitor.size();
         #[cfg(target_os = "windows")]
         let _ = os::set_window_bounds(&window, origin.x, origin.y, size.width, size.height);
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "linux")]
         {
-            let _ = window.set_position(*origin);
-            let _ = window.set_size(size.to_logical::<f64>(monitor.scale_factor()));
+            let scale = monitor.scale_factor();
+            if os::global_coordinates_available() {
+                let _ = window.set_position(origin.to_logical::<f64>(scale));
+            }
+            let _ = window.set_size(size.to_logical::<f64>(scale));
         }
     }
     if let Some(pet) = app.get_webview_window("pet") {
