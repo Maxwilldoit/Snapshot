@@ -30,7 +30,7 @@ pub(crate) fn checked_file(directory: &Path, name: &str) -> Result<PathBuf, Stri
     Ok(directory.join(name))
 }
 
-fn copy_new(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub(crate) fn copy_new(source: &Path, destination: &Path) -> std::io::Result<()> {
     let mut input = fs::File::open(source)?;
     if !input.metadata()?.is_file() {
         return Err(std::io::Error::other("expected a regular file"));

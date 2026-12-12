@@ -9,7 +9,7 @@ import {
   listSnapshots,
   onRecordingsChanged,
   onSnapshotsChanged,
-  openSnapshotsDir,
+  openSnapshotsDir, openRecordingLocation,
 } from "../lib/backend";
 import { formatBytes, groupByDay } from "../lib/format";
 import { appIdSearchName, matchesSearchEntry } from "../lib/dateSearch";
@@ -405,7 +405,8 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
 
   const toggle = useCallback((id: string, range: boolean) => {
     const currentAnchor = anchorRef.current;
-    const list = filteredRef.current;
+    const list = filteredRef.current.filter((item) => item.managed !== false);
+    if (!list.some((item) => item.id === id)) return;
     let usedRange = false;
     setSelected((current) => {
       const next = new Set(current);
@@ -503,7 +504,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
       for (const item of all) {
         if (!idSet.has(item.id)) continue;
         if (item.kind === "snapshot") snapIds.push(item.id);
-        else recIds.push(item.id);
+        else if (item.managed !== false) recIds.push(item.id);
       }
       const [nextSnaps, nextRecs] = await Promise.all([
         snapIds.length ? deleteSnapshots(snapIds) : Promise.resolve(snapshots ?? []),
@@ -553,7 +554,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   );
 
   const total = items?.length ?? 0;
-  const visibleIds = useMemo(() => filtered.map((item) => item.id), [filtered]);
+  const visibleIds = useMemo(() => filtered.filter((item) => item.managed !== false).map((item) => item.id), [filtered]);
   const previewRecords = filtered.length ? filtered : (items ?? []);
   const allDeleting = total > 0 && deleteIds?.length === total;
   const allVisibleSelected = visibleIds.length > 0 && selected.size >= visibleIds.length && visibleIds.every((id) => selected.has(id));
@@ -768,12 +769,13 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
 
       {active && contextMenu && (
         <Menu className="history-actions-menu" anchor={contextMenu.anchor} point={contextMenu.point} onClose={closeMenu} label={t("历史操作")}>
-          <MenuItem onSelect={() => menuAction(selectItem)}>
+          {contextMenu.item.managed !== false && <MenuItem onSelect={() => menuAction(selectItem)}>
             {selecting ? t(selected.has(contextMenu.item.id) ? "取消选择" : "选择") : t("多选")}
-          </MenuItem>
+          </MenuItem>}
           {contextMenu.item.kind === "snapshot" && <MenuItem onSelect={() => menuAction(copyItem)}>{t("复制")}</MenuItem>}
           {contextMenu.item.kind === "snapshot" && <MenuItem onSelect={() => menuAction(annotateItem)}>{t("标注")}</MenuItem>}
-          <MenuItem danger onSelect={() => menuAction(deleteItem)}>{t("删除")}</MenuItem>
+          {contextMenu.item.kind === "recording" && <MenuItem onSelect={() => menuAction((item) => void openRecordingLocation(item.id).catch((e) => notify(errorText(e), "error")))}>{t("打开所在文件夹")}</MenuItem>}
+          {contextMenu.item.managed !== false && <MenuItem danger onSelect={() => menuAction(deleteItem)}>{t("删除")}</MenuItem>}
         </Menu>
       )}
 

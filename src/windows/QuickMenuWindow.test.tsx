@@ -100,14 +100,14 @@ describe("快捷菜单：截取自身主窗口", () => {
     const { user, calls } = await renderPalette((command) => {
       if (command === "platform_capabilities") return { os: "linux", displayServer: "Wayland", recording: { available: false } };
       if (command === "get_recording_status") return { active, target: active ? "Code" : null, startedAt: active ? Date.now() : null };
-      if (command === "toggle_recording") return { active: false, target: null, startedAt: null };
+      if (command === "stop_recording") return { active: false, target: null, startedAt: null };
       return undefined;
     });
     await screen.findByRole("option", { name: "Prompt 库" });
     expect(screen.queryByRole("option", { name: "录屏" })).toBeNull();
     if (active) {
       await user.click(await screen.findByRole("option", { name: /停止录制/ }));
-      expect(calls.filter((call) => call.command === "toggle_recording")).toHaveLength(1);
+      expect(calls.filter((call) => call.command === "stop_recording")).toHaveLength(1);
     } else {
       expect(screen.queryByRole("option", { name: /停止录制/ })).toBeNull();
       await user.keyboard("{ArrowDown}{ArrowDown}");
@@ -120,26 +120,26 @@ describe("快捷菜单：截取自身主窗口", () => {
       if (command === "platform_capabilities") return { os: "linux", displayServer: "Wayland", recording: { available: true }, scrolling: { available: false } };
       if (command === "get_recording_status") return { active: false, target: null, startedAt: null };
       if (command === "list_capturable_windows") return [];
-      if (command === "toggle_recording") return { active: true, target: "屏幕录制", startedAt: Date.now() };
+      if (command === "start_recording") return { active: true, target: "屏幕录制", startedAt: Date.now() };
       return undefined;
     });
     await user.click(await screen.findByRole("option", { name: "录屏" }));
     await waitFor(() => {
-      expect(calls.find((call) => call.command === "toggle_recording")?.payload).toEqual({ targetId: null });
+      expect(calls.find((call) => call.command === "start_recording")?.payload).toEqual({ targetId: null });
     });
     expect(screen.queryByText("选择要录制的窗口")).toBeNull();
   });
 
   it.each([
     ["截图", "run_action", { action: "capture", targetId: 75 }],
-    ["录屏", "toggle_recording", { targetId: 75 }],
+    ["录屏", "start_recording", { targetId: 75 }],
   ] as const)("选择应用快照进行%s时使用它的明确窗口 id", async (label, commandName, payload) => {
     const ownMain = { id: 75, pid: 4244, appName: "snapshot", title: "应用快照", minimized: false };
     const { calls, user } = await renderPalette((command) => {
       if (command === "get_recording_status") return { active: false, target: null, startedAt: null };
       if (command === "list_capturable_windows") return [...windowList, ownMain];
       if (command === "run_action") return "已复制 snapshot";
-      if (command === "toggle_recording") return { active: true, target: "snapshot", startedAt: 123 };
+      if (command === "start_recording") return { active: true, target: "snapshot", startedAt: 123 };
       return undefined;
     });
     await user.click(await screen.findByRole("option", { name: label }));
@@ -259,7 +259,7 @@ describe("快捷菜单：录制", () => {
     const { calls, user } = await renderPalette((command) => {
       if (command === "get_recording_status") return { active: false, target: null, startedAt: null } satisfies RecordingStatus;
       if (command === "list_capturable_windows") return windowList;
-      if (command === "toggle_recording") return { active: true, target: "Visual Studio Code", startedAt: 123 } satisfies RecordingStatus;
+      if (command === "start_recording") return { active: true, target: "Visual Studio Code", startedAt: 123 } satisfies RecordingStatus;
       return undefined;
     });
 
@@ -271,14 +271,14 @@ describe("快捷菜单：录制", () => {
     expect(await screen.findByText("开始录制 Visual Studio Code")).toBeTruthy();
 
     await waitFor(() => {
-      expect(calls.find((call) => call.command === "toggle_recording")?.payload).toEqual({ targetId: 73 });
+      expect(calls.find((call) => call.command === "start_recording")?.payload).toEqual({ targetId: 73 });
     });
   });
 
   it("正在录时那一行变成停止，点了直接停，不再列窗口", async () => {
     const { calls, user } = await renderPalette((command) => {
-      if (command === "get_recording_status") return { active: true, target: "Visual Studio Code", startedAt: Date.now() } satisfies RecordingStatus;
-      if (command === "toggle_recording") return { active: false, target: null, startedAt: null } satisfies RecordingStatus;
+      if (command === "get_recording_status") return { active: true, target: "Visual Studio Code", startedAt: 123 } satisfies RecordingStatus;
+      if (command === "stop_recording") return { active: false, target: null, startedAt: null } satisfies RecordingStatus;
       return undefined;
     });
 
@@ -287,7 +287,7 @@ describe("快捷菜单：录制", () => {
     await waitFor(() => expect(calls.some((call) => call.command === "hide_quick_menu")).toBe(true));
     expect(screen.queryByText("录制已保存")).toBeNull();
 
-    expect(calls.find((call) => call.command === "toggle_recording")?.payload).toEqual({ targetId: null });
+    expect(calls.find((call) => call.command === "stop_recording")?.payload).toEqual({ startedAt: 123 });
     expect(calls.some((call) => call.command === "list_capturable_windows")).toBe(false);
     expect(screen.queryByRole("listbox", { name: "选择要录制的窗口" })).toBeNull();
   });
