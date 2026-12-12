@@ -36,7 +36,7 @@ pub(crate) async fn set_media_flags(
     .await
 }
 
-fn cache_files(path: &Path, extension: &str, remove: bool) -> Result<u64, String> {
+pub(crate) fn cache_files(path: &Path, extension: &str, remove: bool) -> Result<u64, String> {
     let entries = match fs::read_dir(path) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),

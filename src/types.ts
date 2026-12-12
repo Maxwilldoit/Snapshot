@@ -161,6 +161,7 @@ export type PetEvent =
 export type PetPersistentState = "recording" | "shortcuts-paused";
 
 export interface Settings {
+  indexText?: boolean;
   baseUrl: string;
   model: string;
   hasApiKey: boolean;
@@ -287,6 +288,7 @@ export interface PlatformCapabilities {
   recordingMicrophone: CapabilityStatus;
   autostart: CapabilityStatus;
   /** 仅 Linux 下发：其余平台没有滚动长截图 */
+  textRecognition?: CapabilityStatus;
   region?: CapabilityStatus;
   scrolling?: CapabilityStatus;
   includeCursor: CapabilityStatus;

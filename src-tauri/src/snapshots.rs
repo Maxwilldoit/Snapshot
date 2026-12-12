@@ -145,6 +145,7 @@ pub(crate) fn write_snapshot_index(path: &Path, records: &[SnapshotRecord]) -> R
 /// 把截图落盘并登记进历史索引。
 /// 这里失败不该影响"已复制到剪贴板"这件事，所以调用方只记录不中断。
 pub(crate) fn store_snapshot_traced(
+    app: &AppHandle,
     state: &AppState,
     image: &RgbaImage,
     app_name: &str,
@@ -164,6 +165,7 @@ pub(crate) fn store_snapshot_traced(
             remove_thumbnail_files(state, &record.id);
             return Err(error);
         }
+        recognition::add(app, state, &dir, &record);
     }
     trace.mark("history_index");
     Ok(record)
@@ -364,6 +366,7 @@ fn list_snapshots_now(state: &AppState) -> Vec<SnapshotRecord> {
                 Err(err) => err.kind() != std::io::ErrorKind::NotFound,
             });
     for item in &dropped {
+        recognition::forget(state, &dir, &item.id);
         remove_thumbnail_files(state, &item.id);
     }
     let mut repaired = false;
@@ -431,6 +434,7 @@ fn delete_snapshots_now(
     update_snapshot_history(&state.trash_dir, &dir, &removed, &kept)?;
     for record in removed {
         overlay::dismiss_pin(app, &record.id);
+        recognition::forget(state, &dir, &record.id);
         remove_thumbnail_files(state, &record.id);
     }
     let _ = app.emit("snapshots-changed", ());
@@ -549,6 +553,7 @@ pub(crate) fn replace_snapshot(
         let _ = fs::remove_file(dir.join(&edited.file_name));
         return Err(error);
     }
+    recognition::forget(state, dir, &original.id);
     remove_thumbnail_files(state, &original.id);
     let _ = write_thumbnail(state, &edited.id, image, None);
     Ok(edited)

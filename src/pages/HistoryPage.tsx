@@ -9,7 +9,7 @@ import {
   listSnapshots,
   onRecordingsChanged,
   onSnapshotsChanged,
-  setMediaFlags, pinSnapshot, openSnapshotsDir, openRecordingLocation,
+  copyImageText, setMediaFlags, pinSnapshot, openSnapshotsDir, openRecordingLocation,
 } from "../lib/backend";
 import { formatBytes, groupByDay } from "../lib/format";
 import { appIdSearchName, matchesSearchEntry } from "../lib/dateSearch";
@@ -28,6 +28,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { LoadingState } from "../components/LoadingState";
 import { SearchField } from "../components/SearchField";
 import { Menu, MenuItem } from "../components/Menu";
+import { useImageText } from "../hooks/useImageText";
 import { defaultFilter, HistoryFilters } from "../components/HistoryFilters";
 import { Keys } from "../components/ui/Keys";
 import { Toolbar } from "../app/Shell";
@@ -88,7 +89,7 @@ function sameRecordings(a: RecordingRecord[], b: RecordingRecord[]): boolean {
 
 /** 历史：日期自然随列表滚动 + 同行等高拼图 + 右侧极简时间尺；悬停左右浮出无损原图与元信息预览，点击快照直达标注。 */
 export function HistoryPage({ active = true }: { active?: boolean } = {}) {
-  const { settings, notify, conflicts, pendingPreviewId, consumePreviewId, navigate, pageCache } = useApp();
+  const { settings, caps, notify, conflicts, pendingPreviewId, consumePreviewId, navigate, pageCache } = useApp();
   const { t, language } = useI18n();
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -300,14 +301,15 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     }
     known.current = new Set(items.map((item) => item.id));
   }, [items]);
+  const textMatches = useImageText(query, active && !!settings.indexText);
   const filtered = useMemo(() => {
     const all = items ?? [];
     const matching = all.filter((item) => (filter.kind === "all" || item.kind === filter.kind)
       && (!filter.favorites || item.favorite)
-      && (!query.trim() || matchesSearchEntry(item.createdAt, [item.appName, item.fileName, appIdSearchName(item.appId)], query)));
+      && (!query.trim() || textMatches?.has(item.id) || matchesSearchEntry(item.createdAt, [item.appName, item.fileName, appIdSearchName(item.appId)], query)));
     if (filter.largest) return matching.sort((a,b) => b.sizeBytes - a.sizeBytes);
     return [...matching.filter((item) => item.pinned), ...matching.filter((item) => !item.pinned)];
-  }, [items, query, filter]);
+  }, [items, query, filter, textMatches]);
   const groups = useMemo(() => {
     void language;
     if (filter.largest) return filtered.length ? [{ key: "largest", label: t("大文件优先"), items: filtered }] : [];
@@ -562,6 +564,13 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     }
   }
 
+  async function copyRecognized(item: MediaItem) {
+    try {
+      await copyImageText(item.id);
+      notify(t("识别文字已复制"));
+    } catch (error) { notify(errorText(error), "error"); }
+  }
+
   function copyItem(item: MediaItem) {
     void copySnapshot(item.id)
       .then((message) => notify(message))
@@ -775,7 +784,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     </Toolbar>
   ) : (
     <Toolbar title={t("历史")}>
-      <SearchField active={active} value={query} onChange={updateQuery} label={t("搜索截图")} placeholder={t("搜索应用名或日期")} />
+      <SearchField active={active} value={query} onChange={updateQuery} label={t("搜索截图")} placeholder={settings.indexText ? t("搜索应用、日期或图中文字") : t("搜索应用名或日期")} />
       {active && items.length > 0 && <HistoryFilters value={filter} items={items} onChange={(next) => {
         setFilter(next);
         updateQuery(query);
@@ -812,6 +821,9 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
             {selecting ? t(selected.has(contextMenu.item.id) ? "取消选择" : "选择") : t("多选")}
           </MenuItem>}
           {contextMenu.item.kind === "snapshot" && <MenuItem onSelect={() => menuAction(copyItem)}>{t("复制")}</MenuItem>}
+          {contextMenu.item.kind === "snapshot" && caps?.textRecognition?.available && (
+            <MenuItem onSelect={() => menuAction(copyRecognized)}>{t("提取并复制文字")}</MenuItem>
+          )}
           {contextMenu.item.kind === "snapshot" && <MenuItem onSelect={() => menuAction((item) => void pinSnapshot(item.id).catch((e) => notify(errorText(e), "error")))}>{t("贴到桌面")}</MenuItem>}
           {contextMenu.item.managed !== false && <>
             <MenuItem onSelect={() => menuAction((item) => void flagItem(item, "favorite"))}>{contextMenu.item.favorite ? t("取消收藏") : t("收藏")}</MenuItem>

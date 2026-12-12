@@ -50,6 +50,22 @@ pub(crate) const SHORTCUT_ACTIONS: &[&str] = &[
     "palette",
 ];
 
+pub(crate) fn text_recognition_available() -> bool {
+    recorder::recorder_program().is_file()
+}
+
+pub(crate) fn recognize_text(path: &Path) -> Result<String, String> {
+    let output = Command::new(recorder::recorder_program())
+        .arg("--recognize")
+        .arg(path)
+        .output()
+        .map_err(|_| "本机文字识别不可用")?;
+    if !output.status.success() {
+        return Err("无法识别图片中的文字".into());
+    }
+    String::from_utf8(output.stdout).map_err(|_| "无法识别图片中的文字".into())
+}
+
 pub(crate) fn recording_uses_system_picker() -> bool {
     false
 }
@@ -115,6 +131,9 @@ pub(crate) fn capabilities() -> PlatformCapabilities {
         autostart: CapabilityStatus::probe(autostart::autostart_capability()),
         scrolling: None,
         include_cursor: CapabilityStatus::yes(),
+        text_recognition: CapabilityStatus {
+            available: text_recognition_available(),
+        },
         region: CapabilityStatus { available: true },
         clipboard_history: CapabilityStatus::yes(),
     }

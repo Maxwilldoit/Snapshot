@@ -38,6 +38,8 @@ pub(crate) fn default_appearance_id() -> String {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Settings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) index_text: bool,
     pub(crate) base_url: String,
     pub(crate) model: String,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -128,6 +130,7 @@ fn clamp_pet_scale(value: u32) -> u32 {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            index_text: false,
             base_url: String::new(),
             model: String::new(),
             has_api_key: false,
@@ -178,6 +181,7 @@ fn is_supported_action(action: &str) -> bool {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PreferencesPatch {
+    pub(crate) index_text: Option<bool>,
     pub(crate) snapshot_format: Option<String>,
     pub(crate) save_dir: Option<String>,
     pub(crate) recording_dir: Option<String>,
@@ -334,6 +338,12 @@ pub(crate) async fn save_shortcuts(
 }
 
 fn apply_patch_fields(target: &mut Settings, prefs: &PreferencesPatch) -> Result<(), String> {
+    if let Some(value) = prefs.index_text {
+        if value && !os::text_recognition_available() {
+            return Err("本机文字识别不可用".into());
+        }
+        target.index_text = value;
+    }
     if let Some(value) = prefs.snapshot_format.as_ref() {
         target.snapshot_format = value.clone();
     }
@@ -431,6 +441,9 @@ pub(crate) fn apply_preferences_patch(
         let _ = app.emit("recordings-changed", ());
     }
     emit_settings(app, &committed);
+    if prefs.index_text.is_some() || (prefs.save_dir.is_some() && committed.index_text) {
+        crate::recognition::reset(app, state)?;
+    }
     Ok(committed)
 }
 

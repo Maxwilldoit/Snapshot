@@ -7,6 +7,9 @@
 mod apps;
 mod autostart;
 mod clipboard;
+#[path = "../tesseract.rs"]
+mod text;
+pub(crate) use text::{recognize_text, text_recognition_available};
 mod icon;
 mod portal;
 mod recording;
@@ -153,6 +156,9 @@ pub(crate) fn capabilities() -> PlatformCapabilities {
         autostart: CapabilityStatus::probe(autostart::autostart_capability()),
         scrolling: Some(scrolling),
         include_cursor: CapabilityStatus::yes(),
+        text_recognition: CapabilityStatus {
+            available: text_recognition_available(),
+        },
         region: CapabilityStatus {
             available: region_available(),
         },

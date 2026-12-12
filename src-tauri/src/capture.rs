@@ -224,19 +224,20 @@ pub(crate) fn finalize_capture(
         clipboard::copy_image(&image)
     };
     trace.mark("clipboard");
-    let archived = match snapshots::store_snapshot_traced(state, &image, app_name, app_id, &trace) {
-        Ok(record) => {
-            let _ = app.emit("snapshots-changed", &record);
-            true
-        }
-        Err(error) => {
-            eprintln!("snapshot: could not save snapshot for {app_name}: {error}");
-            if copied.is_ok() && os::clipboard_history_supported() {
-                clipboard_history::record_unarchived(app, state, image);
+    let archived =
+        match snapshots::store_snapshot_traced(app, state, &image, app_name, app_id, &trace) {
+            Ok(record) => {
+                let _ = app.emit("snapshots-changed", &record);
+                true
             }
-            false
-        }
-    };
+            Err(error) => {
+                eprintln!("snapshot: could not save snapshot for {app_name}: {error}");
+                if copied.is_ok() && os::clipboard_history_supported() {
+                    clipboard_history::record_unarchived(app, state, image);
+                }
+                false
+            }
+        };
     copied?;
     let _ = app.emit("pet-event", "capture.success");
     let suffix = cursor_degraded.unwrap_or_default();
@@ -442,6 +443,7 @@ pub(crate) async fn commit_markup(
         if save && changed {
             let edited = snapshots::replace_snapshot(state, &session.source, &image)?;
             overlay::dismiss_pin(app, &session.source.record.id);
+            recognition::add(app, state, &session.source.directory, &edited);
             session.source.record = edited;
             let _ = app.emit("snapshots-changed", ());
         }

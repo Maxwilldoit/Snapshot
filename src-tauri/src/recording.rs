@@ -947,6 +947,7 @@ mod tests {
             autostart: CapabilityStatus::yes(),
             scrolling: None,
             include_cursor: CapabilityStatus::no(),
+            text_recognition: CapabilityStatus::no(),
             region: CapabilityStatus::yes(),
             clipboard_history: CapabilityStatus::no(),
         };

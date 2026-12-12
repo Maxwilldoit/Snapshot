@@ -541,6 +541,11 @@ struct SnapshotRecorder {
         }
 
         do {
+            if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--recognize" {
+                let text = try recognizeText(at: CommandLine.arguments[2])
+                FileHandle.standardOutput.write(Data(text.utf8))
+                return
+            }
             // ScreenCaptureKit 最终会进入 WindowServer/CGS。普通命令行进程不会像 .app
             // 那样自动初始化 AppKit；未初始化就枚举窗口会触发 CGS_REQUIRE_INIT。
             let application = NSApplication.shared
