@@ -135,7 +135,7 @@ function PinWindow() {
   const [locked, setLocked] = useState(false);
   const [opacity, setOpacity] = useState(1);
   const ratio = useRef(1);
-  const width = useRef(0);
+  const zoom = useRef<{ edge: number; minimum: number } | null>(null);
   const pending = useRef(0);
   useEffect(() => {
     const keyboard = (e: KeyboardEvent) => {
@@ -157,17 +157,23 @@ function PinWindow() {
           setOpacity((n) => Math.max(0.15, Math.min(1, n - event.deltaY * 0.003)));
           return;
         }
-        const r = ratio.current > 0 ? ratio.current : 1;
-        const maxWidth = Math.max(1, Math.min(4096, 4096 * r));
-        const minWidth = Math.min(maxWidth, Math.max(72, 72 * r));
-        const w = width.current || innerWidth * devicePixelRatio;
-        width.current = Math.max(minWidth, Math.min(maxWidth, w * Math.exp(-event.deltaY * 0.002)));
+        // 用长边的物理像素累积缩放。短边可以小于 72，细长贴图就不会在缩小时跳大。
+        const r = ratio.current;
+        const wide = r >= 1;
+        if (!zoom.current) {
+          const edge = (wide ? innerWidth : innerHeight) * devicePixelRatio;
+          zoom.current = { edge, minimum: Math.min(72, edge) };
+        }
+        const { edge, minimum } = zoom.current;
+        const requested = edge * Math.exp(-event.deltaY * 0.002);
+        const next = Math.max(minimum, Math.min(Math.max(4096, edge), requested));
+        if (next === edge) return;
+        zoom.current.edge = next;
         cancelAnimationFrame(pending.current);
         pending.current = requestAnimationFrame(() => {
-          const target = width.current;
-          void native.setSize(
-            new PhysicalSize(Math.max(1, Math.round(target)), Math.max(1, Math.round(target / r))),
-          );
+          const long = Math.max(1, Math.round(next));
+          const short = Math.max(1, Math.round(wide ? next / r : next * r));
+          void native.setSize(wide ? new PhysicalSize(long, short) : new PhysicalSize(short, long));
         });
       }}
     >

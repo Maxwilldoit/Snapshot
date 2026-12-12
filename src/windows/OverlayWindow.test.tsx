@@ -29,6 +29,26 @@ async function windowFixture(
   return { surface, image, commands: (name: string) => calls.filter((call) => call.command === name) };
 }
 
+async function pinWheel(width: number, height: number, scale = 1) {
+  vi.stubGlobal("innerWidth", width);
+  vi.stubGlobal("innerHeight", height);
+  vi.stubGlobal("devicePixelRatio", scale);
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+    cb(0);
+    return 1;
+  });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const { surface, commands } = await windowFixture("pin-image", { width, height });
+  return (deltaY: number) => {
+    fireEvent.wheel(surface, { deltaY });
+    const value = commands("plugin:window|set_size").at(-1)?.args.value as
+      | { size: { width: number; height: number } }
+      | undefined;
+    const size = value?.size ?? { width: width * scale, height: height * scale };
+    return { width: size.width, height: size.height };
+  };
+}
+
 describe("区域截图和桌面贴图", () => {
   it("反向选择时按物理像素微调，按两次回车只提交一次", async () => {
     const { surface, commands } = await windowFixture("region-21");
@@ -71,24 +91,36 @@ describe("区域截图和桌面贴图", () => {
   });
 
   it("竖长贴图放大到高度上限后反向滚轮立即缩小，不会出现空转死区", async () => {
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-      cb(0);
-      return 1;
-    });
-    vi.stubGlobal("cancelAnimationFrame", vi.fn());
-    const { surface, commands } = await windowFixture("pin-tall-image", { width: 400, height: 1600 });
-    // ratio = 0.25，最大尺寸应钳制在 1024 × 4096，继续放大也不会把内部宽度推高到 4096
-    fireEvent.wheel(surface, { deltaY: -5000 });
-    fireEvent.wheel(surface, { deltaY: -5000 });
-    const sizes = () =>
-      commands("plugin:window|set_size").map((call) => {
-        const size = (call.args.value as { size: { width: number; height: number } }).size;
-        return { width: size.width, height: size.height };
-      });
-    expect(sizes().at(-1)).toEqual({ width: 1024, height: 4096 });
-    fireEvent.wheel(surface, { deltaY: 100 });
-    const shrunk = sizes().at(-1)!;
+    const wheel = await pinWheel(400, 1600);
+    wheel(-5000);
+    expect(wheel(-5000)).toEqual({ width: 1024, height: 4096 });
+    const shrunk = wheel(100);
     expect(shrunk.width).toBeLessThan(1024);
     expect(shrunk.height).toBeLessThan(4096);
+  });
+
+  it.each([
+    [800, 40, 1, 655, 33],
+    [512, 8, 2, 838, 13],
+    [8, 512, 2, 13, 838],
+  ])("窄条贴图 %i × %i，像素比 %i，缩小时不会反向放大", async (w, h, dpr, width, height) => {
+    const wheel = await pinWheel(w, h, dpr);
+    expect(wheel(100)).toEqual({ width, height });
+    expect(wheel(-100)).toEqual({ width: w * dpr, height: h * dpr });
+  });
+
+  it("超宽贴图在上下限都能立即反向缩放", async () => {
+    const wheel = await pinWheel(1024, 16);
+    expect(wheel(-5000)).toEqual({ width: 4096, height: 64 });
+    expect(wheel(100).width).toBeLessThan(4096);
+    expect(wheel(5000)).toEqual({ width: 72, height: 1 });
+    expect(wheel(-100).width).toBeGreaterThan(72);
+  });
+
+  it("小于常规下限的贴图仍能回到初始尺寸", async () => {
+    const wheel = await pinWheel(32, 16);
+    expect(wheel(100)).toEqual({ width: 32, height: 16 });
+    expect(wheel(-100).width).toBeGreaterThan(32);
+    expect(wheel(5000)).toEqual({ width: 32, height: 16 });
   });
 });
