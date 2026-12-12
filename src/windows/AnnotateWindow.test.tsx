@@ -448,5 +448,37 @@ describe("截图标注：对象编辑与裁剪出口", () => {
     await act(async () => { await emit("annotate-ready"); });
     expect(button("保存").disabled).toBe(true);
     expect(screen.getByText("没有待标注的截图")).toBeTruthy();
+    key({ key: "Escape" });
+    await waitFor(() => expect(calls.at(-1)).toEqual({ command: "annotate_close", args: { sessionId: null } }));
+  });
+
+  it("读取当前标注会话期间收到新截图切换请求时排队等待会话 ID，不会以空 replacing 循环触发", async () => {
+    let resolveSession!: (session: { id: number; title: string; imageData: string }) => void;
+    const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+    setupTauriMock((command, payload) => {
+      calls.push({ command, args: invokeArgs(payload) });
+      if (command === "get_annotate_session") {
+        return new Promise((resolve) => {
+          resolveSession = resolve;
+        });
+      }
+      return undefined;
+    }, { currentWindow: "annotate", shouldMockEvents: true });
+    render(<AnnotateWindow />);
+    await waitFor(() => expect(calls.some((c) => c.command === "get_annotate_session")).toBe(true));
+
+    await act(async () => {
+      await emit("markup-request", "snap-next");
+    });
+    expect(calls.filter((c) => c.command === "annotate_snapshot")).toHaveLength(0);
+
+    await act(async () => {
+      resolveSession({ id: 7, title: "首张", imageData: "data:image/png;base64,first" });
+    });
+    await waitFor(() =>
+      expect(calls.filter((c) => c.command === "annotate_snapshot")).toEqual([
+        { command: "annotate_snapshot", args: { id: "snap-next", replacing: 7 } },
+      ]),
+    );
   });
 });

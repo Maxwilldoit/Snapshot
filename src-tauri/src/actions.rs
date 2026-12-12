@@ -323,8 +323,14 @@ fn palette_position(
             (px, py, monitor)
         }
         None => {
-            let cursor = app.cursor_position().ok();
-            let monitor = cursor
+            #[cfg(target_os = "macos")]
+            let monitor = os::cursor_position()
+                .and_then(|(x, y)| app.monitor_from_point(x, y).ok().flatten())
+                .or_else(|| window.primary_monitor().ok().flatten());
+            #[cfg(not(target_os = "macos"))]
+            let monitor = app
+                .cursor_position()
+                .ok()
                 .and_then(|point| monitor_at(window, point.x, point.y))
                 .or_else(|| window.primary_monitor().ok().flatten());
             match &monitor {

@@ -17,6 +17,9 @@
   display: block;
   -webkit-user-drag: none;
 }
+.pin-view img {
+  object-fit: contain;
+}
 .region-view img,
 .region-view div {
   pointer-events: none;

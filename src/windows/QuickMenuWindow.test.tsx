@@ -523,6 +523,36 @@ describe("快捷菜单：窗口大小", () => {
     expect(screen.getAllByRole("option")).toHaveLength(7);
   });
 
+  it("贴图关闭推送 overlays-changed 后，再次呼出快捷菜单首帧即按新行数测量，无残留行跳变", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("palette") ? parseFloat((this.parentElement as HTMLElement).style.width) || 0 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      if (!this.isConnected || !this.classList.contains("palette")) return 0;
+      const menu = this.querySelector(".palette-menu");
+      return menu ? menu.querySelectorAll(".palette-item").length * 32 + 8 : 140;
+    });
+    let pinned = true;
+    const { calls } = await renderPalette((command) => {
+      if (command === "platform_capabilities") return { os: "macos", recording: { available: true }, region: { available: true } };
+      if (command === "overlay_status") return pinned ? { pinned: true, visible: true } : new Promise(() => {});
+      return undefined;
+    });
+    await screen.findByRole("option", { name: "隐藏全部贴图" });
+    pinned = false;
+    await act(async () => {
+      await emit("overlays-changed", { pinned: false, visible: false });
+    });
+    const beforeOpen = calls.filter((c) => c.command === "resize_quick_menu").length;
+    await act(async () => {
+      await emit("palette-opened");
+    });
+    expect(screen.queryByRole("option", { name: /贴图/ })).toBeNull();
+    expect(screen.getAllByRole("option")).toHaveLength(7);
+    const openResizes = calls.filter((c) => c.command === "resize_quick_menu").slice(beforeOpen);
+    expect(openResizes).toEqual([{ command: "resize_quick_menu", payload: { width: 220 + 24, height: 7 * 32 + 8 + 24 } }]);
+  });
+
   it("面板始终保持纯白底色，不受深色主题覆盖", async () => {
     const paletteStyles = (await import("../styles.css?raw")).default;
     document.documentElement.dataset.theme = "dark";

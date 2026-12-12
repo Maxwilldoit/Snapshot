@@ -123,4 +123,81 @@ describe("区域截图和桌面贴图", () => {
     expect(wheel(-100).width).toBeGreaterThan(32);
     expect(wheel(5000)).toEqual({ width: 32, height: 16 });
   });
+
+  it("跨不同像素密度显示器拖动后，滚轮按新屏幕物理尺寸平滑衔接，且加载前滚轮不污染比例", async () => {
+    vi.stubGlobal("innerWidth", 400);
+    vi.stubGlobal("innerHeight", 200);
+    vi.stubGlobal("devicePixelRatio", 2);
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+    setupTauriMock((command, args) => {
+      calls.push({ command, args: invokeArgs(args) });
+    }, { currentWindow: "pin-cross-dpi", shouldMockEvents: true });
+    vi.resetModules();
+    const { default: OverlayWindow } = await import("./OverlayWindow");
+    const { container } = render(<OverlayWindow />);
+    const surface = screen.getByRole("main");
+    const image = container.querySelector("img")!;
+
+    // 图片加载完成前滚轮不发起缩放，也不按默认比例锁定正方形
+    fireEvent.wheel(surface, { deltaY: -200 });
+    expect(calls.filter((c) => c.command === "plugin:window|set_size")).toHaveLength(0);
+
+    Object.defineProperties(image, {
+      naturalWidth: { value: 800 },
+      naturalHeight: { value: 400 },
+    });
+    fireEvent.load(image);
+    fireEvent.wheel(surface, { deltaY: 0 });
+
+    // 先在 2x 屏微调一次（物理 800×400 -> 略放大），再移到 1x 副屏（系统保持逻辑尺寸，物理减半）
+    fireEvent.wheel(surface, { deltaY: -100 });
+    const onRetina = (calls.filter((c) => c.command === "plugin:window|set_size").at(-1)!.args.value as {
+      size: { width: number; height: number };
+    }).size;
+    expect(onRetina.width).toBeGreaterThan(800);
+    expect(Math.round(onRetina.width / onRetina.height)).toBe(2);
+
+    vi.stubGlobal("devicePixelRatio", 1);
+    fireEvent.wheel(surface, { deltaY: 100 });
+    const onStandard = (calls.filter((c) => c.command === "plugin:window|set_size").at(-1)!.args.value as {
+      size: { width: number; height: number };
+    }).size;
+    // 回到初始逻辑尺寸 400×200（1x 物理像素），不会跳成 800×400
+    expect({ width: onStandard.width, height: onStandard.height }).toEqual({ width: 400, height: 200 });
+  });
+
+  it("区域选框在 show_overlay 完成前忽略隐藏窗口失焦，展示后失焦正常取消", async () => {
+    let finishShow!: () => void;
+    const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+    setupTauriMock((command, args) => {
+      calls.push({ command, args: invokeArgs(args) });
+      if (command === "show_overlay") {
+        return new Promise<void>((resolve) => {
+          finishShow = resolve;
+        });
+      }
+    }, { currentWindow: "region-99", shouldMockEvents: true });
+    vi.resetModules();
+    const { default: OverlayWindow } = await import("./OverlayWindow");
+    const { container } = render(<OverlayWindow />);
+    const image = container.querySelector("img")!;
+    Object.defineProperties(image, {
+      naturalWidth: { value: 1600 },
+      naturalHeight: { value: 900 },
+    });
+    fireEvent.load(image);
+    fireEvent.blur(window);
+    expect(calls.filter((c) => c.command === "plugin:window|close")).toHaveLength(0);
+
+    finishShow();
+    await waitFor(() => {
+      fireEvent.blur(window);
+      expect(calls.filter((c) => c.command === "plugin:window|close").length).toBeGreaterThan(0);
+    });
+  });
 });
