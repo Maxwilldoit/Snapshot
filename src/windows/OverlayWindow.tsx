@@ -80,7 +80,7 @@ function RegionWindow() {
         void native.close();
       }}
       onPointerDown={(event) => {
-        if (event.button !== 0 || busy.current) return;
+        if (event.button !== 0 || busy.current || !loaded) return;
         event.currentTarget.setPointerCapture(event.pointerId);
         start.current = { x: event.clientX, y: event.clientY };
         setPointer(start.current);
@@ -89,6 +89,11 @@ function RegionWindow() {
       onPointerMove={(event) => {
         if (start.current && !adjusting)
           setPointer({ x: clamp(event.clientX, innerWidth), y: clamp(event.clientY, innerHeight) });
+      }}
+      onPointerCancel={() => {
+        start.current = null;
+        setAdjusting(false);
+        setPointer(null);
       }}
       onPointerUp={(event) => {
         if (event.button !== 0 || !start.current || adjusting) return;

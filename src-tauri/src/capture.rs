@@ -261,6 +261,11 @@ pub(crate) struct AnnotateSession {
     source: snapshots::SnapshotSource,
 }
 
+fn next_annotate_session_id() -> u64 {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+    SEQUENCE.fetch_add(1, Ordering::Relaxed)
+}
+
 pub(crate) fn open_annotate_window(
     app: &AppHandle,
     state: &AppState,
@@ -268,7 +273,6 @@ pub(crate) fn open_annotate_window(
     replacing: Option<u64>,
 ) -> Result<(), String> {
     let window = app.get_webview_window("annotate").ok_or("标注窗口不存在")?;
-    static SEQUENCE: AtomicU64 = AtomicU64::new(1);
     let (width_px, height_px) = (source.record.width, source.record.height);
     let title = source.record.app_name.clone();
     {
@@ -292,7 +296,7 @@ pub(crate) fn open_annotate_window(
             return Err("待标注的截图已更换，请重新打开标注".into());
         }
         *current = Some(AnnotateSession {
-            id: SEQUENCE.fetch_add(1, Ordering::Relaxed),
+            id: next_annotate_session_id(),
             source,
         });
     }
@@ -320,6 +324,12 @@ pub(crate) fn open_annotate_window(
         let area = monitor.work_area();
         let x = area.position.x as f64 + (area.size.width as f64 - width * scale) / 2.0;
         let y = area.position.y as f64 + (area.size.height as f64 - height * scale) / 2.0;
+        #[cfg(target_os = "macos")]
+        let _ = window.set_position(tauri::LogicalPosition::new(
+            (x / scale).round(),
+            (y / scale).round(),
+        ));
+        #[cfg(not(target_os = "macos"))]
         let _ = window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
     } else {
         let _ = window.center();
@@ -453,6 +463,11 @@ pub(crate) async fn commit_markup(
                 clipboard::copy_image(&image)
             };
             if save && changed {
+                if result.is_err() {
+                    // Advance session ID so reopening the committed image uses a fresh
+                    // media://markup/<id> URL instead of hitting the document image cache.
+                    session.id = next_annotate_session_id();
+                }
                 // A retry must operate on the edited record, not archive it a second time.
                 return Ok(result.err());
             }

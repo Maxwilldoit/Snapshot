@@ -308,11 +308,20 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   const textMatches = useImageText(query, active && !!settings.indexText);
   const filtered = useMemo(() => {
     const all = items ?? [];
+    const ocrMatch = textMatches
+      ? (itemId: string) => (token: string) => textMatches.get(token)?.has(itemId) ?? false
+      : null;
     const matching = all.filter((item) => (filter.kind === "all" || item.kind === filter.kind)
       && (!filter.favorites || item.favorite)
       && (!filter.pinned || item.pinned)
       && (!filter.source || item.appName === filter.source)
-      && (!query.trim() || textMatches?.has(item.id) || matchesSearchEntry(item.createdAt, [item.appName, item.fileName, appIdSearchName(item.appId)], query)));
+      && (!query.trim() || matchesSearchEntry(
+        item.createdAt,
+        [item.appName, item.fileName, appIdSearchName(item.appId)],
+        query,
+        undefined,
+        ocrMatch ? ocrMatch(item.id) : undefined,
+      )));
     if (filter.largest) return matching.sort((a,b) => b.sizeBytes - a.sizeBytes);
     return [...matching.filter((item) => item.pinned), ...matching.filter((item) => !item.pinned)];
   }, [items, query, filter, textMatches]);
@@ -559,6 +568,8 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
         if (item.kind === "snapshot") snapIds.push(item.id);
         else if (item.managed !== false) recIds.push(item.id);
       }
+      if (snapIds.length) ++revisions.current.snapshot;
+      if (recIds.length) ++revisions.current.recording;
       const [nextSnaps, nextRecs] = await Promise.all([
         snapIds.length ? deleteSnapshots(snapIds) : Promise.resolve(snapshots ?? []),
         recIds.length ? deleteRecordings(recIds) : Promise.resolve(recordings),
@@ -569,13 +580,11 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
       const concurrent = live.filter((s) => !existing.has(s.id) && !nextSnaps.some((r) => r.id === s.id));
       flip.capture();
       if (snapIds.length) {
-        ++revisions.current.snapshot;
         const merged = [...concurrent, ...nextSnaps];
         snapshotsRef.current = merged;
         setSnapshots(merged);
       }
       if (recIds.length) {
-        ++revisions.current.recording;
         recordingsRef.current = nextRecs;
         setRecordings(nextRecs);
       }
@@ -621,8 +630,8 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   async function flagItem(item: MediaItem, flag: "pinned" | "favorite") {
     const next = { favorite: !!item.favorite, pinned: !!item.pinned, [flag]: !item[flag] };
     try {
-      await setMediaFlags(item.kind, item.id, next.favorite, next.pinned);
       ++revisions.current[item.kind];
+      await setMediaFlags(item.kind, item.id, next.favorite, next.pinned);
       const update = <T extends SnapshotRecord | RecordingRecord>(records: T[]) =>
         records.map((record) => record.id === item.id ? { ...record, ...next } : record);
       if (item.kind === "snapshot") {

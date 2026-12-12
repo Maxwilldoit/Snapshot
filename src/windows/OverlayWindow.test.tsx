@@ -200,4 +200,39 @@ describe("区域截图和桌面贴图", () => {
       expect(calls.filter((c) => c.command === "plugin:window|close").length).toBeGreaterThan(0);
     });
   });
+
+  it("区域选框在底图加载前忽略按下事件，指针取消后彻底复位不会粘连跟随", async () => {
+    const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+    setupTauriMock((command, args) => {
+      calls.push({ command, args: invokeArgs(args) });
+    }, { currentWindow: "region-100", shouldMockEvents: true });
+    vi.resetModules();
+    const { default: OverlayWindow } = await import("./OverlayWindow");
+    const { container } = render(<OverlayWindow />);
+    const surface = screen.getByRole("main");
+    surface.setPointerCapture = vi.fn();
+
+    // 加载完成前按下并移动不会创建卡死的 0×0 选框
+    fireEvent.pointerDown(surface, { button: 0, clientX: 20, clientY: 20, pointerId: 1 });
+    fireEvent.pointerMove(surface, { clientX: 120, clientY: 120 });
+    expect(container.querySelector(".region-outline")).toBeNull();
+
+    const image = container.querySelector("img")!;
+    Object.defineProperties(image, {
+      naturalWidth: { value: 1600 },
+      naturalHeight: { value: 900 },
+    });
+    fireEvent.load(image);
+
+    fireEvent.pointerDown(surface, { button: 0, clientX: 20, clientY: 20, pointerId: 2 });
+    fireEvent.pointerMove(surface, { clientX: 140, clientY: 100 });
+    expect(container.querySelector(".region-outline")).toBeTruthy();
+
+    // 系统手势或合成器中断触发 pointercancel 后选框清除，后续移动不再粘连
+    fireEvent.pointerCancel(surface);
+    expect(container.querySelector(".region-outline")).toBeNull();
+    fireEvent.pointerMove(surface, { clientX: 240, clientY: 200 });
+    expect(container.querySelector(".region-outline")).toBeNull();
+    expect(calls.filter((c) => c.command === "finish_region")).toHaveLength(0);
+  });
 });

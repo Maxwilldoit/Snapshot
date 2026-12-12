@@ -481,4 +481,105 @@ describe("截图标注：对象编辑与裁剪出口", () => {
       ]),
     );
   });
+
+  it("保存中或「已保存」收尾阶段点击下一张截图不会丢失切换，连续快速点击只切换到最后一张且携带最新会话 ID", async () => {
+    let session = { id: 1, title: "首张", imageData: "data:image/png;base64,first" };
+    let resolveCommit!: (value: string | null) => void;
+    let finishFirstSwitch!: () => void;
+    const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+    setupTauriMock((command, payload) => {
+      const args = invokeArgs(payload);
+      calls.push({ command, args });
+      if (command === "get_annotate_session") return session;
+      if (command === "commit_markup") {
+        return new Promise<string | null>((resolve) => {
+          resolveCommit = resolve;
+        });
+      }
+      if (command === "annotate_snapshot") {
+        if (args.id === "snap-b") {
+          return new Promise<void>((resolve) => {
+            finishFirstSwitch = () => {
+              session = { id: 2, title: "第二张", imageData: "data:image/png;base64,second" };
+              void emit("annotate-ready").then(resolve);
+            };
+          });
+        }
+        if (args.id === "snap-d") {
+          session = { id: 3, title: "第四张", imageData: "data:image/png;base64,fourth" };
+          void emit("annotate-ready");
+        }
+      }
+      return undefined;
+    }, { currentWindow: "annotate", shouldMockEvents: true });
+
+    vi.stubGlobal("Image", class {
+      naturalWidth = 200;
+      naturalHeight = 100;
+      crossOrigin = "";
+      onload?: () => void;
+      set src(_value: string) { queueMicrotask(() => this.onload?.()); }
+    });
+    vi.stubGlobal("PointerEvent", MouseEvent);
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { callback(performance.now()); return 0; });
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({
+      setTransform: vi.fn(), translate: vi.fn(),
+      save: vi.fn(), restore: vi.fn(), clearRect: vi.fn(), drawImage: vi.fn(),
+      beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), quadraticCurveTo: vi.fn(), closePath: vi.fn(),
+      stroke: vi.fn(), fill: vi.fn(), rect: vi.fn(), fillRect: vi.fn(), strokeRect: vi.fn(),
+      arc: vi.fn(), clip: vi.fn(), setLineDash: vi.fn(),
+      getImageData: () => ({ data: new Uint8ClampedArray([10, 20, 30, 255]) }),
+      putImageData: vi.fn(),
+    }) as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) => cb(new Blob([new Uint8Array([9])], { type: "image/png" })));
+
+    render(<AnnotateWindow />);
+    await waitFor(() => expect(button("保存").disabled).toBe(false));
+
+    // 画一笔并点击保存，在 commit_markup 尚未落盘完成时连续点击 B -> C -> D
+    const canvas = screen.getByLabelText("截图标注画布") as HTMLCanvasElement;
+    canvas.setPointerCapture = vi.fn();
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 50));
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 5, clientY: 5, pointerId: 1 });
+    fireEvent.pointerMove(canvas, { clientX: 35, clientY: 25, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { button: 0, clientX: 35, clientY: 25, pointerId: 1 });
+    fireEvent.click(button("保存"));
+    await waitFor(() => expect(typeof resolveCommit).toBe("function"));
+
+    // 保存落盘期间先请求切换到 snap-b
+    await act(async () => {
+      await emit("markup-request", "snap-b");
+    });
+    expect(calls.some((c) => c.command === "annotate_snapshot")).toBe(false);
+
+    // 保存完成：不进入自动隐藏窗口倒计时，而是立即发起 snap-b 切换
+    await act(async () => {
+      resolveCommit(null);
+    });
+    await waitFor(() =>
+      expect(calls.filter((c) => c.command === "annotate_snapshot")).toEqual([
+        { command: "annotate_snapshot", args: { id: "snap-b", replacing: 1 } },
+      ]),
+    );
+    expect(calls.some((c) => c.command === "annotate_close")).toBe(false);
+
+    // snap-b 正在后台切换时用户又连续点击 snap-c、snap-d：合并中间项并用新会话 ID 2 切换到 snap-d
+    await act(async () => {
+      await emit("markup-request", "snap-c");
+      await emit("markup-request", "snap-d");
+    });
+    expect(calls.filter((c) => c.command === "annotate_snapshot")).toHaveLength(1);
+
+    await act(async () => {
+      finishFirstSwitch();
+    });
+    await waitFor(() =>
+      expect(calls.filter((c) => c.command === "annotate_snapshot")).toEqual([
+        { command: "annotate_snapshot", args: { id: "snap-b", replacing: 1 } },
+        { command: "annotate_snapshot", args: { id: "snap-d", replacing: 2 } },
+      ]),
+    );
+    expect(calls.some((c) => c.command === "annotate_close")).toBe(false);
+  });
 });
