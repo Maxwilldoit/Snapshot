@@ -589,10 +589,11 @@ fn scan_recordings(dir: &Path, exclude: Option<&Path>) -> Vec<RecordingRecord> {
 
 /// 目录解析不了（极端环境没有下载目录）时给空列表，与 list_snapshots 的口径一致
 pub(crate) fn list_recordings_now(state: &AppState) -> Vec<RecordingRecord> {
-    let Ok(dir) = resolve_recording_dir(state, &state.settings.lock()) else {
+    let Ok(dirs) = ActiveRecordingDirs::resolve(state) else {
         return Vec::new();
     };
-    list_recordings_in(state, &dir)
+    let meta = read_recording_meta(&state.recording_meta_path);
+    collect_recordings_in(&meta, &dirs)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -646,6 +647,48 @@ fn legacy_dir(state: &AppState, dir: &Path) -> PathBuf {
     }
 }
 
+struct ActiveRecordingDirs {
+    dir: PathBuf,
+    legacy: PathBuf,
+    canonical_dir: Option<PathBuf>,
+    canonical_legacy: Option<PathBuf>,
+}
+
+impl ActiveRecordingDirs {
+    fn new(dir: PathBuf, legacy: PathBuf) -> Self {
+        let canonical_dir = fs::canonicalize(&dir).ok();
+        let canonical_legacy = (legacy != dir)
+            .then(|| fs::canonicalize(&legacy).ok())
+            .flatten();
+        Self {
+            dir,
+            legacy,
+            canonical_dir,
+            canonical_legacy,
+        }
+    }
+
+    fn resolve(state: &AppState) -> Result<Self, String> {
+        let dir = resolve_recording_dir(state, &state.settings.lock())?;
+        let legacy = legacy_dir(state, &dir);
+        Ok(Self::new(dir, legacy))
+    }
+
+    fn contains(&self, file_path: &Path) -> bool {
+        let Some(parent) = file_path.parent() else {
+            return false;
+        };
+        if parent == self.dir || parent == self.legacy {
+            return true;
+        }
+        let Ok(canonical_parent) = fs::canonicalize(parent) else {
+            return false;
+        };
+        self.canonical_dir.as_deref() == Some(canonical_parent.as_path())
+            || self.canonical_legacy.as_deref() == Some(canonical_parent.as_path())
+    }
+}
+
 fn matches_file(path: &Path, record: &RecordingRecord, modified: u64) -> bool {
     path.file_name() == Some(OsStr::new(&record.file_name))
         && fs::symlink_metadata(path).is_ok_and(|m| {
@@ -653,8 +696,10 @@ fn matches_file(path: &Path, record: &RecordingRecord, modified: u64) -> bool {
         })
 }
 
-fn list_recordings_in(state: &AppState, dir: &Path) -> Vec<RecordingRecord> {
-    let meta = read_recording_meta(&state.recording_meta_path);
+fn collect_recordings_in(
+    meta: &HashMap<String, StoredRecordingMeta>,
+    dirs: &ActiveRecordingDirs,
+) -> Vec<RecordingRecord> {
     let mut records = Vec::new();
     let mut paths = std::collections::HashSet::new();
     for entry in meta.values() {
@@ -664,18 +709,20 @@ fn list_recordings_in(state: &AppState, dir: &Path) -> Vec<RecordingRecord> {
             modified,
         } = entry
         {
+            if !dirs.contains(path) {
+                continue;
+            }
             paths.insert(path.clone());
             if matches_file(path, record, *modified) {
                 records.push(record.clone());
             }
         }
     }
-    let legacy = legacy_dir(state, dir);
-    for mut record in scan_recordings(&legacy, None) {
-        if paths.contains(&legacy.join(&record.file_name))
+    for mut record in scan_recordings(&dirs.legacy, None) {
+        if paths.contains(&dirs.legacy.join(&record.file_name))
             || matches!(
                 meta.get(&record.id),
-                Some(StoredRecordingMeta::Managed { .. })
+                Some(StoredRecordingMeta::Managed { path, .. }) if dirs.contains(path)
             )
         {
             continue;
@@ -737,6 +784,7 @@ pub(crate) fn set_flags(
     favorite: bool,
     pinned: bool,
 ) -> Result<(), String> {
+    let dirs = ActiveRecordingDirs::resolve(state)?;
     let _guard = RECORDING_META_LOCK.lock();
     let index = &state.recording_meta_path;
     let mut meta: HashMap<String, StoredRecordingMeta> =
@@ -749,6 +797,9 @@ pub(crate) fn set_flags(
     else {
         return Err("录像路径无效".into());
     };
+    if !dirs.contains(path) {
+        return Err("录像路径无效".into());
+    }
     if !matches_file(path, record, *modified) {
         return Err("录像文件已被移动或删除".into());
     }
@@ -816,6 +867,7 @@ pub(crate) async fn delete_recordings(
     ids: Vec<String>,
 ) -> Result<Vec<RecordingRecord>, String> {
     on_worker(app, move |app, state| {
+        let dirs = ActiveRecordingDirs::resolve(state)?;
         let _guard = state.trash_lock.lock();
         let _meta_guard = RECORDING_META_LOCK.lock();
         let index = &state.recording_meta_path;
@@ -830,6 +882,9 @@ pub(crate) async fn delete_recordings(
             else {
                 return Err("录像路径无效".to_string());
             };
+            if !dirs.contains(path) {
+                return Err("录像路径无效".to_string());
+            }
             if !matches_file(path, record, *modified) {
                 return Err("录像文件已被移动或删除".to_string());
             }
@@ -877,6 +932,7 @@ pub(crate) fn restore_recording(
 }
 
 fn recording_path(state: &AppState, id: &str) -> Result<PathBuf, String> {
+    let dirs = ActiveRecordingDirs::resolve(state)?;
     let meta = read_recording_meta(&state.recording_meta_path);
     if let Some(StoredRecordingMeta::Managed {
         path,
@@ -884,6 +940,9 @@ fn recording_path(state: &AppState, id: &str) -> Result<PathBuf, String> {
         modified,
     }) = meta.get(id)
     {
+        if !dirs.contains(path) {
+            return Err("录像路径无效".into());
+        }
         return matches_file(path, record, *modified)
             .then(|| path.clone())
             .ok_or_else(|| "录像文件已被移动或删除".to_string());
@@ -892,8 +951,7 @@ fn recording_path(state: &AppState, id: &str) -> Result<PathBuf, String> {
     if recording_stem(&file_name).is_none() {
         return Err("只能读取本应用录制的视频".into());
     }
-    let dir = resolve_recording_dir(state, &state.settings.lock())?;
-    let path = trash::checked_file(&legacy_dir(state, &dir), &file_name)?;
+    let path = trash::checked_file(&dirs.legacy, &file_name)?;
     if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
         return Err("录像路径无效".into());
     }
@@ -1087,6 +1145,64 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(crate::json_backup_path(&path));
         assert!(super::read_recording_meta(&path).is_empty());
+    }
+
+    #[test]
+    fn managed_recordings_follow_the_active_recording_directory() {
+        let base = std::env::temp_dir().join(format!(
+            "snapshot-recording-dirs-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        let index = base.join("recording-meta.json");
+        let dir_a = base.join("workspace-a");
+        let dir_b = base.join("workspace-b");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+
+        let file_a = dir_a.join("Snapshot-2026-11-12_10-00-00.mp4");
+        let file_b = dir_b.join("Snapshot-2026-11-12_11-00-00.mp4");
+        std::fs::write(&file_a, b"clip-a").unwrap();
+        std::fs::write(&file_b, b"clip-b-data").unwrap();
+
+        let rec_a = super::RecordingRecord {
+            id: "rec-a".into(),
+            file_name: "Snapshot-2026-11-12_10-00-00.mp4".into(),
+            app_name: "Code".into(),
+            app_id: None,
+            created_at: 100,
+            size_bytes: 6,
+            favorite: true,
+            pinned: false,
+            managed: true,
+        };
+        let rec_b = super::RecordingRecord {
+            id: "rec-b".into(),
+            file_name: "Snapshot-2026-11-12_11-00-00.mp4".into(),
+            app_name: "Browser".into(),
+            app_id: None,
+            created_at: 200,
+            size_bytes: 11,
+            favorite: false,
+            pinned: true,
+            managed: true,
+        };
+        super::register(&index, &file_a, rec_a.clone()).unwrap();
+        super::register(&index, &file_b, rec_b.clone()).unwrap();
+
+        let meta = super::read_recording_meta(&index);
+        let active_a = super::ActiveRecordingDirs::new(dir_a.clone(), dir_a.clone());
+        let active_b = super::ActiveRecordingDirs::new(dir_b.clone(), dir_b.clone());
+
+        assert_eq!(
+            super::collect_recordings_in(&meta, &active_a),
+            vec![rec_a.clone()]
+        );
+        assert_eq!(super::collect_recordings_in(&meta, &active_b), vec![rec_b]);
+        // 切回原目录时原有托管录像及收藏标记保持完整
+        assert_eq!(super::collect_recordings_in(&meta, &active_a), vec![rec_a]);
+
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

@@ -157,13 +157,16 @@ function PinWindow() {
           setOpacity((n) => Math.max(0.15, Math.min(1, n - event.deltaY * 0.003)));
           return;
         }
+        const r = ratio.current > 0 ? ratio.current : 1;
+        const maxWidth = Math.max(1, Math.min(4096, 4096 * r));
+        const minWidth = Math.min(maxWidth, Math.max(72, 72 * r));
         const w = width.current || innerWidth * devicePixelRatio;
-        width.current = Math.max(72, Math.min(4096, w * Math.exp(-event.deltaY * 0.002)));
+        width.current = Math.max(minWidth, Math.min(maxWidth, w * Math.exp(-event.deltaY * 0.002)));
         cancelAnimationFrame(pending.current);
         pending.current = requestAnimationFrame(() => {
-          const target = Math.min(width.current, 4096 * ratio.current);
+          const target = width.current;
           void native.setSize(
-            new PhysicalSize(Math.max(1, Math.round(target)), Math.max(1, Math.round(target / ratio.current))),
+            new PhysicalSize(Math.max(1, Math.round(target)), Math.max(1, Math.round(target / r))),
           );
         });
       }}
