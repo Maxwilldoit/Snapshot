@@ -216,6 +216,7 @@ export function matchesSearchEntry(
   texts: Array<string | null | undefined>,
   rawQuery: string,
   now = Date.now(),
+  extraTokenMatch?: (token: string) => boolean,
 ): boolean {
   const trimmed = rawQuery.trim();
   if (!trimmed) return true;
@@ -223,7 +224,8 @@ export function matchesSearchEntry(
   const normalizedTexts = texts
     .filter((value): value is string => typeof value === "string" && value.length > 0)
     .map((value) => value.toLowerCase());
-  const matchesText = (token: string) => normalizedTexts.some((value) => value.includes(token));
+  const matchesText = (token: string) =>
+    normalizedTexts.some((value) => value.includes(token)) || Boolean(extraTokenMatch?.(token));
 
   if (matchesText(lower)) return true;
 
