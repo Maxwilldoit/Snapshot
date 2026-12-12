@@ -407,7 +407,7 @@ pub(crate) fn apply_preferences_patch(
             state.recorder.lock().validate_directory_change(
                 current,
                 &next,
-                state.recordings_dir.as_deref(),
+                state.default_recording_dirs.as_ref(),
             )?;
         }
         Ok(next)
