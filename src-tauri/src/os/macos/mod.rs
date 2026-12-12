@@ -93,6 +93,57 @@ pub(crate) fn open_folder(path: &Path) -> Result<(), String> {
         .map_err(|error| format!("无法打开访达：{error}"))
 }
 
+/// 选区窗口必须先抬到菜单栏与程序坞层级之上再定位，否则 AppKit 会把窗口下推到菜单栏下方，
+/// 且原生全屏 Space 下无法原位覆盖；贴图保持浮动层级并允许跨桌面与全屏辅助显示。
+pub(crate) fn configure_overlay(
+    window: &tauri::WebviewWindow,
+    fullscreen_shield: bool,
+) -> Result<(), String> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{
+        NSFloatingWindowLevel, NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior,
+    };
+
+    unsafe fn apply(ptr: *mut std::ffi::c_void, fullscreen_shield: bool) {
+        let Some(native) = ptr.cast::<NSWindow>().as_ref() else {
+            return;
+        };
+        native.setTitlebarAppearsTransparent(true);
+        if fullscreen_shield {
+            native.setLevel(NSScreenSaverWindowLevel);
+            native.setCollectionBehavior(
+                NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary
+                    | NSWindowCollectionBehavior::Stationary
+                    | NSWindowCollectionBehavior::IgnoresCycle,
+            );
+        } else {
+            native.setLevel(NSFloatingWindowLevel);
+            native.setCollectionBehavior(
+                NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary,
+            );
+        }
+    }
+
+    if MainThreadMarker::new().is_some() {
+        let ptr = window.ns_window().map_err(|error| error.to_string())?;
+        // SAFETY: MainThreadMarker 证明当前在主线程，`ns_window` 由 Tauri `window` 持有。
+        unsafe { apply(ptr, fullscreen_shield) };
+        return Ok(());
+    }
+
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    window
+        .with_webview(move |webview| {
+            // SAFETY: `with_webview` 在 AppKit 主线程回调，`ns_window` 在回调期间有效。
+            unsafe { apply(webview.ns_window(), fullscreen_shield) };
+            let _ = sender.send(());
+        })
+        .map_err(|error| error.to_string())?;
+    receiver.recv().map_err(|error| error.to_string())
+}
+
 fn major_version() -> Option<u32> {
     let output = Command::new("sw_vers")
         .arg("-productVersion")
