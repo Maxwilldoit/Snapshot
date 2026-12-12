@@ -305,6 +305,101 @@ describe("history opens markup directly and previews uncompressed media on hover
     expect(screen.getByRole("button", { name: "选择：Alpha" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "选择：Beta" }).getAttribute("aria-pressed")).toBe("true");
   });
+
+  it("prunes stale selections across folder reloads, excludes unmanaged legacy clips, and ignores Escape while busy", async () => {
+    const legacyClip: RecordingRecord = { ...recording, managed: false };
+    let currentSnapshots = structuredClone(snapshots);
+    let resolveDelete!: (next: SnapshotRecord[]) => void;
+    setupTauriMock((command) => {
+      if (command === "list_snapshots") return structuredClone(currentSnapshots);
+      if (command === "list_recordings") return [structuredClone(legacyClip)];
+      if (command === "delete_snapshots") {
+        return new Promise<SnapshotRecord[]>((resolve) => {
+          resolveDelete = resolve;
+        });
+      }
+      return undefined;
+    }, { shouldMockEvents: true });
+
+    render(<AppContext.Provider value={context}><HistoryPage /></AppContext.Provider>);
+    fireEvent.contextMenu(await screen.findByRole("button", { name: "标注：Alpha" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "多选" }));
+    fireEvent.click(screen.getByRole("button", { name: "选择：Beta" }));
+    expect(screen.getByText("已选 2 项")).toBeTruthy();
+
+    // Unmanaged legacy recording never exposes selection semantics in multi-select mode
+    const legacyBtn = screen.getByRole("button", { name: "播放：Gamma" });
+    expect(legacyBtn.getAttribute("aria-pressed")).toBeNull();
+    fireEvent.click(legacyBtn);
+    expect(screen.getByText("已选 2 项")).toBeTruthy();
+
+    // Switching folders reloads items without Beta; stale selection is pruned to Alpha
+    currentSnapshots = [structuredClone(snapshots[0])];
+    await act(async () => {
+      await emit("snapshots-changed");
+    });
+    await waitFor(() => expect(screen.getByText("已选 1 项")).toBeTruthy());
+
+    // Deleting the sole selectable item shows "删除全部 1 项？" despite unmanaged legacyClip
+    fireEvent.click(screen.getByRole("button", { name: "删除 1 项" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("删除全部 1 项？")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除 1 项" }));
+
+    await waitFor(() => expect(typeof resolveDelete).toBe("function"));
+    // Escape and backdrop click are ignored while deletion is busy
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(document.querySelector(".dialog-backdrop")!);
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+    await act(async () => {
+      resolveDelete([]);
+    });
+    // Only unmanaged legacyClip remains, so multi-select automatically exits
+    await waitFor(() => expect(screen.queryByText(/已选/)).toBeNull());
+    expect(screen.getByRole("button", { name: "播放：Gamma" })).toBeTruthy();
+  });
+
+  it("a slow refresh started before setMediaFlags or deleteSnapshots cannot revert flags or resurrect deleted items", async () => {
+    let finishSlow!: (items: SnapshotRecord[]) => void;
+    const slow = new Promise<SnapshotRecord[]>((resolve) => {
+      finishSlow = resolve;
+    });
+    const listPhotos = vi.fn().mockReturnValueOnce(structuredClone(snapshots)).mockReturnValueOnce(slow);
+    setupTauriMock((command) => {
+      if (command === "list_snapshots") return listPhotos();
+      if (command === "list_recordings") return [];
+      if (command === "set_media_flags") return null;
+      if (command === "delete_snapshots") return [{ ...snapshots[1], favorite: true }];
+      return undefined;
+    }, { shouldMockEvents: true });
+
+    render(<AppContext.Provider value={context}><HistoryPage /></AppContext.Provider>);
+    await screen.findByRole("button", { name: "标注：Alpha" });
+
+    // Start an in-flight refresh before mutating flags and deleting Alpha
+    await act(async () => {
+      await emit("snapshots-changed");
+    });
+    const user = userEvent.setup();
+    fireEvent.contextMenu(screen.getByRole("button", { name: "标注：Beta" }));
+    await user.click(screen.getByRole("menuitem", { name: "收藏" }));
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "标注：Alpha" }));
+    await user.click(screen.getByRole("menuitem", { name: "删除" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "删除 1 项" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "标注：Alpha" })).toBeNull());
+
+    // Now the stale refresh resolves with Alpha present and Beta unfavorited
+    await act(async () => {
+      finishSlow(structuredClone(snapshots));
+    });
+    expect(screen.queryByRole("button", { name: "标注：Alpha" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "筛选与排序" }));
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "仅收藏" }));
+    expect(screen.getByRole("button", { name: "标注：Beta" })).toBeTruthy();
+  });
 });
 
 describe("history selection under a filter", () => {

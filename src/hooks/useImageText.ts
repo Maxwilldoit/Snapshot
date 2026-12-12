@@ -31,7 +31,7 @@ export function useImageText(query: string, enabled: boolean) {
     return () => {
       alive = false;
       window.clearTimeout(timer);
-      void pending.then((off) => off());
+      void pending.then((off) => off()).catch(() => {});
     };
   }, [query, enabled, notify]);
   return enabled && result?.query === query ? result.ids : undefined;
