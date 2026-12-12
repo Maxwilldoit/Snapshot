@@ -58,6 +58,8 @@ fn place(
 ) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     {
+        os::configure_overlay(window, window.label().starts_with("region-"))
+            .map_err(std::io::Error::other)?;
         let scale = display.scale_factor();
         window.set_size(size.to_logical::<f64>(scale))?;
         window.set_position(position.to_logical::<f64>(scale))

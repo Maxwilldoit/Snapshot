@@ -6,7 +6,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function windowFixture(label: string) {
+async function windowFixture(
+  label: string,
+  size: { width: number; height: number } = { width: innerWidth * 2, height: innerHeight * 2 },
+) {
   const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
   setupTauriMock((command, args) => {
     calls.push({ command, args: invokeArgs(args) });
@@ -19,8 +22,8 @@ async function windowFixture(label: string) {
   surface.setPointerCapture = vi.fn();
   const image = container.querySelector("img")!;
   Object.defineProperties(image, {
-    naturalWidth: { value: innerWidth * 2 },
-    naturalHeight: { value: innerHeight * 2 },
+    naturalWidth: { value: size.width },
+    naturalHeight: { value: size.height },
   });
   fireEvent.load(image);
   return { surface, image, commands: (name: string) => calls.filter((call) => call.command === name) };
@@ -65,5 +68,27 @@ describe("区域截图和桌面贴图", () => {
     expect(commands("plugin:window|start_dragging")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     await waitFor(() => expect(commands("plugin:window|close")).toHaveLength(1));
+  });
+
+  it("竖长贴图放大到高度上限后反向滚轮立即缩小，不会出现空转死区", async () => {
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const { surface, commands } = await windowFixture("pin-tall-image", { width: 400, height: 1600 });
+    // ratio = 0.25，最大尺寸应钳制在 1024 × 4096，继续放大也不会把内部宽度推高到 4096
+    fireEvent.wheel(surface, { deltaY: -5000 });
+    fireEvent.wheel(surface, { deltaY: -5000 });
+    const sizes = () =>
+      commands("plugin:window|set_size").map((call) => {
+        const size = (call.args.value as { size: { width: number; height: number } }).size;
+        return { width: size.width, height: size.height };
+      });
+    expect(sizes().at(-1)).toEqual({ width: 1024, height: 4096 });
+    fireEvent.wheel(surface, { deltaY: 100 });
+    const shrunk = sizes().at(-1)!;
+    expect(shrunk.width).toBeLessThan(1024);
+    expect(shrunk.height).toBeLessThan(4096);
   });
 });

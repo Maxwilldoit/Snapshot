@@ -137,7 +137,7 @@ describe("快捷菜单：截取自身主窗口", () => {
       expect(calls.filter((call) => call.command === "stop_recording")).toHaveLength(1);
     } else {
       expect(screen.queryByRole("option", { name: /停止录制/ })).toBeNull();
-      await user.keyboard("{ArrowDown}{ArrowDown}");
+      await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
       expect(screen.getByRole("option", { name: "Prompt 库" }).getAttribute("aria-selected")).toBe("true");
     }
   });
@@ -498,7 +498,7 @@ describe("快捷菜单：窗口大小", () => {
     expect(sizes()).toHaveLength(callsBeforeSwitch + 2);
   });
 
-  it("六项菜单按实际高度包裹，最后一项不被固定五行高度裁掉", async () => {
+  it("超过五项的菜单按实际高度包裹且不依赖设置异步加载，最后一项不被裁掉", async () => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
       return this.classList.contains("palette") ? parseFloat((this.parentElement as HTMLElement).style.width) || 0 : 0;
     });
@@ -507,11 +507,20 @@ describe("快捷菜单：窗口大小", () => {
       const menu = this.querySelector(".palette-menu");
       return menu ? menu.querySelectorAll(".palette-item").length * 32 + 8 : 140;
     });
-    const { calls } = await renderPalette((command) => command === "platform_capabilities"
-      ? { os: "linux", displayServer: "X11", recording: { available: true }, scrolling: { available: true } }
-      : undefined);
-    await waitFor(() => expect(calls.some((call) => call.command === "resize_quick_menu" && (call.payload as { height: number }).height === 200 + 24)).toBe(true));
-    expect(screen.getAllByRole("option")).toHaveLength(6);
+    let resolveSettings!: (value: unknown) => void;
+    const { calls } = await renderPalette((command) => {
+      if (command === "platform_capabilities") {
+        return { os: "linux", displayServer: "X11", recording: { available: true }, scrolling: { available: true } };
+      }
+      if (command === "load_settings") {
+        return new Promise((resolve) => { resolveSettings = resolve; });
+      }
+      return undefined;
+    });
+    await waitFor(() => expect(calls.some((call) => call.command === "resize_quick_menu" && (call.payload as { height: number }).height === 232 + 24)).toBe(true));
+    expect(screen.getAllByRole("option")).toHaveLength(7);
+    await act(async () => resolveSettings({ shortcuts: [{ action: "markup", accelerator: null }] }));
+    expect(screen.getAllByRole("option")).toHaveLength(7);
   });
 
   it("面板始终保持纯白底色，不受深色主题覆盖", async () => {

@@ -191,7 +191,7 @@ export function QuickMenuWindow() {
     observer.observe(panel);
     return () => observer.disconnect();
     // 视图或能力变化会改变行数，当场重量一次，不等 ResizeObserver。
-  }, [opening, view, caps, recording.active]);
+  }, [opening, view, caps, recording.active, overlays?.pinned]);
 
   function showStatus(next: Status | null, hideAfter = false) {
     if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
@@ -507,7 +507,6 @@ export function QuickMenuWindow() {
     // An active session always keeps its Stop entry, even if a capability
     // probe fails after recording has already started.
     return list.filter((item) => item.id === "pins" ? overlays?.pinned :
-      item.id === "markup" ? settings?.shortcuts.some((s) => s.action === "markup") :
       item.id === "capture" ||
       (item.id === "record" && recording.active) || actionAvailable(item.id, caps));
     // eslint-disable-next-line react-hooks/exhaustive-deps
