@@ -271,18 +271,16 @@ pub(crate) fn copy_snapshot_to_clipboard(image: &RgbaImage) -> Result<(), String
     if !os::clipboard_history_supported() {
         return clipboard::copy_image(image);
     }
-    let image_hash = os::clipboard_marker()
-        .is_none()
-        .then(|| hash_rgba(image.width(), image.height(), image.as_raw()));
     let fallback_marker = os::clipboard_marker()
         .is_none()
         .then(|| format!("i:{}", hash_bytes(image.as_raw())));
     let mut poll = poll_state().lock();
     clipboard::copy_image(image)?;
+    let image_hash = hash_rgba(image.width(), image.height(), image.as_raw());
     if let Some(marker) = os::clipboard_marker().or(fallback_marker) {
         poll.last_marker = marker;
     }
-    poll.suppressed_image_hash = image_hash;
+    poll.suppressed_image_hash = Some(image_hash);
     Ok(())
 }
 

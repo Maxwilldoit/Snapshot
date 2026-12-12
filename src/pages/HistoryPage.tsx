@@ -412,6 +412,26 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   }, []);
 
   useEffect(() => {
+    if (!items) return;
+    const selectable = new Set(items.filter((item) => item.managed !== false).map((item) => item.id));
+    setSelected((current) => {
+      if (current.size === 0) return current;
+      let pruned = false;
+      for (const id of current) {
+        if (!selectable.has(id)) {
+          pruned = true;
+          break;
+        }
+      }
+      return pruned ? new Set([...current].filter((id) => selectable.has(id))) : current;
+    });
+    setAnchor((current) => (current && !selectable.has(current) ? null : current));
+    if (selecting && selectable.size === 0) {
+      exitSelecting();
+    }
+  }, [items, selecting, exitSelecting]);
+
+  useEffect(() => {
     if (selecting || previewId || confirming || contextMenu) {
       dismissHoverCold();
     }
@@ -548,12 +568,24 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
       const existing = new Set((snapshots ?? []).map((s) => s.id));
       const concurrent = live.filter((s) => !existing.has(s.id) && !nextSnaps.some((r) => r.id === s.id));
       flip.capture();
-      if (snapIds.length) setSnapshots([...concurrent, ...nextSnaps]);
-      if (recIds.length) setRecordings(nextRecs);
+      if (snapIds.length) {
+        ++revisions.current.snapshot;
+        const merged = [...concurrent, ...nextSnaps];
+        snapshotsRef.current = merged;
+        setSnapshots(merged);
+      }
+      if (recIds.length) {
+        ++revisions.current.recording;
+        recordingsRef.current = nextRecs;
+        setRecordings(nextRecs);
+      }
       if (pageCache) pageCache.trash = null;
       setLeaving(new Set());
       setSelected((current) => new Set([...current].filter((id) => !idSet.has(id))));
-      notify(t(ids.length === 1 ? "已将 1 项移入回收站" : "已将 {count} 项移入回收站", { count: ids.length }));
+      const removedCount = snapIds.length + recIds.length;
+      if (removedCount > 0) {
+        notify(t(removedCount === 1 ? "已将 1 项移入回收站" : "已将 {count} 项移入回收站", { count: removedCount }));
+      }
       return true;
     } catch (error) {
       setLeaving(new Set());
@@ -590,10 +622,22 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     const next = { favorite: !!item.favorite, pinned: !!item.pinned, [flag]: !item[flag] };
     try {
       await setMediaFlags(item.kind, item.id, next.favorite, next.pinned);
+      ++revisions.current[item.kind];
       const update = <T extends SnapshotRecord | RecordingRecord>(records: T[]) =>
         records.map((record) => record.id === item.id ? { ...record, ...next } : record);
-      if (item.kind === "snapshot") setSnapshots((records) => records && update(records));
-      else setRecordings(update);
+      if (item.kind === "snapshot") {
+        setSnapshots((records) => {
+          const updated = records && update(records);
+          snapshotsRef.current = updated;
+          return updated;
+        });
+      } else {
+        setRecordings((records) => {
+          const updated = update(records);
+          recordingsRef.current = updated;
+          return updated;
+        });
+      }
     } catch (error) { notify(errorText(error), "error"); }
   }
 
@@ -607,15 +651,16 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   );
 
   const total = items?.length ?? 0;
+  const selectableTotal = useMemo(() => (items ?? []).filter((item) => item.managed !== false).length, [items]);
   const visibleIds = useMemo(() => filtered.filter((item) => item.managed !== false).map((item) => item.id), [filtered]);
   const previewRecords = filtered.length ? filtered : (items ?? []);
-  const allDeleting = total > 0 && deleteIds?.length === total;
+  const allDeleting = selectableTotal > 0 && deleteIds?.length === selectableTotal;
   const allVisibleSelected = visibleIds.length > 0 && selected.size >= visibleIds.length && visibleIds.every((id) => selected.has(id));
   const confirmDialog = usePresence(
     confirming
       ? {
           title: allDeleting
-            ? t(total === 1 ? "删除全部 1 项？" : "删除全部 {count} 项？", { count: total })
+            ? t(selectableTotal === 1 ? "删除全部 1 项？" : "删除全部 {count} 项？", { count: selectableTotal })
             : t(deleteIds.length === 1 ? "删除选中的 1 项？" : "删除选中的 {count} 项？", { count: deleteIds.length }),
           label: t("删除 {count} 项", { count: deleteIds.length }),
         }
@@ -640,7 +685,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
             item={item}
             boxWidth={box.width}
             boxHeight={box.height}
-            selecting={selecting}
+            selecting={selecting && item.managed !== false}
             selected={selected.has(item.id)}
             onOpen={open}
             onMenu={openContextMenu}
@@ -773,6 +818,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
         className="tb-btn"
         aria-label={selectAllLabel}
         title={selectAllLabel}
+        disabled={visibleIds.length === 0}
         onClick={() => {
           if (allVisibleSelected) {
             const vis = new Set(visibleIds);

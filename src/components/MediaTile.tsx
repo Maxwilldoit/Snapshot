@@ -48,19 +48,20 @@ export const MediaTile = memo(function MediaTile({
   const sizeStyle = typeof boxWidth === "number" && typeof boxHeight === "number"
     ? { width: boxWidth, height: boxHeight }
     : undefined;
+  const selectable = selecting && item.managed !== false;
 
   return (
     <div
-      className={`tile ${selected ? "is-selected" : ""} ${selecting ? "is-selecting" : ""} ${narrow ? "is-narrow" : ""} ${failed ? "is-failed" : ""}`}
+      className={`tile ${selected ? "is-selected" : ""} ${selectable ? "is-selecting" : ""} ${narrow ? "is-narrow" : ""} ${failed ? "is-failed" : ""}`}
       style={sizeStyle}
     >
       <button
         type="button"
         className="tile-main"
         data-thumb-id={item.id}
-        aria-label={selecting ? t("选择：{label}", { label }) : t(isRecording ? "播放：{label}" : "标注：{label}", { label })}
+        aria-label={selectable ? t("选择：{label}", { label }) : t(isRecording ? "播放：{label}" : "标注：{label}", { label })}
         aria-keyshortcuts="Shift+F10"
-        aria-pressed={selecting ? selected : undefined}
+        aria-pressed={selectable ? selected : undefined}
         onClick={(event) => onOpen(item, event)}
         onPointerEnter={(event) => {
           if (event.pointerType !== "touch") onHoverStart?.(item, event.currentTarget, event.clientX);
