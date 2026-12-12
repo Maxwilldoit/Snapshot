@@ -1,5 +1,7 @@
 /** Native errors are returned as strings; translate the common paths at the UI boundary. */
 export const backendErrorEnglish: Record<string, string> = {
+  "找不到显示器": "No display is available at the pointer.",
+  "当前桌面不支持区域截图": "Region capture is unavailable on this desktop.",
   "这条剪贴板记录已被删除": "That clipboard entry was deleted.",
   "记录的图片文件已丢失": "The image file for this entry is missing.",
   "记录不存在": "That entry no longer exists.",

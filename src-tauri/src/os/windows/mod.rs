@@ -47,6 +47,10 @@ pub(crate) fn can_enumerate_windows() -> bool {
 /// 本平台支持的全局快捷键动作，顺序即设置页的显示顺序
 pub(crate) const SHORTCUT_ACTIONS: &[&str] = &[
     "snapshot",
+    "region",
+    "markup",
+    "pin",
+    "pins",
     "fullscreen",
     "record",
     "polish",
@@ -153,6 +157,7 @@ pub(crate) fn capabilities() -> PlatformCapabilities {
         autostart: CapabilityStatus::yes(),
         scrolling: None,
         include_cursor: CapabilityStatus::yes(),
+        region: CapabilityStatus { available: true },
         clipboard_history: CapabilityStatus::yes(),
     }
 }

@@ -417,7 +417,10 @@ pub(crate) async fn run_action(
 }
 
 fn capture_action(action: &str) -> bool {
-    matches!(action, "capture" | "snapshot" | "fullscreen" | "scrolling")
+    matches!(
+        action,
+        "capture" | "snapshot" | "region" | "fullscreen" | "scrolling"
+    )
 }
 
 async fn settle_hidden_quick_menu(window: tauri::WebviewWindow) {
@@ -526,6 +529,20 @@ async fn perform_with_trace(
                 }
             }),
         "polish" => polish::polish_clipboard(app.clone(), state).await,
+        "region" => on_worker(app.clone(), overlay::begin_region).await,
+        "markup" => {
+            let id = snapshots::latest(app.clone()).await?;
+            snapshots::annotate_snapshot(app.clone(), id, None)
+                .await
+                .map(|_| String::new())
+        }
+        "pin" => {
+            let id = snapshots::latest(app.clone()).await?;
+            overlay::pin_snapshot(app.clone(), id)
+                .await
+                .map(|_| String::new())
+        }
+        "pins" => overlay::toggle_pins(app),
         "fullscreen" => {
             let include_cursor = state.settings.lock().include_cursor;
             let capture_trace = trace.cloned().unwrap_or_else(CaptureTrace::start);

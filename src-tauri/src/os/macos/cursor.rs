@@ -32,7 +32,7 @@ extern "C" {
 ///
 /// 不用 `NSEvent::mouseLocation`：那个是左下原点，翻 y 要主屏高度，而 `NSScreen`
 /// 在 objc2 里需要 `MainThreadMarker`，截图不一定跑在主线程上。
-fn cursor_position() -> Option<(f64, f64)> {
+pub(crate) fn cursor_position() -> Option<(f64, f64)> {
     unsafe {
         let event = CGEventCreate(std::ptr::null());
         if event.is_null() {

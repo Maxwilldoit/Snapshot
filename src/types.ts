@@ -10,6 +10,10 @@ export type NavPage =
 
 export type ShortcutAction =
   | "snapshot"
+  | "region"
+  | "markup"
+  | "pin"
+  | "pins"
   | "fullscreen"
   | "scrolling"
   | "record"
@@ -279,6 +283,7 @@ export interface PlatformCapabilities {
   recordingMicrophone: CapabilityStatus;
   autostart: CapabilityStatus;
   /** 仅 Linux 下发：其余平台没有滚动长截图 */
+  region?: CapabilityStatus;
   scrolling?: CapabilityStatus;
   includeCursor: CapabilityStatus;
   /** 剪贴板历史：macOS / Linux 可用 */

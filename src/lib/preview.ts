@@ -152,6 +152,10 @@ let settings: Settings = {
   shortcutPickWindow: false,
   shortcuts: [
     { action: "snapshot", accelerator: demo ? "CommandOrControl+Shift+A" : null },
+    { action: "region", accelerator: null },
+    { action: "markup", accelerator: null },
+    { action: "pin", accelerator: null },
+    { action: "pins", accelerator: null },
     { action: "fullscreen", accelerator: demo ? "CommandOrControl+Shift+F" : null },
     { action: "record", accelerator: demo ? "CommandOrControl+Alt+R" : null },
     { action: "polish", accelerator: null },
@@ -249,6 +253,7 @@ const capabilities: PlatformCapabilities = {
   autostart: { available: true },
   ...(previewOs === "linux" ? { scrolling: { available: true } } : {}),
   includeCursor: { available: true },
+  region: { available: true },
   clipboardHistory: { available: true },
 };
 
@@ -262,7 +267,7 @@ let clipboardHistory = demo
 
 const idleRecording = { active: false, target: null, startedAt: null };
 const defaultSnapshotDir = () => (demo ? "D:\\Dropbox\\工作\\2026\\截图归档\\应用快照\\原始文件" : "~/Pictures/Snapshot");
-const defaultRecordingDir = "~/Downloads";
+const defaultRecordingDir = "~/Downloads/Snapshot/Recordings";
 let trashEntries: TrashEntry[] = [];
 let trashSequence = 0;
 
@@ -381,6 +386,8 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       return ["gpt-4.1", "gpt-4.1-mini", "gpt-4o-mini"];
     case "get_previous_app":
       return { id: null, pid: null, name: "上一个应用", title: "等待切换应用" };
+    case "overlay_status": return { pinned: false, visible: false };
+    case "pin_snapshot": case "show_overlay": case "finish_region": return;
     case "capture_window":
     case "run_action":
       return "预览模式下不会读取系统窗口";
@@ -401,7 +408,7 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       return settings.saveDir || defaultSnapshotDir();
     case "open_recordings_dir":
     case "get_recording_dir":
-      return settings.recordingDir || defaultRecordingDir;
+      return settings.recordingDir || (settings.saveDir ? settings.saveDir + "/Recordings" : defaultRecordingDir);
     case "set_app_language":
       return undefined;
     case "launchpad_state":
@@ -513,6 +520,7 @@ export function installPreviewBackend() {
   internals.convertFileSrc = (path, protocol) => {
     const [kind, id] = path.split("/");
     if (protocol === "media") {
+      if (kind === "region" && snapshots.length) return demoSnapshotImage(snapshots[0]);
       if (kind === "snapshot" || kind === "thumb") {
         if (id.startsWith("snap-")) {
           const idx = Number.parseInt(id.slice(5), 10);

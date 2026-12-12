@@ -3,7 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   authorizeScreenCapture,
   copyText,
-  getRecordingStatus,
+  getRecordingStatus, overlayStatus,
   getShortcutConflicts,
   hideQuickMenu,
   loadSettings,
@@ -28,7 +28,7 @@ import { actionAvailable } from "../lib/capabilities";
 
 type View = "menu" | "windows" | "polish";
 type Status = { kind: "busy" | "ok" | "error"; text: string };
-type Item = { id: "capture" | "fullscreen" | "scrolling" | "record" | "prompts" | "polish"; label: ReactNode; hint?: ReactNode; run: () => void };
+type Item = { id: "capture" | "region" | "markup" | "pins" | "fullscreen" | "scrolling" | "record" | "prompts" | "polish"; label: ReactNode; hint?: ReactNode; run: () => void };
 
 /** 成功类提示停留多久后自动收起 */
 const OK_HIDE_DELAY_MS = 900;
@@ -58,6 +58,7 @@ export function QuickMenuWindow() {
   const [windows, setWindows] = useState<CapturableWindow[] | null>(null);
   const [capturePermissionRequired, setCapturePermissionRequired] = useState(false);
   const [pickerLoading, setPickerLoading] = useState(false);
+  const [overlays, setOverlays] = useState<{ pinned: boolean; visible: boolean }>();
   const [recording, setRecording] = useState<RecordingStatus>({ active: false, target: null, startedAt: null });
   const [conflicts, setConflicts] = useState<string[]>([]);
   const [status, setStatus] = useState<Status | null>(null);
@@ -84,6 +85,7 @@ export function QuickMenuWindow() {
 
   const recordingRevision = useRef(0);
   const refresh = useCallback(() => {
+    overlayStatus().then(setOverlays).catch(() => {});
     loadSettings().then(setSettings).catch(() => {});
     platformCapabilities().then((value) => setCaps(value ?? null)).catch(() => {});
     const revision = ++recordingRevision.current;
@@ -417,6 +419,12 @@ export function QuickMenuWindow() {
         run: () => void openPicker("capture"),
       },
       {
+        id: "region",
+        label: t("区域截图"),
+        hint: shortcutHint("region"),
+        run: () => void runAction("region").catch((e) => showStatus({ kind: "error", text: errorText(e) })),
+      },
+      {
         id: "fullscreen",
         label: t("全屏截图"),
         hint: shortcutHint("fullscreen"),
@@ -448,6 +456,18 @@ export function QuickMenuWindow() {
             run: () => void (usesWaylandPortal ? startSystemRecording() : openPicker("record")),
           },
       {
+        id: "markup",
+        label: t("标注最近截图"),
+        hint: shortcutHint("markup"),
+        run: () => void runAction("markup").catch((e) => showStatus({ kind: "error", text: errorText(e) })),
+      },
+      {
+        id: "pins",
+        label: t(overlays?.visible ? "隐藏全部贴图" : "显示全部贴图"),
+        hint: shortcutHint("pins"),
+        run: () => void runAction("pins").catch((e) => showStatus({kind:"error",text:errorText(e)})),
+      },
+      {
         id: "prompts",
         label: t("Prompt 库"),
         hint: shortcutHint("prompts"),
@@ -462,10 +482,12 @@ export function QuickMenuWindow() {
     ];
     // An active session always keeps its Stop entry, even if a capability
     // probe fails after recording has already started.
-    return list.filter((item) => item.id === "capture" ||
+    return list.filter((item) => item.id === "pins" ? overlays?.pinned :
+      item.id === "markup" ? settings?.shortcuts.some((s) => s.action === "markup") :
+      item.id === "capture" ||
       (item.id === "record" && recording.active) || actionAvailable(item.id, caps));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings, caps, recording, conflicts, now, t]);
+  }, [settings, caps, recording, conflicts, now, t, overlays]);
 
   const visibleWindows = windows ?? [];
 
