@@ -51,9 +51,17 @@ pub(crate) fn cache_files(path: &Path, extension: &str, remove: bool) -> Result<
             continue;
         }
         if remove {
-            fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
+            match fs::remove_file(entry.path()) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
+            }
         } else {
-            bytes += entry.metadata().map_err(|e| e.to_string())?.len();
+            match entry.metadata() {
+                Ok(meta) => bytes += meta.len(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
+            }
         }
     }
     Ok(bytes)
@@ -102,6 +110,8 @@ mod tests {
         cache_files(&dir, "jpg", true).unwrap();
         assert_eq!(fs::read(dir.join("user.png")).unwrap(), b"12345");
         assert_eq!(cache_files(&dir, "jpg", false).unwrap(), 0);
-        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(cache_files(&dir, "jpg", false).unwrap(), 0);
+        assert_eq!(cache_files(&dir, "jpg", true).unwrap(), 0);
     }
 }

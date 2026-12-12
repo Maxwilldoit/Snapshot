@@ -176,6 +176,14 @@ pub(crate) fn forget(state: &AppState, dir: &Path, id: &str) {
     }
 }
 
+fn text_matches_query(text: &str, query: &str) -> bool {
+    let mut parts = query.split_whitespace();
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    text.contains(first) && parts.all(|part| text.contains(part))
+}
+
 #[tauri::command]
 pub(crate) async fn search_image_text(
     app: AppHandle,
@@ -191,7 +199,7 @@ pub(crate) async fn search_image_text(
             .lock()
             .words
             .iter()
-            .filter(|(_, text)| text.contains(&query))
+            .filter(|(_, text)| text_matches_query(text, &query))
             .map(|(id, _)| id.clone())
             .collect();
         Ok(matches)
@@ -237,5 +245,16 @@ mod tests {
         assert_eq!(read_cache(&path, "1-2").as_deref(), Some("你好\nworld"));
         assert_eq!(read_cache(&path, "1-3"), None);
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn multiline_ocr_text_matches_whitespace_separated_tokens() {
+        let indexed = "报错原因\nconnection refused\nport 5432";
+        assert!(text_matches_query(indexed, "connection refused"));
+        assert!(text_matches_query(indexed, "报错 refused"));
+        assert!(text_matches_query(indexed, "5432   报错"));
+        assert!(!text_matches_query(indexed, "报错 timeout"));
+        assert!(!text_matches_query(indexed, ""));
+        assert!(!text_matches_query(indexed, "   "));
     }
 }

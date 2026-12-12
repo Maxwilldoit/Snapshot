@@ -127,7 +127,7 @@ export function App() {
       .catch(() => setCaps(null));
     const pending = onSettingsChanged(setSettings);
     return () => {
-      void pending.then((unlisten) => unlisten());
+      void pending.then((unlisten) => unlisten()).catch(() => {});
     };
   }, [notify]);
 
@@ -187,7 +187,7 @@ export function App() {
       }
     });
     return () => {
-      void pending.then((unlisten) => unlisten());
+      void pending.then((unlisten) => unlisten()).catch(() => {});
     };
   }, []);
 
@@ -310,7 +310,12 @@ export function App() {
         {!keptAlive && <PageView page={page} />}
       </div>
       {/* Prompt 页常驻挂载：换页保留库的编辑草稿，隐藏时不接管搜索、保存或 Esc。 */}
-      <div hidden={page !== "prompts"} className={`page-view page-prompts ${page === "prompts" && pageEnters.current ? "is-entering" : ""}`}>
+      <div
+        hidden={page !== "prompts"}
+        aria-hidden={page !== "prompts" ? "true" : undefined}
+        inert={page !== "prompts" ? true : undefined}
+        className={`page-view page-prompts ${page === "prompts" && pageEnters.current ? "is-entering" : ""}`}
+      >
         <PromptsPage active={page === "prompts"} libraryRequest={libraryRequest} />
       </div>
     </main>

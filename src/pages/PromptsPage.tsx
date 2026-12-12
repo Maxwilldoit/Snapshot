@@ -28,6 +28,10 @@ export function PromptsPage({ active = true, libraryRequest = 0 }: { active?: bo
   const [view, setView] = useState<"history" | "library" | "settings">("history");
   const [libraryFocusRequest, setLibraryFocusRequest] = useState(0);
 
+  useEffect(() => {
+    if (!active && !busy) setDeleting(null);
+  }, [active, busy]);
+
   // 全局入口（快捷键、快捷菜单）打开库：切到本页、显示库区块并把焦点放进搜索框。
   useEffect(() => {
     if (libraryRequest === 0) return;
@@ -135,7 +139,7 @@ export function PromptsPage({ active = true, libraryRequest = 0 }: { active?: bo
 
   return (
     <div className="mw-page prompts-page">
-      {deleting && (
+      {active && deleting && (
         <ConfirmDialog title={t("删除润色记录？")} body={t("将永久删除 {count} 条润色记录，Prompt 库不受影响。", { count: deleting.length })}
           confirmLabel={t("删除")} busy={busy} onCancel={() => setDeleting(null)}
           onConfirm={async () => {
