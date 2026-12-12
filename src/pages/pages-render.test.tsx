@@ -152,6 +152,33 @@ describe("B2 拆页后逐页渲染", () => {
     expect(change).toHaveProperty("disabled", false);
   });
 
+  it("选目录弹窗打开期间恰好开始录制时，迟到的目录选择展示后端占用原因而非环境不支持", async () => {
+    let finishDialog!: (selected: string) => void;
+    await renderApp((command) => {
+      if (command === "save_preferences") {
+        return Promise.reject("请等本次录像保存完毕后再更改保存位置");
+      }
+      return handler(command);
+    });
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    vi.mocked(open).mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          finishDialog = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "截图与录制" }));
+    const main = within(screen.getByRole("main"));
+    const change = (await main.findAllByRole("button", { name: "更改" }))[1];
+    await user.click(change);
+    await act(async () => {
+      finishDialog("D:/LateVideos");
+    });
+    expect(await screen.findByText("请等本次录像保存完毕后再更改保存位置")).toBeTruthy();
+    expect(screen.queryByText("当前环境不支持选择目录")).toBeNull();
+  });
+
   it.each([false, true])("平台录制 available=%s：仅显示可用选项，并保留其他系统的偏好", async (recording) => {
     const saved = { ...settings, recordMicrophone: true, recordSystemAudio: true, launchOnBoot: true, includeCursor: true };
     const restricted: PlatformCapabilities = {
