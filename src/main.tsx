@@ -1,12 +1,6 @@
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { App } from "./App";
-import { PetWindow } from "./windows/PetWindow";
-import { QuickMenuWindow } from "./windows/QuickMenuWindow";
-import { AnnotateWindow } from "./windows/AnnotateWindow";
-import { LaunchpadWindow } from "./windows/LaunchpadWindow";
-import { PetCatalogWindow } from "./windows/PetCatalogWindow";
 import { applyTheme, readTheme, watchSystemTheme } from "./lib/theme";
 import { suppressNativeContextMenu } from "./lib/contextMenu";
 import { viewTransition, watchSystemMotion } from "./lib/motion";
@@ -17,6 +11,15 @@ import "./styles.css";
 import "./styles/app.css";
 import "./styles/main-window.css";
 import "./styles/library.css";
+
+// Only load the window selected by the native label. A pin needs no gallery, pet or editor.
+const App = lazy(() => import("./App").then((module) => ({ default: module.App })));
+const PetWindow = lazy(() => import("./windows/PetWindow").then((module) => ({ default: module.PetWindow })));
+const QuickMenuWindow = lazy(() => import("./windows/QuickMenuWindow").then((module) => ({ default: module.QuickMenuWindow })));
+const AnnotateWindow = lazy(() => import("./windows/AnnotateWindow").then((module) => ({ default: module.AnnotateWindow })));
+const LaunchpadWindow = lazy(() => import("./windows/LaunchpadWindow").then((module) => ({ default: module.LaunchpadWindow })));
+const PetCatalogWindow = lazy(() => import("./windows/PetCatalogWindow").then((module) => ({ default: module.PetCatalogWindow })));
+const OverlayWindow = lazy(() => import("./windows/OverlayWindow"));
 
 function mount() {
   const label = getCurrentWindow().label;
@@ -52,7 +55,7 @@ function mount() {
   }
 
   const CurrentWindow =
-    overlay ? lazy(() => import("./windows/OverlayWindow"))
+    overlay ? OverlayWindow
     : label === "pet" ? PetWindow
     : label === "quick-menu" ? QuickMenuWindow
     : label === "annotate" ? AnnotateWindow

@@ -27,20 +27,47 @@ fn overlay(app: &AppHandle, label: &str, transparent: bool) -> Result<WebviewWin
         .map_err(|e| e.to_string())
 }
 
-fn screen(app: &AppHandle) -> Result<(tauri::Monitor, Monitor), String> {
-    let pointer = app.cursor_position().map_err(|e| e.to_string())?;
-    let display = app
-        .monitor_from_point(pointer.x, pointer.y)
-        .map_err(|e| e.to_string())?
-        .ok_or("找不到显示器")?;
-    // CGDisplayBounds is in points, Tauri exposes physical pixels.
+// macOS monitor lookup in Tao and xcap both use CGDisplayBounds (points).
+// Use a single cursor sample so the screenshot and picker always target the same screen.
+fn pointer(app: &AppHandle) -> Result<(f64, f64), String> {
     #[cfg(target_os = "macos")]
-    let (x, y) = os::cursor_position().ok_or("找不到显示器")?;
+    {
+        let _ = app;
+        os::cursor_position().ok_or_else(|| "找不到显示器".into())
+    }
     #[cfg(not(target_os = "macos"))]
-    let (x, y) = (pointer.x, pointer.y);
-    let monitor =
-        Monitor::from_point(x.floor() as i32, y.floor() as i32).map_err(|e| e.to_string())?;
-    Ok((display, monitor))
+    {
+        app.cursor_position()
+            .map(|point| (point.x, point.y))
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn display_at(app: &AppHandle, (x, y): (f64, f64)) -> Result<tauri::Monitor, String> {
+    app.monitor_from_point(x, y)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "找不到显示器".into())
+}
+
+// A new NSWindow may start on a display with a different backing scale.
+fn place(
+    window: &WebviewWindow,
+    display: &tauri::Monitor,
+    position: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let scale = display.scale_factor();
+        window.set_size(size.to_logical::<f64>(scale))?;
+        window.set_position(position.to_logical::<f64>(scale))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = display;
+        window.set_position(position)?;
+        window.set_size(size)
+    }
 }
 
 pub(crate) fn begin_region(app: &AppHandle, state: &AppState) -> Result<String, String> {
@@ -56,7 +83,10 @@ pub(crate) fn begin_region(app: &AppHandle, state: &AppState) -> Result<String, 
     if !os::region_available() {
         return Err("当前桌面不支持区域截图".into());
     }
-    let (display, monitor) = screen(app)?;
+    let (x, y) = pointer(app)?;
+    let display = display_at(app, (x, y))?;
+    let monitor =
+        Monitor::from_point(x.floor() as i32, y.floor() as i32).map_err(|e| e.to_string())?;
     let cursor = state.settings.lock().include_cursor;
     let (pixels, _, cursor_note) =
         capture::capture_monitor_image(monitor, cursor, &CaptureTrace::start())?;
@@ -67,10 +97,7 @@ pub(crate) fn begin_region(app: &AppHandle, state: &AppState) -> Result<String, 
         cursor_note,
     });
     let result = overlay(app, &label, false).and_then(|window| {
-        if let Err(e) = window
-            .set_position(*display.position())
-            .and_then(|_| window.set_size(*display.size()))
-        {
+        if let Err(e) = place(&window, &display, *display.position(), *display.size()) {
             let _ = window.destroy();
             return Err(e.to_string());
         }
@@ -89,7 +116,20 @@ pub(crate) fn region_image(label: &str) -> Result<Vec<u8>, String> {
         .filter(|frame| frame.label == label)
         .map(|f| f.pixels.clone())
         .ok_or("截图尚未加载完成")?;
-    capture::encode_png(&image)
+    // The preview is never stored. Skip expensive adaptive filtering of a
+    // whole display. The final crop still uses the normal archive encoder.
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::ImageEncoder;
+    let mut bytes = Vec::new();
+    PngEncoder::new_with_quality(&mut bytes, CompressionType::Fast, FilterType::NoFilter)
+        .write_image(
+            &image,
+            image.width(),
+            image.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|e| format!("编码图像失败：{e}"))?;
+    Ok(bytes)
 }
 pub(crate) fn discard(label: &str) {
     let mut current = FRAME.lock();
@@ -125,6 +165,7 @@ pub(crate) async fn finish_region(
         (current.take().unwrap(), rect)
     };
     let _ = window.hide();
+    let _order = actions::CAPTURE_ORDER.lock().await;
     let label = window.label().to_owned();
     let result = on_worker(app.clone(), move |app, state| {
         let pixels = image::imageops::crop_imm(frame.pixels.as_ref(), x, y, w, h).to_image();
@@ -174,11 +215,11 @@ pub(crate) async fn pin_snapshot(app: AppHandle, id: String) -> Result<(), Strin
                 .and_then(|_| window.set_focus())
                 .map_err(|e| e.to_string());
         }
-        let cursor = app.cursor_position().map_err(|e| e.to_string())?;
-        let monitor = app
-            .monitor_from_point(cursor.x, cursor.y)
-            .map_err(|e| e.to_string())?
-            .ok_or("找不到显示器")?;
+        let monitor = display_at(app, pointer(app)?).or_else(|_| {
+            app.primary_monitor()
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "找不到显示器".to_string())
+        })?;
         let area = monitor.work_area();
         let ratio = (area.size.width as f64 * 0.45 / record.width.max(1) as f64)
             .min(area.size.height as f64 * 0.55 / record.height.max(1) as f64)
@@ -188,10 +229,16 @@ pub(crate) async fn pin_snapshot(app: AppHandle, id: String) -> Result<(), Strin
         let window = overlay(app, &label, true)?;
         let x = area.position.x + area.size.width.saturating_sub(w) as i32 / 2;
         let y = area.position.y + area.size.height.saturating_sub(h) as i32 / 2;
-        window
-            .set_size(PhysicalSize::new(w, h))
-            .and_then(|_| window.set_position(PhysicalPosition::new(x, y)))
-            .map_err(|e| e.to_string())
+        if let Err(e) = place(
+            &window,
+            &monitor,
+            PhysicalPosition::new(x, y),
+            PhysicalSize::new(w, h),
+        ) {
+            let _ = window.destroy();
+            return Err(e.to_string());
+        }
+        Ok(())
     })
     .await
 }

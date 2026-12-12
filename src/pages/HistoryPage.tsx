@@ -27,7 +27,7 @@ import { PhotoViewer } from "../components/PhotoViewer";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { LoadingState } from "../components/LoadingState";
 import { SearchField } from "../components/SearchField";
-import { Menu, MenuItem } from "../components/Menu";
+import { Menu, MenuItem, MenuSeparator } from "../components/Menu";
 import { useImageText } from "../hooks/useImageText";
 import { defaultFilter, HistoryFilters } from "../components/HistoryFilters";
 import { Keys } from "../components/ui/Keys";
@@ -134,6 +134,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     return 0;
   });
   const known = useRef<Set<string> | null>(null);
+  const snapshotRead = useRef(0);
   const revisions = useRef({ snapshot: 0, recording: 0 });
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -199,6 +200,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
       const revision = ++revisions.current[type];
       try {
         if (type === "snapshot") {
+          snapshotRead.current = revision;
           const next = await listSnapshots();
           if (revision !== revisions.current.snapshot || !Array.isArray(next)) return;
           if (snapshotsRef.current && sameSnapshots(snapshotsRef.current, next)) return;
@@ -216,6 +218,8 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
         if (revision !== revisions.current[type]) return;
         if (type === "snapshot") setSnapshots((previous) => previous ?? []);
         notify(errorText(error), "error");
+      } finally {
+        if (type === "snapshot" && snapshotRead.current === revision) snapshotRead.current = 0;
       }
     };
     if (kind) await request(kind);
@@ -236,7 +240,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     const pendingSnapshots = onSnapshotsChanged((record) => {
       // A capture event carries the saved record. Other changes (edits, restores,
       // directory changes) invalidate the snapshot list only.
-      if (!record?.id || !snapshotsRef.current) return void refresh("snapshot");
+      if (snapshotRead.current || !record?.id || !snapshotsRef.current) return void refresh("snapshot");
       if (snapshotsRef.current.some((item) => item.id === record.id)) return;
       if (activeRef.current) flip.capture();
       const next = [record, ...snapshotsRef.current];
@@ -306,6 +310,8 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     const all = items ?? [];
     const matching = all.filter((item) => (filter.kind === "all" || item.kind === filter.kind)
       && (!filter.favorites || item.favorite)
+      && (!filter.pinned || item.pinned)
+      && (!filter.source || item.appName === filter.source)
       && (!query.trim() || textMatches?.has(item.id) || matchesSearchEntry(item.createdAt, [item.appName, item.fileName, appIdSearchName(item.appId)], query)));
     if (filter.largest) return matching.sort((a,b) => b.sizeBytes - a.sizeBytes);
     return [...matching.filter((item) => item.pinned), ...matching.filter((item) => !item.pinned)];
@@ -315,7 +321,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     if (filter.largest) return filtered.length ? [{ key: "largest", label: t("大文件优先"), items: filtered }] : [];
     const pinned = filtered.filter((item) => item.pinned);
     const days = groupByDay(pinned.length ? filtered.filter((item) => !item.pinned) : filtered, (item) => item.createdAt);
-    return pinned.length ? [{key:"pinned",label:t("置顶"),items:pinned},...days] : days;
+    return pinned.length ? [{key:"pinned",label:t("已置顶"),items:pinned},...days] : days;
   }, [filtered, language, filter.largest, t]);
 
   const hasGroups = items !== null && groups.length > 0;
@@ -489,8 +495,9 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   const open = useCallback((item: MediaItem, event: React.MouseEvent) => {
     dismissHoverCold();
     if (selectingRef.current) {
+      if (item.managed === false) return;
       toggle(item.id, event.shiftKey);
-    } else if (event.shiftKey) {
+    } else if (event.shiftKey && item.managed !== false) {
       setSelecting(true);
       toggle(item.id, false);
     } else if (item.kind === "snapshot") {
@@ -536,10 +543,12 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
         snapIds.length ? deleteSnapshots(snapIds) : Promise.resolve(snapshots ?? []),
         recIds.length ? deleteRecordings(recIds) : Promise.resolve(recordings),
       ]);
-      if (snapIds.length) ++revisions.current.snapshot;
-      if (recIds.length) ++revisions.current.recording;
+      // Keep captures that were committed while the delete request was in flight.
+      const live = snapshotsRef.current ?? [];
+      const existing = new Set((snapshots ?? []).map((s) => s.id));
+      const concurrent = live.filter((s) => !existing.has(s.id) && !nextSnaps.some((r) => r.id === s.id));
       flip.capture();
-      if (snapIds.length) setSnapshots(nextSnaps);
+      if (snapIds.length) setSnapshots([...concurrent, ...nextSnaps]);
       if (recIds.length) setRecordings(nextRecs);
       if (pageCache) pageCache.trash = null;
       setLeaving(new Set());
@@ -826,10 +835,12 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
           )}
           {contextMenu.item.kind === "snapshot" && <MenuItem onSelect={() => menuAction((item) => void pinSnapshot(item.id).catch((e) => notify(errorText(e), "error")))}>{t("贴到桌面")}</MenuItem>}
           {contextMenu.item.managed !== false && <>
+            <MenuSeparator />
             <MenuItem onSelect={() => menuAction((item) => void flagItem(item, "favorite"))}>{contextMenu.item.favorite ? t("取消收藏") : t("收藏")}</MenuItem>
             <MenuItem onSelect={() => menuAction((item) => void flagItem(item, "pinned"))}>{contextMenu.item.pinned ? t("取消置顶") : t("置顶")}</MenuItem>
           </>}
           {contextMenu.item.kind === "recording" && <MenuItem onSelect={() => menuAction((item) => void openRecordingLocation(item.id).catch((e) => notify(errorText(e), "error")))}>{t("打开所在文件夹")}</MenuItem>}
+          {contextMenu.item.managed !== false && <MenuSeparator />}
           {contextMenu.item.managed !== false && <MenuItem danger onSelect={() => menuAction(deleteItem)}>{t("删除")}</MenuItem>}
         </Menu>
       )}

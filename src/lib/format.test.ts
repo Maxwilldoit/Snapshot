@@ -12,9 +12,10 @@ describe("format helpers", () => {
     expect(formatCalendarDate(date.getTime(), now.getTime(), language)).toBe(expected);
   });
 
-  it("keeps the current zero-byte and large-file labels", () => {
-    expect(formatBytes(0)).toBe("1 KB");
-    expect(formatBytes(1024 * 1024 * 1024)).toBe("1024.0 MB");
+  it("distinguishes empty caches from small files and reports large videos in GB", () => {
+    expect(formatBytes(0)).toBe("0 B");
+    expect(formatBytes(87)).toBe("1 KB");
+    expect(formatBytes(1024 * 1024 * 1024)).toBe("1.0 GB");
   });
 
   it("handles an empty path and both path separator styles", () => {

@@ -364,11 +364,19 @@ fn hide_quick_menu_window(app: &AppHandle) -> Result<Option<tauri::WebviewWindow
         state.quick_menu_pending_show.store(false, Ordering::SeqCst);
     }
     if let Some(window) = app.get_webview_window("quick-menu") {
+        if matches!(window.is_visible(), Ok(false)) {
+            return Ok(None);
+        }
         window.hide().map_err(|error| error.to_string())?;
         return Ok(Some(window));
     }
     Ok(None)
 }
+
+// Serialize capture work before allocating screen-sized buffers. Fast consecutive
+// shortcuts keep their copy/archive order and quick markup sees the committed image.
+pub(crate) static CAPTURE_ORDER: tauri::async_runtime::Mutex<()> =
+    tauri::async_runtime::Mutex::const_new(());
 
 /// 输入框里执行一个会截屏的动作：先把自己藏起来再动手，否则会截进画面里。
 /// `target_id` 只对「截一个窗口」有用。失败会记进活动，主窗口的猫会播报。
@@ -380,6 +388,7 @@ pub(crate) async fn run_action(
 ) -> Result<String, String> {
     let is_capture = capture_action(&action);
     let trace = is_capture.then(CaptureTrace::start);
+    let _order = capture_turn(&action).await;
     let menu = match hide_quick_menu_window(&app) {
         Ok(menu) => menu,
         Err(error) if is_capture => {
@@ -445,7 +454,7 @@ async fn settle_hidden_quick_menu(window: tauri::WebviewWindow) {
 
 pub(crate) fn emit_pet_failure(app: &AppHandle, action: &str) {
     let event = match action {
-        "snapshot" | "capture" | "fullscreen" | "scrolling" => "capture.failure",
+        action if capture_action(action) => "capture.failure",
         "record" => "recording.failure",
         "polish" => "polish.failure",
         _ => return,
@@ -485,12 +494,28 @@ pub(crate) async fn perform(app: &AppHandle, action: &str) -> Result<String, Str
             _ => {}
         }
     }
+    let _order = capture_turn(action).await;
+    if capture_action(action) {
+        if let Some(menu) = hide_quick_menu_window(app)? {
+            settle_hidden_quick_menu(menu).await;
+        }
+    }
     let trace = capture_action(action).then(CaptureTrace::start);
     let result = perform_with_trace(app, action, None, trace.as_ref()).await;
     if let Some(trace) = &trace {
         trace.finish(if result.is_ok() { "ok" } else { "error" });
     }
     result
+}
+
+// Reserve the turn before hiding the palette. Otherwise a second shortcut
+// can overtake a capture while we wait for the compositor.
+async fn capture_turn(action: &str) -> Option<impl Drop> {
+    if capture_action(action) || matches!(action, "markup" | "pin") {
+        Some(CAPTURE_ORDER.lock().await)
+    } else {
+        None
+    }
 }
 
 async fn perform_with_trace(
