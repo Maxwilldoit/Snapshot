@@ -70,7 +70,7 @@ function thumbDimensions(width: number, height: number): { width: number; height
 }
 
 /**
- * 剪贴板历史（macOS / Linux）：始终记录复制的文字与图片，按天分组。
+ * 剪贴板历史：始终记录复制的文字与图片，按天分组。
  * 点一条把它放回剪贴板；可单条删除或整个清空。密码管理器标记的敏感内容不会出现在这里。
  */
 export function ClipboardPage() {

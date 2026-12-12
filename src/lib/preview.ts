@@ -200,7 +200,7 @@ let recordings: RecordingRecord[] = demo
     ]
   : [];
 
-const promptHistory: PromptHistoryEntry[] = demo
+let promptHistory: PromptHistoryEntry[] = demo
   ? [
       {
         id: "prompt-demo-1",
@@ -249,7 +249,7 @@ const capabilities: PlatformCapabilities = {
   autostart: { available: true },
   ...(previewOs === "linux" ? { scrolling: { available: true } } : {}),
   includeCursor: { available: true },
-  clipboardHistory: { available: previewOs !== "windows" },
+  clipboardHistory: { available: true },
 };
 
 let clipboardHistory = demo
@@ -408,6 +408,9 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       return structuredClone(snapshots);
     case "list_recordings":
       return structuredClone(recordings);
+    case "delete_prompt_history":
+      promptHistory = promptHistory.filter((item) => !(args.ids as string[]).includes(item.id));
+      return;
     case "list_prompt_history":
       return structuredClone(promptHistory);
     case "list_clipboard_history":

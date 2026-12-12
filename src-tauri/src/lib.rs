@@ -691,6 +691,7 @@ pub fn run() {
             trash::purge_trash,
             snapshots::copy_snapshot,
             prompt_history::list_prompt_history,
+            prompt_history::delete_prompt_history,
             clipboard_history::list_clipboard_history,
             clipboard_history::delete_clipboard_history,
             clipboard_history::copy_clipboard_history,

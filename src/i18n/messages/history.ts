@@ -1,4 +1,7 @@
 export const historyEnglish: Record<string, string> = {
+  "清空润色历史": "Clear enhancement history",
+  "删除润色记录？": "Delete enhancement history entries?",
+  "将永久删除 {count} 条润色记录，Prompt 库不受影响。": "Permanently delete {count} entries. Your Prompt Library is unaffected.",
   "剪贴板": "Clipboard",
   "还没有剪贴板记录": "No Clipboard Entries Yet",
   "复制一段文字或一张图片，稍等片刻就会出现在这里。密码管理器标记的敏感内容不会被记录。": "Copy some text or an image and it will show up here in a moment. Content marked sensitive by password managers is never recorded.",

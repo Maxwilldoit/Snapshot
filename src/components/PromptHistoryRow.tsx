@@ -8,7 +8,9 @@ import type { PromptHistoryEntry } from "../types";
 export const PromptHistoryRow = memo(function PromptHistoryRow({
   record,
   index,
+  onRemove,
 }: {
+  onRemove?: (id: string) => void;
   record: PromptHistoryEntry;
   index: number;
 }) {
@@ -39,6 +41,7 @@ export const PromptHistoryRow = memo(function PromptHistoryRow({
           <h4>{t("润色文")}</h4>
           <pre>{record.polished}</pre>
         </section>
+        {onRemove && <button type="button" className="link danger" onClick={() => onRemove(record.id)}>{t("删除这条记录")}</button>}
       </div>
     </details>
   );
