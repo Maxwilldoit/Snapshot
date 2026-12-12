@@ -10,6 +10,7 @@ const idle: RecordingStatus = { active: false, target: null, startedAt: null };
 function sameRecordingStatus(left: RecordingStatus, right: RecordingStatus): boolean {
   return (
     left.active === right.active &&
+    left.transitioning === right.transitioning &&
     left.target === right.target &&
     left.startedAt === right.startedAt &&
     left.message === right.message

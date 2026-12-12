@@ -84,6 +84,74 @@ async function renderApp(handle: IPCHandler = handler) {
 }
 
 describe("B2 拆页后逐页渲染", () => {
+  it.each(["", "D:/Videos"])("从选窗到保存结束只锁定影响录像的目录，独立录像目录为 %s", async (recordingDir) => {
+    const { emit } = await import("@tauri-apps/api/event");
+    const saved = { ...settings, saveDir: "D:/Images", recordingDir };
+    const calls: string[] = [];
+    await renderApp((command) => {
+      calls.push(command);
+      if (command === "load_settings") return saved;
+      if (command === "open_recordings_dir") return "D:/Videos";
+      return handler(command);
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "截图与录制" }));
+    const main = within(screen.getByRole("main"));
+    const change = await main.findAllByRole("button", { name: "更改" });
+    const reset = main.getAllByRole("button", { name: "恢复默认" });
+    expect(change).toHaveLength(2);
+    expect(reset).toHaveLength(recordingDir ? 2 : 1);
+    const check = (locked: boolean) => {
+      expect(change[0]).toHaveProperty("disabled", locked && !recordingDir);
+      expect(reset[0]).toHaveProperty("disabled", locked && !recordingDir);
+      expect(change[1]).toHaveProperty("disabled", locked);
+      if (recordingDir) expect(reset[1]).toHaveProperty("disabled", locked);
+    };
+    check(false);
+    const reads = () => calls.filter((command) => command === "get_snapshot_dir" || command === "get_recording_dir").length;
+    const initialReads = reads();
+    const update = async (active: boolean, transitioning: boolean) => {
+      await act(async () => {
+        await emit("recording-changed", { active, transitioning, startedAt: active ? 1 : null, target: null });
+      });
+    };
+    await update(false, true);
+    check(true);
+    await update(true, false);
+    check(true);
+    await user.click(main.getByRole("button", { name: /^打开录像文件夹/ }));
+    expect(calls).toContain("open_recordings_dir");
+    await update(false, true);
+    check(true);
+    await user.click(change[1]);
+    expect(calls).not.toContain("save_preferences");
+    await update(false, false);
+    check(false);
+    expect(reads()).toBe(initialReads);
+  });
+
+  it("取消选窗后立即解锁，读取路径失败仍可打开目录并重试", async () => {
+    const { emit } = await import("@tauri-apps/api/event");
+    await renderApp((command) => {
+      if (command === "get_recording_status") return { active: false, transitioning: true, startedAt: null, target: null };
+      if (command === "get_recording_dir") return Promise.reject("读取失败");
+      if (command === "open_recordings_dir") return "D:/Videos";
+      return handler(command);
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "截图与录制" }));
+    const main = within(screen.getByRole("main"));
+    const open = await main.findByRole("button", { name: "打开录像文件夹" });
+    const change = main.getAllByRole("button", { name: "更改" })[1];
+    expect(change).toHaveProperty("disabled", true);
+    await user.click(open);
+    expect(open.textContent).toBe("D:/Videos");
+    await act(async () => {
+      await emit("recording-changed", { active: false, target: null, startedAt: null });
+    });
+    expect(change).toHaveProperty("disabled", false);
+  });
+
   it.each([false, true])("平台录制 available=%s：仅显示可用选项，并保留其他系统的偏好", async (recording) => {
     const saved = { ...settings, recordMicrophone: true, recordSystemAudio: true, launchOnBoot: true, includeCursor: true };
     const restricted: PlatformCapabilities = {
