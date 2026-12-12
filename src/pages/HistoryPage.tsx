@@ -128,11 +128,8 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     }
     return 0;
   });
-  const known = useRef<Set<string> | null>(
-    cachedHistory
-      ? new Set(mergeTimeline(cachedHistory.snapshots, cachedHistory.recordings, cachedMeta).map((item) => item.id))
-      : null,
-  );
+  const known = useRef<Set<string> | null>(null);
+  const revisions = useRef({ snapshot: 0, recording: 0 });
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const flip = useFlip(listRef);
@@ -192,33 +189,32 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     ));
   }, []);
 
-  const refresh = useCallback(async () => {
-    try {
-      const snapList = await listSnapshots();
-      const snaps = Array.isArray(snapList) ? snapList : [];
-      const recList = await listRecordings().catch(() => [] as RecordingRecord[]);
-      const recs = Array.isArray(recList) ? recList : [];
-      if (
-        snapshotsRef.current !== null
-        && sameSnapshots(snapshotsRef.current, snaps)
-        && sameRecordings(recordingsRef.current, recs)
-      ) {
-        return;
+  const refresh = useCallback(async (kind?: MediaItem["kind"]) => {
+    const request = async (type: MediaItem["kind"]) => {
+      const revision = ++revisions.current[type];
+      try {
+        if (type === "snapshot") {
+          const next = await listSnapshots();
+          if (revision !== revisions.current.snapshot || !Array.isArray(next)) return;
+          if (snapshotsRef.current && sameSnapshots(snapshotsRef.current, next)) return;
+          if (snapshotsRef.current && activeRef.current) flip.capture();
+          snapshotsRef.current = next;
+          setSnapshots(next);
+        } else {
+          const next = await listRecordings();
+          if (revision !== revisions.current.recording || !Array.isArray(next) || sameRecordings(recordingsRef.current, next)) return;
+          if (activeRef.current) flip.capture();
+          recordingsRef.current = next;
+          setRecordings(next);
+        }
+      } catch (error) {
+        if (revision !== revisions.current[type]) return;
+        if (type === "snapshot") setSnapshots((previous) => previous ?? []);
+        notify(errorText(error), "error");
       }
-      const next = mergeTimeline(snaps, recs, metaRef.current);
-      if (known.current && activeRef.current) {
-        const added = next.filter((item) => !known.current!.has(item.id)).map((item) => item.id);
-        if (added.length) setFresh(new Set(added));
-      }
-      known.current = new Set(next.map((item) => item.id));
-      if (snapshotsRef.current !== null && activeRef.current) flip.capture();
-      setSnapshots(snaps);
-      setRecordings(recs);
-    } catch (error) {
-      setSnapshots([]);
-      notify(errorText(error), "error");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    };
+    if (kind) await request(kind);
+    else await Promise.all([request("snapshot"), request("recording")]);
   }, []);
 
   useEffect(() => {
@@ -232,8 +228,17 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
 
   useEffect(() => {
     void refresh();
-    const pendingSnapshots = onSnapshotsChanged(() => void refresh());
-    const pendingRecordings = onRecordingsChanged(() => void refresh());
+    const pendingSnapshots = onSnapshotsChanged((record) => {
+      // A capture event carries the saved record. Other changes (edits, restores,
+      // directory changes) invalidate the snapshot list only.
+      if (!record?.id || !snapshotsRef.current) return void refresh("snapshot");
+      if (snapshotsRef.current.some((item) => item.id === record.id)) return;
+      if (activeRef.current) flip.capture();
+      const next = [record, ...snapshotsRef.current];
+      snapshotsRef.current = next;
+      setSnapshots(next);
+    });
+    const pendingRecordings = onRecordingsChanged(() => void refresh("recording"));
     return () => {
       void pendingSnapshots.then((unlisten) => unlisten()).catch(() => {});
       void pendingRecordings.then((unlisten) => unlisten()).catch(() => {});
@@ -282,6 +287,15 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     () => (snapshots === null ? null : mergeTimeline(snapshots, recordings, recordingMeta)),
     [snapshots, recordings, recordingMeta],
   );
+  useEffect(() => {
+    if (!items) return;
+    const previous = known.current;
+    if (previous && activeRef.current) {
+      const added = items.filter((item) => !previous.has(item.id)).map((item) => item.id);
+      if (added.length) setFresh(new Set(added));
+    }
+    known.current = new Set(items.map((item) => item.id));
+  }, [items]);
   const filtered = useMemo(() => {
     const all = items ?? [];
     if (!query.trim()) return all;
@@ -510,11 +524,11 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
         snapIds.length ? deleteSnapshots(snapIds) : Promise.resolve(snapshots ?? []),
         recIds.length ? deleteRecordings(recIds) : Promise.resolve(recordings),
       ]);
-      const next = mergeTimeline(nextSnaps, nextRecs, metaRef.current);
-      known.current = new Set(next.map((item) => item.id));
+      if (snapIds.length) ++revisions.current.snapshot;
+      if (recIds.length) ++revisions.current.recording;
       flip.capture();
-      setSnapshots(nextSnaps);
-      setRecordings(nextRecs);
+      if (snapIds.length) setSnapshots(nextSnaps);
+      if (recIds.length) setRecordings(nextRecs);
       if (pageCache) pageCache.trash = null;
       setLeaving(new Set());
       setSelected((current) => new Set([...current].filter((id) => !idSet.has(id))));

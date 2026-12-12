@@ -130,6 +130,14 @@ fn serve(app: &AppHandle, path: &str) -> Result<Media, String> {
     let state = app.state::<AppState>();
     let (kind, rest) = path.split_once('/').ok_or("资源路径不完整")?;
     match kind {
+        "markup" => {
+            let (mime, bytes) = capture::markup_source(&state, rest)?;
+            Ok(Media {
+                mime,
+                immutable: false,
+                bytes,
+            })
+        }
         "snapshot" => {
             let (mime, bytes) = snapshots::read_snapshot(&state, rest)?;
             Ok(Media {

@@ -267,11 +267,13 @@ fn poll_state() -> &'static Mutex<PollState> {
 }
 
 /// 将已存入快照「历史」的图片写入系统剪贴板，但不在「剪贴板」历史中重复记账。
-pub(crate) fn copy_snapshot_to_clipboard(image: RgbaImage) -> Result<(), String> {
+pub(crate) fn copy_snapshot_to_clipboard(image: &RgbaImage) -> Result<(), String> {
     if !os::clipboard_history_supported() {
         return clipboard::copy_image(image);
     }
-    let image_hash = hash_rgba(image.width(), image.height(), image.as_raw());
+    let image_hash = os::clipboard_marker()
+        .is_none()
+        .then(|| hash_rgba(image.width(), image.height(), image.as_raw()));
     let fallback_marker = os::clipboard_marker()
         .is_none()
         .then(|| format!("i:{}", hash_bytes(image.as_raw())));
@@ -280,7 +282,7 @@ pub(crate) fn copy_snapshot_to_clipboard(image: RgbaImage) -> Result<(), String>
     if let Some(marker) = os::clipboard_marker().or(fallback_marker) {
         poll.last_marker = marker;
     }
-    poll.suppressed_image_hash = Some(image_hash);
+    poll.suppressed_image_hash = image_hash;
     Ok(())
 }
 
@@ -334,6 +336,22 @@ pub(crate) fn start(app: AppHandle) {
             }
         }
     });
+}
+
+pub(crate) fn record_unarchived(app: &AppHandle, state: &AppState, image: RgbaImage) {
+    let sample = Sample {
+        marker: String::new(),
+        concealed: false,
+        text: None,
+        image: Some(RawClipboardImage::Rgba {
+            width: image.width(),
+            height: image.height(),
+            bytes: image.into_raw(),
+        }),
+    };
+    if let Ok(Some(entry)) = capture_sample(&state.clipboard_history, &mut None, &sample) {
+        let _ = app.emit("clipboard-history-changed", &entry);
+    }
 }
 
 fn capture_sample(
@@ -445,7 +463,7 @@ pub(crate) async fn copy_clipboard_history(
                 .is_none()
                 .then(|| format!("i:{}", hash_bytes(image.as_raw())));
             let mut poll = poll_state().lock();
-            clipboard::copy_image(image)?;
+            clipboard::copy_image(&image)?;
             let created = state.clipboard_history.lock().push(
                 "image",
                 String::new(),

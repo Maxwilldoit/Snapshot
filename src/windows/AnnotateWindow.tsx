@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, Crop, Highlighter, MousePointer2, PenLine, Redo2, Undo2 } from "lucide-react";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { markupUrl } from "../lib/media";
+import { Check, Copy, Crop, Highlighter, MousePointer2, PenLine, Redo2, Undo2 } from "lucide-react";
 import { localizeMessage, useI18n, useWindowTitle } from "../lib/i18n";
 import {
   COLORS,
@@ -58,7 +60,7 @@ type Drag =
   | { kind: "resize"; id: number; before: Shape[]; handle: Handle; origin: Shape; moved: boolean };
 /** 标注始终用原图坐标；裁剪只收紧取景框，所以裁完还能接着裁、撤销一步退回上一个取景框 */
 type EditState = { shapes: Shape[]; view: Viewport };
-type AnnotationSession = { id: number; title: string; imageData: string };
+type AnnotationSession = { id: number; title: string; imageData?: string };
 type Toast = { text: string; key: number; leaving: boolean };
 type BrushStyle = { color: string; size: Size };
 
@@ -292,6 +294,7 @@ export function AnnotateWindow() {
         setStatus(t("没有待标注的截图"));
         return;
       }
+      sessionId.current = session.id;
       const img = new Image();
       img.onload = () => {
         if (version !== loadVersion.current) return;
@@ -313,7 +316,7 @@ export function AnnotateWindow() {
       img.onerror = () => {
         if (version === loadVersion.current) setStatus(t("图片加载失败"));
       };
-      img.src = session.imageData;
+      img.src = session.imageData ?? markupUrl(session.id);
     } catch (error) {
       if (version === loadVersion.current) setStatus(localizeMessage(error instanceof Error ? error.message : String(error)));
     }
@@ -794,7 +797,14 @@ export function AnnotateWindow() {
   // ---------- 导出 ----------
 
   /** 按原图分辨率重画一遍（不带选中框），所以 Retina 截图导出也是清晰的原尺寸 */
-  function exportPng() {
+  function dirty() {
+    const frame = view.current;
+    const image = original.current;
+    return shapesRef.current.length > 0 || !!(frame && image && (frame.width !== image.naturalWidth || frame.height !== image.naturalHeight));
+  }
+
+  async function exportPng() {
+    if (!dirty()) return new Uint8Array();
     const canvas = canvasRef.current;
     const frame = view.current;
     if (!canvas || !ready || !original.current || !frame) throw new Error(t("截图尚未加载完成"));
@@ -813,24 +823,29 @@ export function AnnotateWindow() {
       shapes: list,
       ratio: ratioRef.current,
     });
-    const cropped = frame.x !== 0 || frame.y !== 0 || frame.width !== original.current.naturalWidth || frame.height !== original.current.naturalHeight;
-    return { imageData: output.toDataURL("image/png"), changed: list.length > 0 || cropped };
+    const blob = await new Promise<Blob>((resolve, reject) => output.toBlob(
+      (file) => file ? resolve(file) : reject(new Error(t("无法导出标注图片"))), "image/png",
+    ));
+    return new Uint8Array(await blob.arrayBuffer());
   }
 
-  /**
-   * 唯一的出口：导出当前画面存进历史（编辑版替换原图，原图进回收站）。
-   * 成功后按钮打勾、底部给一句结果，停留不到半秒再收起窗口。
-   */
-  async function finish() {
-    if (!ready || busy || drag.current || cropDrag.current) return;
+  async function finish(action: "save" | "copy" | "both" = "save") {
+    if (!ready || busy || drag.current || cropDrag.current || sessionId.current == null) return;
+    const id = sessionId.current;
     const version = loadVersion.current;
     setBusy(true);
     setStatus("");
     try {
-      const message = await invoke<string>("annotate_save_copy", { ...exportPng(), sessionId: sessionId.current });
+      const image = await exportPng();
+      await invoke("commit_markup", image, { headers: { "x-session": String(id), "x-action": action } });
       if (version !== loadVersion.current) return;
+      if (action === "copy") {
+        setStatus(t("图片已复制"), 1200);
+        setBusy(false);
+        return;
+      }
       setDone(true);
-      setStatus(localizeMessage(message));
+      setStatus(t("已存入历史记录"));
       window.setTimeout(() => {
         if (version === loadVersion.current) void close();
       }, reducedMotion() ? 200 : DONE_MS);
@@ -844,6 +859,29 @@ export function AnnotateWindow() {
   async function close() {
     await invoke("annotate_close", { sessionId: sessionId.current });
   }
+
+  const [discard, setDiscard] = useState<{ next: string | null } | null>(null);
+  async function changeImage(next: string | null) {
+    if (busy) return;
+    try {
+      if (next) await invoke("annotate_snapshot", { id: next, replacing: sessionId.current });
+      else await close();
+    } catch (error) {
+      setStatus(localizeMessage(String(error)), 4000);
+    } finally {
+      setDiscard(null);
+    }
+  }
+  const request = useRef<(next: string | null) => void>(() => {});
+  request.current = (next) => {
+    if (busy) return;
+    if (dirty() || drag.current || cropDrag.current) setDiscard({ next });
+    else void changeImage(next);
+  };
+  useEffect(() => {
+    const pending = listen<string | null>("markup-request", ({ payload }) => request.current(payload));
+    return () => { void pending.then((off) => off()); };
+  }, []);
 
   function onEscape() {
     if (busy) return;
@@ -874,7 +912,7 @@ export function AnnotateWindow() {
 
   const keyHandler = useRef<(event: KeyboardEvent) => void>(() => {});
   keyHandler.current = (event: KeyboardEvent) => {
-    if (event.isComposing) return;
+    if (discard || event.isComposing) return;
     const command = isMac ? event.metaKey : event.ctrlKey;
     const key = event.key.toLowerCase();
     // 粗细滑杆有焦点时，方向键、Home/End 归滑杆
@@ -893,9 +931,12 @@ export function AnnotateWindow() {
     } else if (command && key === "s") {
       event.preventDefault();
       void finish();
+    } else if (command && (key === "c" || key === "enter")) {
+      event.preventDefault();
+      void finish(key === "c" ? "copy" : "both");
     } else if (command && key === "w") {
       event.preventDefault();
-      void close();
+      request.current(null);
     } else if (command || event.altKey || !ready || busy) {
       return;
     } else if (event.key === "Delete" || event.key === "Backspace") {
@@ -955,7 +996,7 @@ export function AnnotateWindow() {
   }, [styleOpen, tool, ready]);
 
   // 导出和「已保存」确认这一小会儿只拦操作（各命令自己看 busy），不把整条工具栏变灰，免得闪一下
-  const locked = !ready;
+  const locked = !ready || busy;
   void historyTick;
   const toolButton = (value: Tool, label: string, icon: ReactNode) => (
     <button
@@ -991,6 +1032,8 @@ export function AnnotateWindow() {
 
   return (
     <div ref={rootRef} className={`annotate-root${isMac ? " is-mac" : ""}${busy ? " is-busy" : ""}`}>
+      {discard && <ConfirmDialog title={t("放弃未保存的标注？")} body={t("当前编辑内容将会丢失。")}
+        confirmLabel={t("放弃标注")} onConfirm={() => void changeImage(discard.next)} onCancel={() => setDiscard(null)} />}
       <header className="annotate-toolbar" data-tauri-drag-region>
         <div className="annotate-group is-tools" role="group" aria-label={t("标注工具")} ref={toolsRef}>
           {toolButton("select", t("选择"), <MousePointer2 aria-hidden="true" />)}
@@ -1012,11 +1055,13 @@ export function AnnotateWindow() {
         </div>
         <span className="annotate-fill" data-tauri-drag-region />
         <div className="annotate-group is-actions">
+          <button type="button" className="an-btn is-icon" disabled={locked} aria-label={t("复制")}
+            title={t("复制") + "  " + mod + "C"} onClick={() => void finish("copy")}><Copy aria-hidden="true" /></button>
           <button
             type="button"
             className={`an-btn is-primary${done ? " is-done" : ""}`}
             aria-label={t("保存")}
-            title={`${t("保存")}  ${mod}S`}
+            title={t("保存") + "  " + mod + "S · " + t("保存并复制") + "  " + mod + "↵"}
             disabled={locked}
             onClick={() => void finish()}
           >
