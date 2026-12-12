@@ -119,6 +119,10 @@ export const stopCurrentRecording = (startedAt: number) =>
   invoke<RecordingStatus>("stop_recording", { startedAt });
 export const openRecordingLocation = (id: string) => invoke<void>("open_recording_location", { id });
 
+export const setMediaFlags = (kind: "snapshot" | "recording", id: string, favorite: boolean, pinned: boolean) =>
+  invoke<void>("set_media_flags", { kind, id, favorite, pinned });
+export const historyStorage = () => invoke<{ trash: number; thumbnails: number; ocr: number }>("history_storage");
+export const clearThumbnails = () => invoke<void>("clear_thumbnails");
 export const pinSnapshot = (id: string) => invoke<void>("pin_snapshot", { id });
 export const overlayStatus = () => invoke<{ pinned: boolean; visible: boolean }>("overlay_status");
 

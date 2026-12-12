@@ -9,7 +9,7 @@ import {
   listSnapshots,
   onRecordingsChanged,
   onSnapshotsChanged,
-  pinSnapshot, openSnapshotsDir, openRecordingLocation,
+  setMediaFlags, pinSnapshot, openSnapshotsDir, openRecordingLocation,
 } from "../lib/backend";
 import { formatBytes, groupByDay } from "../lib/format";
 import { appIdSearchName, matchesSearchEntry } from "../lib/dateSearch";
@@ -28,6 +28,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { LoadingState } from "../components/LoadingState";
 import { SearchField } from "../components/SearchField";
 import { Menu, MenuItem } from "../components/Menu";
+import { defaultFilter, HistoryFilters } from "../components/HistoryFilters";
 import { Keys } from "../components/ui/Keys";
 import { Toolbar } from "../app/Shell";
 import { acceleratorOf } from "../lib/shortcuts";
@@ -55,6 +56,7 @@ function sameSnapshots(a: SnapshotRecord[] | null, b: SnapshotRecord[]): boolean
       || x.width !== y.width
       || x.height !== y.height
       || x.fileName !== y.fileName
+      || x.favorite !== y.favorite || x.pinned !== y.pinned
       || x.appName !== y.appName
       || x.appId !== y.appId
     ) {
@@ -70,10 +72,11 @@ function sameRecordings(a: RecordingRecord[], b: RecordingRecord[]): boolean {
     const x = a[i];
     const y = b[i];
     if (
-      x.id !== y.id
+      x.id !== y.id || x.managed !== y.managed
       || x.createdAt !== y.createdAt
       || x.sizeBytes !== y.sizeBytes
       || x.fileName !== y.fileName
+      || x.favorite !== y.favorite || x.pinned !== y.pinned
       || x.appName !== y.appName
       || x.appId !== y.appId
     ) {
@@ -100,6 +103,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   recordingsRef.current = recordings;
   const [recordingMeta, setRecordingMeta] = useState<Record<string, RecordingMeta>>(() => cachedMeta);
   const metaRef = useRef<Record<string, RecordingMeta>>(cachedMeta);
+  const [filter, setFilter] = useState(defaultFilter);
   const [query, setQuery] = useState("");
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -298,13 +302,19 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   }, [items]);
   const filtered = useMemo(() => {
     const all = items ?? [];
-    if (!query.trim()) return all;
-    return all.filter((item) => matchesSearchEntry(item.createdAt, [item.appName, appIdSearchName(item.appId)], query));
-  }, [items, query]);
+    const matching = all.filter((item) => (filter.kind === "all" || item.kind === filter.kind)
+      && (!filter.favorites || item.favorite)
+      && (!query.trim() || matchesSearchEntry(item.createdAt, [item.appName, item.fileName, appIdSearchName(item.appId)], query)));
+    if (filter.largest) return matching.sort((a,b) => b.sizeBytes - a.sizeBytes);
+    return [...matching.filter((item) => item.pinned), ...matching.filter((item) => !item.pinned)];
+  }, [items, query, filter]);
   const groups = useMemo(() => {
     void language;
-    return groupByDay(filtered, (item) => item.createdAt);
-  }, [filtered, language]);
+    if (filter.largest) return filtered.length ? [{ key: "largest", label: t("大文件优先"), items: filtered }] : [];
+    const pinned = filtered.filter((item) => item.pinned);
+    const days = groupByDay(pinned.length ? filtered.filter((item) => !item.pinned) : filtered, (item) => item.createdAt);
+    return pinned.length ? [{key:"pinned",label:t("置顶"),items:pinned},...days] : days;
+  }, [filtered, language, filter.largest, t]);
 
   const hasGroups = items !== null && groups.length > 0;
   useEffect(() => {
@@ -558,6 +568,17 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
       .catch((error) => notify(errorText(error), "error"));
   }
 
+  async function flagItem(item: MediaItem, flag: "pinned" | "favorite") {
+    const next = { favorite: !!item.favorite, pinned: !!item.pinned, [flag]: !item[flag] };
+    try {
+      await setMediaFlags(item.kind, item.id, next.favorite, next.pinned);
+      const update = <T extends SnapshotRecord | RecordingRecord>(records: T[]) =>
+        records.map((record) => record.id === item.id ? { ...record, ...next } : record);
+      if (item.kind === "snapshot") setSnapshots((records) => records && update(records));
+      else setRecordings(update);
+    } catch (error) { notify(errorText(error), "error"); }
+  }
+
   function deleteItem(item: MediaItem) {
     setDeleteIds(selecting && selected.has(item.id) ? [...selected] : [item.id]);
   }
@@ -653,8 +674,8 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     if (filtered.length === 0) {
       return (
         <p className="empty-line mw-empty-line">
-          {t("没有含「{query}」的历史记录。", { query: query.trim() })}
-          <button type="button" className="link" onClick={() => updateQuery("")}>{t("清除筛选")}</button>
+          {query.trim() ? t("没有含「{query}」的历史记录。", { query: query.trim() }) : t("没有符合筛选条件的记录。")}
+          <button type="button" className="link" onClick={() => { setFilter(defaultFilter); updateQuery(""); }}>{t("清除筛选")}</button>
         </p>
       );
     }
@@ -755,6 +776,10 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   ) : (
     <Toolbar title={t("历史")}>
       <SearchField active={active} value={query} onChange={updateQuery} label={t("搜索截图")} placeholder={t("搜索应用名或日期")} />
+      {active && items.length > 0 && <HistoryFilters value={filter} items={items} onChange={(next) => {
+        setFilter(next);
+        updateQuery(query);
+      }} />}
       <button type="button" className="tb-btn" aria-label={t("打开快照文件夹")} title={t("打开快照文件夹")} onClick={() => void revealFolder()}>
         <FolderOpen aria-hidden="true" />
       </button>
@@ -788,6 +813,10 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
           </MenuItem>}
           {contextMenu.item.kind === "snapshot" && <MenuItem onSelect={() => menuAction(copyItem)}>{t("复制")}</MenuItem>}
           {contextMenu.item.kind === "snapshot" && <MenuItem onSelect={() => menuAction((item) => void pinSnapshot(item.id).catch((e) => notify(errorText(e), "error")))}>{t("贴到桌面")}</MenuItem>}
+          {contextMenu.item.managed !== false && <>
+            <MenuItem onSelect={() => menuAction((item) => void flagItem(item, "favorite"))}>{contextMenu.item.favorite ? t("取消收藏") : t("收藏")}</MenuItem>
+            <MenuItem onSelect={() => menuAction((item) => void flagItem(item, "pinned"))}>{contextMenu.item.pinned ? t("取消置顶") : t("置顶")}</MenuItem>
+          </>}
           {contextMenu.item.kind === "recording" && <MenuItem onSelect={() => menuAction((item) => void openRecordingLocation(item.id).catch((e) => notify(errorText(e), "error")))}>{t("打开所在文件夹")}</MenuItem>}
           {contextMenu.item.managed !== false && <MenuItem danger onSelect={() => menuAction(deleteItem)}>{t("删除")}</MenuItem>}
         </Menu>

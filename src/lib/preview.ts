@@ -413,6 +413,13 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       return undefined;
     case "launchpad_state":
       return { apps: [], order: [], folders: [] };
+    case "set_media_flags": {
+      const record = (args.kind === "snapshot" ? snapshots : recordings).find((item) => item.id === args.id);
+      if (record) { record.favorite = args.favorite; record.pinned = args.pinned; }
+      return;
+    }
+    case "history_storage": return {trash:trashEntries.reduce((sum, item) => sum + item.record.sizeBytes, 0), thumbnails: 0, ocr: 0};
+    case "clear_thumbnails": return;
     case "list_snapshots":
       return structuredClone(snapshots);
     case "list_recordings":
