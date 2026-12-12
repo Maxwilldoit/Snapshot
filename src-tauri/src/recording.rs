@@ -277,7 +277,7 @@ fn resolve_recording_dir(
         .ok_or_else(|| "无法确定录制保存目录".to_string())
 }
 
-/// 正式版默认录制目录（「下载」；Linux 无 XDG 配置时退回 ~/Downloads）；开发态隔离在应用开发数据目录。
+/// 正式版使用下载目录下的 Snapshot/Recordings，开发态隔离在应用开发数据目录。
 pub(crate) fn default_recording_dir_for_mode(
     app_data_recordings: &Path,
     dev_isolated: bool,
@@ -758,7 +758,16 @@ pub(crate) fn set_flags(
     write_json_atomic(index, &meta)
 }
 
-fn register(index: &Path, path: &Path, mut record: RecordingRecord) -> Result<(), String> {
+fn register(index: &Path, path: &Path, record: RecordingRecord) -> Result<(), String> {
+    register_then(index, path, record, || Ok(()))
+}
+
+fn register_then(
+    index: &Path,
+    path: &Path,
+    mut record: RecordingRecord,
+    finish: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     let stat = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !stat.is_file() || stat.len() != record.size_bytes {
         return Err("录像路径无效".into());
@@ -767,8 +776,19 @@ fn register(index: &Path, path: &Path, mut record: RecordingRecord) -> Result<()
     let _guard = RECORDING_META_LOCK.lock();
     let mut meta: HashMap<String, StoredRecordingMeta> =
         read_json_with_backup(index).unwrap_or_default();
-    meta.insert(
-        record.id.clone(),
+    if let Some(StoredRecordingMeta::Managed {
+        path: existing,
+        record: prior,
+        modified,
+    }) = meta.get(&record.id)
+    {
+        if matches_file(existing, prior, *modified) {
+            return Err("目标文件已存在，无法恢复".into());
+        }
+    }
+    let id = record.id.clone();
+    let previous = meta.insert(
+        id.clone(),
         StoredRecordingMeta::Managed {
             path: path.into(),
             record,
@@ -776,7 +796,17 @@ fn register(index: &Path, path: &Path, mut record: RecordingRecord) -> Result<()
         },
     );
     *META_CACHE.lock() = None;
-    write_json_atomic(index, &meta)
+    write_json_atomic(index, &meta)?;
+    if let Err(error) = finish() {
+        // Keep the previous registry if removing the Trash payload fails.
+        meta.remove(&id);
+        if let Some(previous) = previous {
+            meta.insert(id, previous);
+        }
+        write_json_atomic(index, &meta)?;
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// 删掉选中的几段，返回删完后的列表。正在录的那段不删。
@@ -834,12 +864,13 @@ pub(crate) fn restore_recording(
     let dir = resolve_recording_dir(state, &state.settings.lock())?;
     let destination = trash::checked_file(&dir, &record.file_name)?;
     trash::copy_out(&state.trash_dir, entry, &destination)?;
-    if let Err(e) = register(&state.recording_meta_path, &destination, record.clone()) {
+    if let Err(error) = register_then(
+        &state.recording_meta_path,
+        &destination,
+        record.clone(),
+        || trash::discard(&state.trash_dir, entry),
+    ) {
         let _ = fs::remove_file(&destination);
-        return Err(e);
-    }
-    if let Err(error) = trash::discard(&state.trash_dir, entry) {
-        let _ = fs::remove_file(destination);
         return Err(error);
     }
     Ok(())
@@ -1029,7 +1060,11 @@ mod tests {
             size_bytes: 5,
             file_name: file.file_name().unwrap().to_string_lossy().into_owned(),
         };
-        super::register(&path, &file, record).unwrap();
+        let failed = super::register_then(&path, &file, record.clone(), || Err("trash".into()));
+        assert!(failed.is_err());
+        assert!(super::read_recording_meta(&path).is_empty());
+        super::register(&path, &file, record.clone()).unwrap();
+        assert!(super::register(&path, &file, record).is_err());
         let meta = super::read_recording_meta(&path);
         let super::StoredRecordingMeta::Managed {
             path: clip,

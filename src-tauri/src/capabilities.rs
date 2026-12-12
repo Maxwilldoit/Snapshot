@@ -49,6 +49,9 @@ impl CapabilityStatus {
 }
 
 #[tauri::command]
-pub(crate) fn platform_capabilities() -> PlatformCapabilities {
-    os::capabilities()
+pub(crate) async fn platform_capabilities() -> Result<PlatformCapabilities, String> {
+    // Some probes launch a local helper. Never block the desktop event loop.
+    tauri::async_runtime::spawn_blocking(os::capabilities)
+        .await
+        .map_err(|error| error.to_string())
 }

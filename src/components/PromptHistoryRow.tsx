@@ -41,7 +41,7 @@ export const PromptHistoryRow = memo(function PromptHistoryRow({
           <h4>{t("润色文")}</h4>
           <pre>{record.polished}</pre>
         </section>
-        {onRemove && <button type="button" className="link danger" onClick={() => onRemove(record.id)}>{t("删除这条记录")}</button>}
+        {onRemove && <button type="button" className="link signal" onClick={() => onRemove(record.id)}>{t("删除这条记录")}</button>}
       </div>
     </details>
   );
