@@ -459,10 +459,7 @@ describe("history opens markup directly and previews uncompressed media on hover
     let resolveFlags!: () => void;
     let resolveEditedList!: (items: SnapshotRecord[]) => void;
     let listCalls = 0;
-    const ocrIndex: Record<string, string> = {
-      "1": "connection refused\nport 5432",
-      "2": "deployment succeeded",
-    };
+    const queries: string[] = [];
     setupTauriMock((command, args) => {
       if (command === "list_snapshots") {
         listCalls += 1;
@@ -478,11 +475,8 @@ describe("history opens markup directly and previews uncompressed media on hover
         });
       }
       if (command === "search_image_text") {
-        const q = String(invokeArgs(args).query ?? "").trim().toLowerCase();
-        const parts = q.split(/\s+/).filter(Boolean);
-        return Object.entries(ocrIndex)
-          .filter(([, text]) => parts.length > 0 && parts.every((part) => text.includes(part)))
-          .map(([id]) => id);
+        queries.push(String(invokeArgs(args).query));
+        return { "alphaedited refused": [], alphaedited: [], refused: ["1"] };
       }
       return undefined;
     }, { shouldMockEvents: true });
@@ -521,6 +515,10 @@ describe("history opens markup directly and previews uncompressed media on hover
       expect(screen.getByRole("button", { name: "标注：AlphaEdited" })).toBeTruthy();
       expect(screen.queryByRole("button", { name: "标注：Beta" })).toBeNull();
     });
+    expect(queries).toEqual(["alphaedited refused"]);
+    const eight = "alpha refused one two three four five six";
+    fireEvent.change(search, { target: { value: eight } });
+    await waitFor(() => expect(queries).toEqual(["alphaedited refused", eight]));
   });
 });
 
