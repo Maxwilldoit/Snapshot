@@ -7,7 +7,7 @@ export const windowsEnglish: Record<string, string> = {
 
   "快捷键被占用": "Shortcut in use",
   "这个窗口已经关闭，请重新选择": "That window is closed. Choose another one.",
-  "正在开始录 {app}…": "Starting to record {app}…",
+  "正在启动录屏…": "Starting recording…",
   "开始录制 {target}": "Recording {target}",
   "正在停止并保存录像…": "Saving recording…",
   "录制还在继续": "Still recording",

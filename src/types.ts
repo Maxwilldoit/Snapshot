@@ -212,9 +212,7 @@ export interface CapturableWindow {
 }
 
 export interface RecordingStatus {
-  active: boolean;
-  /** 系统选窗、录制启动或正在保存文件。 */
-  transitioning?: boolean;
+  phase: "idle" | "starting" | "recording" | "saving";
   target: string | null;
   startedAt: number | null;
   /** 启动时的提示（如 Linux portal 需重新选窗）；停止时通常缺省 */

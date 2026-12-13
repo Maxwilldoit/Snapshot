@@ -68,7 +68,7 @@ function handler(command: string) {
     case "get_recording_dir":
       return "D:\\Recordings";
     case "get_recording_status":
-      return { active: false, target: null, startedAt: null };
+      return { phase: "idle", target: null, startedAt: null };
     default:
       return undefined;
   }
@@ -110,22 +110,22 @@ describe("B2 拆页后逐页渲染", () => {
     check(false);
     const reads = () => calls.filter((command) => command === "get_snapshot_dir" || command === "get_recording_dir").length;
     const initialReads = reads();
-    const update = async (active: boolean, transitioning: boolean) => {
+    const update = async (phase: "idle" | "starting" | "recording" | "saving") => {
       await act(async () => {
-        await emit("recording-changed", { active, transitioning, startedAt: active ? 1 : null, target: null });
+        await emit("recording-changed", { phase, startedAt: phase === "recording" ? 1 : null, target: null });
       });
     };
-    await update(false, true);
+    await update("starting");
     check(true);
-    await update(true, false);
+    await update("recording");
     check(true);
     await user.click(main.getByRole("button", { name: /^打开录像文件夹/ }));
     expect(calls).toContain("open_recordings_dir");
-    await update(false, true);
+    await update("saving");
     check(true);
     await user.click(change[1]);
     expect(calls).not.toContain("save_preferences");
-    await update(false, false);
+    await update("idle");
     check(false);
     expect(reads()).toBe(initialReads);
   });
@@ -133,7 +133,7 @@ describe("B2 拆页后逐页渲染", () => {
   it("取消选窗后立即解锁，读取路径失败仍可打开目录并重试", async () => {
     const { emit } = await import("@tauri-apps/api/event");
     await renderApp((command) => {
-      if (command === "get_recording_status") return { active: false, transitioning: true, startedAt: null, target: null };
+      if (command === "get_recording_status") return { phase: "starting", startedAt: null, target: null };
       if (command === "get_recording_dir") return Promise.reject("读取失败");
       if (command === "open_recordings_dir") return "D:/Videos";
       return handler(command);
@@ -147,7 +147,7 @@ describe("B2 拆页后逐页渲染", () => {
     await user.click(open);
     expect(open.textContent).toBe("D:/Videos");
     await act(async () => {
-      await emit("recording-changed", { active: false, target: null, startedAt: null });
+      await emit("recording-changed", { phase: "idle", target: null, startedAt: null });
     });
     expect(change).toHaveProperty("disabled", false);
   });
