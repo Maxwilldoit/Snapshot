@@ -562,6 +562,17 @@ describe("快捷菜单：窗口大小", () => {
     expect(screen.getAllByRole("option")).toHaveLength(7);
   });
 
+  it("only shows unlock while at least one pin is click-through", async () => {
+    const { calls, user } = await renderPalette((command) => {
+      if (command === "overlay_status") return { pinned: true, visible: true, locked: [] };
+    });
+    await screen.findByRole("option", { name: "隐藏全部贴图" });
+    expect(screen.queryByRole("option", { name: "解锁全部贴图" })).toBeNull();
+    await act(async () => { await emit("overlays-changed", { pinned: true, visible: true, locked: ["pin-2"] }); });
+    await user.click(await screen.findByRole("option", { name: "解锁全部贴图" }));
+    expect(calls.find((call) => call.command === "run_action")?.payload).toEqual({ action: "unlock-pins", targetId: null });
+  });
+
   it("贴图关闭推送 overlays-changed 后，再次呼出快捷菜单首帧即按新行数测量，无残留行跳变", async () => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
       return this.classList.contains("palette") ? parseFloat((this.parentElement as HTMLElement).style.width) || 0 : 0;

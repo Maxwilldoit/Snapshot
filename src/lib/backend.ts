@@ -128,9 +128,11 @@ export const onTextIndexChanged = (callback: () => void) => listen("text-index-c
 export const historyStorage = () => invoke<{ trash: number; thumbnails: number; ocr: number }>("history_storage");
 export const clearThumbnails = () => invoke<void>("clear_thumbnails");
 export const pinSnapshot = (id: string) => invoke<void>("pin_snapshot", { id });
-export const overlayStatus = () => invoke<{ pinned: boolean; visible: boolean }>("overlay_status");
-export const onOverlaysChanged = (callback: (status: { pinned: boolean; visible: boolean }) => void) =>
-  listen<{ pinned: boolean; visible: boolean }>("overlays-changed", ({ payload }) => callback(payload));
+export type OverlayStatus = { pinned: boolean; visible: boolean; locked: string[] };
+export const overlayStatus = () => invoke<OverlayStatus>("overlay_status");
+export const onOverlaysChanged = (callback: (status: OverlayStatus) => void) =>
+  listen<OverlayStatus>("overlays-changed", ({ payload }) => callback(payload));
+export const setPinLocked = (locked: boolean) => invoke<void>("set_pin_locked", { locked });
 
 export const getRecordingStatus = () => invoke<RecordingStatus>("get_recording_status");
 

@@ -1,3 +1,4 @@
+import { emit } from "@tauri-apps/api/event";
 import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import type { PetAsset, PetCatalogAsset, PlatformCapabilities, PromptHistoryEntry, RecordingRecord, SavedPrompt, Settings, SnapshotRecord, TrashEntry } from "../types";
@@ -293,6 +294,7 @@ function update(patch: Partial<Settings>): Settings {
 }
 
 let regionUrl = "";
+let lockedPins: string[] = [];
 async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
   // 入参形状由 backend.ts 那一侧的类型保证，这里只是假后端，不再重复校验
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -409,7 +411,11 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       return ["gpt-4.1", "gpt-4.1-mini", "gpt-4o-mini"];
     case "get_previous_app":
       return { id: null, pid: null, name: "上一个应用", title: "等待切换应用" };
-    case "overlay_status": return { pinned: false, visible: false };
+    case "overlay_status": return { pinned: windowLabel.startsWith("pin-"), visible: true, locked: lockedPins };
+    case "set_pin_locked":
+      lockedPins = args.locked ? [windowLabel] : [];
+      await emit("overlays-changed", { pinned: true, visible: true, locked: lockedPins });
+      return;
     case "current_region": {
       const record = snapshots[0];
       if (!record) return null;
