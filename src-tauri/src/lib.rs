@@ -31,8 +31,8 @@ mod tracker;
 mod trash;
 
 // 三端各一套原生实现（os/windows、os/macos、os/linux），对外提供同名的一组函数：
-// 录制、带光标截图、还原最小化、开机自启、取图标、打开文件夹、本机能力、
-// 支持的快捷键动作。共享代码只写 `os::xxx`，不再到处 #[cfg]；
+// 录制、带光标截图、还原最小化、开机自启、取图标、打开文件夹、本机能力。
+// 共享代码通过 `os::xxx` 调用原生能力。
 // 某一端少实现了哪个，那一端的编译直接报错，而不是运行时才发现。
 #[cfg(target_os = "windows")]
 #[path = "os/windows/mod.rs"]
@@ -797,10 +797,8 @@ mod pet_asset_tests {
         }
     }
 
-    /// 老配置含已废弃的录制目录绑定与（Win/mac 上）不支持的滚动长截图：
-    /// 移除它们，补出新动作，保留其它已有绑定。
     #[test]
-    fn old_settings_migrate_shortcut_actions() {
+    fn old_settings_keep_supported_shortcuts_and_drop_retired_actions() {
         let path = std::env::temp_dir().join("snapshot-settings-migration.json");
         let legacy = r#"{
             "baseUrl": "https://api.example.com/v1",
@@ -812,6 +810,7 @@ mod pet_asset_tests {
             "saveDir": "~/LegacyCaptures",
             "shortcuts": [
                 {"action":"snapshot","accelerator":"Alt+Shift+2"},
+                {"action":"fullscreen","accelerator":"Alt+Shift+F"},
                 {"action":"record","accelerator":null},
                 {"action":"recordings","accelerator":"Alt+Shift+R"},
                 {"action":"polish","accelerator":null},
@@ -826,38 +825,20 @@ mod pet_asset_tests {
             .iter()
             .map(|item| item.action.as_str())
             .collect();
-        // 平台不支持的动作（如 Win/mac 的 scrolling）不应被迁移补回
-        #[cfg(target_os = "linux")]
         assert_eq!(
             actions,
             vec![
                 "snapshot",
                 "record",
                 "polish",
+                #[cfg(target_os = "linux")]
                 "scrolling",
                 "region",
                 "markup",
                 "pin",
                 "pins",
-                "fullscreen",
                 "prompts",
-                "palette"
-            ]
-        );
-        #[cfg(not(target_os = "linux"))]
-        assert_eq!(
-            actions,
-            vec![
-                "snapshot",
-                "record",
-                "polish",
-                "region",
-                "markup",
-                "pin",
-                "pins",
-                "fullscreen",
-                "prompts",
-                "palette"
+                "palette",
             ]
         );
 
@@ -869,12 +850,12 @@ mod pet_asset_tests {
             .unwrap();
         assert_eq!(snapshot.accelerator.as_deref(), Some("Alt+Shift+2"));
         // 新补的那条应当是未绑定状态
-        let fullscreen = settings
+        let region = settings
             .shortcuts
             .iter()
-            .find(|item| item.action == "fullscreen")
+            .find(|item| item.action == "region")
             .unwrap();
-        assert!(fullscreen.accelerator.is_none());
+        assert!(region.accelerator.is_none());
         let prompts = settings
             .shortcuts
             .iter()

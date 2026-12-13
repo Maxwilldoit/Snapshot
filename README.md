@@ -44,7 +44,7 @@
 
 ## Workflows
 
-Every window, region, or full-screen capture **copies to your clipboard and saves to local History at the same time** — never lost on your next copy, and never scattered across your desktop.
+Every window or region capture **copies to your clipboard and saves to local History at the same time** — never lost on your next copy, and never scattered across your desktop.
 
 ### 1. Region Capture & Click-Through Pins
 
@@ -57,7 +57,7 @@ While selecting a region, press `P` to pin to the desktop, `M` to open Markup, o
 Pins float above your workspace. Press `L` for **translucent click-through** so clicks pass straight to the editor underneath, and right-click the companion (or press `⌥Space` / `Alt+Space`) for the Quick Menu:
 
 <p align="center">
-  <img src="docs/screenshots/en/desktop-workflow.png" alt="Translucent click-through pin over an IDE with Quick Menu" width="920" />
+  <img src="docs/screenshots/en/desktop-workflow.png" alt="Translucent click-through pin over History with Quick Menu" width="920" />
 </p>
 
 - **Pixel fine-tuning**: Hold `Space` while dragging to pan; hold `Shift` on release to adjust via corner handles or arrow keys.
@@ -88,7 +88,7 @@ Enable **Search text in screenshots** (off by default) to index captures locally
 
 - **On-demand OCR & hover preview**: Hover any thumbnail for a lossless preview, or right-click for **Copy Text from Image** without enabling background indexing.
 - **Single-window MP4 recording**: Record one target window without unrelated desktop popups, with optional system audio and microphone capture.
-- **Filters & global shortcuts**: Filter by type, source app, favorites, pinned items, or file size; bind ten everyday actions with conflict detection and tray pause:
+- **Filters & global shortcuts**: Filter by type, source app, favorites, pinned items, or file size; bind everyday actions with conflict detection and tray pause:
 
 <table>
   <tr>
@@ -98,7 +98,7 @@ Enable **Search text in screenshots** (off by default) to index captures locally
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/en/shortcuts.png" alt="Global shortcuts settings" /><br />
-      <sub><b>Global Shortcuts</b> — ten workflow bindings with conflict detection</sub>
+      <sub><b>Global Shortcuts</b> — custom bindings with conflict detection</sub>
     </td>
   </tr>
 </table>
@@ -199,7 +199,7 @@ Adapted from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) —
 
 | Capability | Windows | macOS | Linux |
 |---|:-:|:-:|:-:|
-| Window & full-screen capture | ✓ | ✓ | ✓ |
+| Window capture | ✓ | ✓ | ✓ |
 | Region capture | ✓ | ✓ | X11 |
 | Scrolling capture | — | — | X11 |
 | Offline OCR & in-image text search | Tesseract | Apple Vision | Tesseract |

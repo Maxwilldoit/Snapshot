@@ -31,7 +31,7 @@ import { actionAvailable } from "../lib/capabilities";
 
 type View = "menu" | "windows" | "polish";
 type Status = { kind: "busy" | "ok" | "error"; text: string };
-type Item = { id: "capture" | "region" | "markup" | "pins" | "unlock-pins" | "fullscreen" | "scrolling" | "record" | "prompts" | "polish"; label: ReactNode; hint?: ReactNode; run: () => void };
+type Item = { id: "capture" | "region" | "markup" | "pins" | "unlock-pins" | "scrolling" | "record" | "prompts" | "polish"; label: ReactNode; hint?: ReactNode; run: () => void };
 
 /** 成功类提示停留多久后自动收起 */
 const OK_HIDE_DELAY_MS = 900;
@@ -138,7 +138,7 @@ export function QuickMenuWindow() {
     const opened = onPaletteOpened((mode) => {
       setNow(Date.now());
       setVisible(true);
-      if (mode === "region" || mode === "fullscreen") {
+      if (mode === "region") {
         reset("windows", true);
         setPickerMode(mode);
         setWindows([]);
@@ -267,11 +267,10 @@ export function QuickMenuWindow() {
   openPickerRef.current = openPicker;
 
   const pickerTitle = pickerMode === "region" ? t("区域截图")
-    : pickerMode === "fullscreen" ? t("全屏截图")
     : t(pickerMode === "capture" ? "选择要截取的窗口" : "选择要录制的窗口");
 
   async function retryCapture() {
-    if (pickerMode === "region" || pickerMode === "fullscreen") {
+    if (pickerMode === "region") {
       await runAction(pickerMode).catch((error) => showStatus({ kind: "error", text: errorText(error) }));
     } else {
       await openPicker(pickerMode, true);
@@ -458,12 +457,6 @@ export function QuickMenuWindow() {
         run: () => void runAction("region").catch((e) => showStatus({ kind: "error", text: errorText(e) })),
       },
       {
-        id: "fullscreen",
-        label: t("全屏截图"),
-        hint: shortcutHint("fullscreen"),
-        run: () => void runAction("fullscreen").catch(() => {}),
-      },
-      {
         id: "scrolling",
         label: t("长截图"),
         hint: shortcutHint("scrolling"),
@@ -552,12 +545,7 @@ export function QuickMenuWindow() {
       ?.scrollIntoView?.({ block: "nearest" });
   }, [cursor, view, windows]);
 
-  function nextCursor(value: number, direction: number) {
-    if (!rowCount) return 0;
-    return (value + direction + rowCount) % rowCount;
-  }
-
-  function onKeyDown(event: React.KeyboardEvent) {
+  function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (view === "polish") {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -580,12 +568,13 @@ export function QuickMenuWindow() {
       }
       return;
     }
-    if (event.key === "ArrowDown") {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (!rowCount) return;
       event.preventDefault();
-      setCursor((value) => nextCursor(value, 1));
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setCursor((value) => nextCursor(value, -1));
+      // 从 Tab 焦点切回方向键时，让回车执行高亮项，避免触发先前聚焦的按钮。
+      event.currentTarget.focus({ preventScroll: true });
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setCursor((value) => (value + step + rowCount) % rowCount);
     } else if (event.key === "Enter") {
       // 授权页的按钮保留浏览器默认键盘激活，不能被窗口列表的回车处理吞掉。
       if (event.target instanceof HTMLButtonElement) return;
@@ -685,6 +674,7 @@ export function QuickMenuWindow() {
                       aria-selected={index === cursor}
                       aria-disabled={item.id === "record" && transitionLabel ? true : undefined}
                       className={`palette-item ${index === cursor ? "is-on" : ""}`}
+                      onFocus={() => setCursor(index)}
                       onMouseMove={() => setCursor(index)}
                       onClick={item.run}
                     >
@@ -721,6 +711,7 @@ export function QuickMenuWindow() {
                       aria-selected={index === cursor}
                       aria-disabled={pickerMode === "record" && recording.phase !== "idle" ? true : undefined}
                       className={`palette-item ${index === cursor ? "is-on" : ""}`}
+                      onFocus={() => setCursor(index)}
                       onMouseMove={() => setCursor(index)}
                       onClick={() => void pickWindow(item)}
                     >
