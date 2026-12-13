@@ -5,12 +5,11 @@ import {
 } from "../lib/backend";
 import type { RecordingStatus } from "../types";
 
-const idle: RecordingStatus = { active: false, target: null, startedAt: null };
+const idle: RecordingStatus = { phase: "idle", target: null, startedAt: null };
 
 function sameRecordingStatus(left: RecordingStatus, right: RecordingStatus): boolean {
   return (
-    left.active === right.active &&
-    left.transitioning === right.transitioning &&
+    left.phase === right.phase &&
     left.target === right.target &&
     left.startedAt === right.startedAt &&
     left.message === right.message

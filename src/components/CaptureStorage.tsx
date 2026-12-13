@@ -16,7 +16,7 @@ function StoragePathRow({ field }: { field: "saveDir" | "recordingDir" }) {
   const [path, setPath] = useState<string | null>(null);
   const recordingDir = settings.recordingDir.trim();
   const affectsRecording = !snapshot || !recordingDir;
-  const locked = affectsRecording && (recording.active || !!recording.transitioning);
+  const locked = affectsRecording && recording.phase !== "idle";
   const reason = locked ? t("录像保存完毕后可更改位置") : undefined;
 
   // 只在本行依赖的目录发生变化时读取实际路径。录制状态变化无需重新请求。

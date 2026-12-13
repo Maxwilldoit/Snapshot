@@ -869,16 +869,14 @@ async fn perform_with_trace(
             .map(|_| String::new()),
         "record" => recording::recording_shortcut(app.clone())
             .await
-            .map(|status| {
-                if status.active {
-                    status
-                        .message
-                        .unwrap_or_else(|| ui_text("录制已开始", "Recording started").into())
-                } else if status.transitioning {
+            .map(|status| match status.phase {
+                recording::RecordingPhase::Recording => status
+                    .message
+                    .unwrap_or_else(|| ui_text("录制已开始", "Recording started").into()),
+                recording::RecordingPhase::Starting | recording::RecordingPhase::Saving => {
                     String::new()
-                } else {
-                    ui_text("录制已保存", "Recording saved").into()
                 }
+                recording::RecordingPhase::Idle => ui_text("录制已保存", "Recording saved").into(),
             }),
         "polish" => polish::polish_clipboard(app.clone(), state).await,
         "region" => on_worker(app.clone(), overlay::begin_region).await,

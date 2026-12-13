@@ -363,13 +363,13 @@ describe("桌宠：点击切换，平时停在待机", () => {
     expect(shown(container).file).toBe("grok_jump.gif");
 
     await act(async () => {
-      await emit("recording-changed", { active: true, target: "Test", startedAt: 1 });
+      await emit("recording-changed", { phase: "recording", target: "Test", startedAt: 1 });
       await emit("settings-changed", { ...settingsWith(asset), shortcutsPaused: false });
     });
     await loadPetImages();
     expect(shown(container).file).toBe("grok_wave.gif");
     await act(async () => {
-      await emit("recording-changed", { active: false, target: null, startedAt: null });
+      await emit("recording-changed", { phase: "idle", target: null, startedAt: null });
     });
     await loadPetImages();
     expect(shown(container).file).toBe("grok_idle.gif");
@@ -1672,7 +1672,7 @@ describe("桌宠：DSH 动作交互", () => {
 
   it("工作状态可被点击暂时打断，播完和拖拽松手后都恢复当前状态", async () => {
     const { container } = await renderWhale();
-    await act(async () => { await emit("recording-changed", { active: true }); });
+    await act(async () => { await emit("recording-changed", { phase: "recording", target: "Test", startedAt: 1 }); });
     await loadPetVideos();
     expect(shownVideo(container).file).toBe("工作状态-忙碌点按.webm");
     expect(shownVideo(container).media.loop).toBe(true);

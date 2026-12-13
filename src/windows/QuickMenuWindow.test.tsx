@@ -56,28 +56,55 @@ describe("快捷菜单：截取自身主窗口", () => {
   );
 
   it("打开菜单后录制状态随快捷键更新，停止操作绑定当前会话", async () => {
-    const idle = { active: false, target: null, startedAt: null };
+    const idle = { phase: "idle", target: null, startedAt: null };
     const { calls, user } = await renderPalette((command) => {
       if (command === "get_recording_status" || command === "stop_recording") return idle;
     });
     await screen.findByRole("option", { name: "录屏" });
     const startedAt = Date.now();
-    await act(async () => { await emit("recording-changed", { active: true, target: "Code", startedAt }); });
+    await act(async () => { await emit("recording-changed", { phase: "recording", target: "Code", startedAt }); });
     await user.click(await screen.findByRole("option", { name: /停止录制.*Code/ }));
     expect(calls.find((call) => call.command === "stop_recording")?.payload).toEqual({ startedAt });
     expect(calls.some((call) => call.command === "start_recording")).toBe(false);
   });
 
-  it("录像收尾或选窗过渡期间不会打开选窗排队新录制，也不会误报已开始录制", async () => {
+  it.each([
+    ["starting", "正在启动录屏…", "recording"],
+    ["starting", "正在启动录屏…", "idle"],
+    ["saving", "正在停止并保存录像…", "idle"],
+  ])("录屏状态 %s 显示「%s」，进入 %s 后清除提示，期间不能排队新录制", async (phase, label, after) => {
     const { calls, user } = await renderPalette((command) => {
-      if (command === "get_recording_status") return { active: false, transitioning: true, target: null, startedAt: null };
-      if (command === "start_recording") return { active: false, transitioning: true, target: null, startedAt: null };
+      if (command === "get_recording_status") return { phase, target: null, startedAt: null };
     });
-    const recordOption = await screen.findByRole("option", { name: "录屏" });
-    await user.click(recordOption);
+    const row = await screen.findByRole("option", { name: label });
+    expect(row.getAttribute("aria-disabled")).toBe("true");
+    await user.click(row);
+    await user.keyboard("{Enter}");
     expect(calls.some((call) => call.command === "start_recording")).toBe(false);
     expect(screen.queryByText(/选择要录制的窗口/)).toBeNull();
-    expect(screen.getByRole("status").textContent).toContain("正在停止并保存录像");
+    const live = after === "recording";
+    await act(async () => {
+      await emit("recording-changed", { phase: after, target: live ? "Code" : null, startedAt: live ? 1 : null });
+    });
+    expect(screen.getByRole("option", { name: live ? /停止录制.*Code/ : "录屏" })).toBeTruthy();
+    expect(screen.queryByText(label)).toBeNull();
+  });
+
+  it("启动命令迟到的成功回包不会覆盖已经停止的录制", async () => {
+    let finish!: (status: RecordingStatus) => void;
+    const { user } = await renderPalette((command) => {
+      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null };
+      if (command === "platform_capabilities") return { os: "linux", displayServer: "Wayland", recording: { available: true } };
+      if (command === "start_recording") return new Promise<RecordingStatus>((resolve) => { finish = resolve; });
+    });
+    await user.click(await screen.findByRole("option", { name: "录屏" }));
+    await act(async () => {
+      await emit("recording-changed", { phase: "recording", target: "Code", startedAt: 10 });
+      await emit("recording-changed", { phase: "idle", target: null, startedAt: null });
+      finish({ phase: "recording", target: "Code", startedAt: 10 });
+    });
+    expect(screen.getByRole("option", { name: "录屏" })).toBeTruthy();
+    expect(screen.queryByText(/开始录制 Code/)).toBeNull();
   });
 
   it.each([false, true])("长截图只在平台能力 enabled=%s 时出现并调用既有动作", async (enabled) => {
@@ -138,8 +165,8 @@ describe("快捷菜单：截取自身主窗口", () => {
   it.each([false, true])("录屏不可用时隐藏开始入口，已有录制 active=%s 仍能停止", async (active) => {
     const { user, calls } = await renderPalette((command) => {
       if (command === "platform_capabilities") return { os: "linux", displayServer: "Wayland", recording: { available: false } };
-      if (command === "get_recording_status") return { active, target: active ? "Code" : null, startedAt: active ? Date.now() : null };
-      if (command === "stop_recording") return { active: false, target: null, startedAt: null };
+      if (command === "get_recording_status") return { phase: active ? "recording" : "idle", target: active ? "Code" : null, startedAt: active ? Date.now() : null };
+      if (command === "stop_recording") return { phase: "idle", target: null, startedAt: null };
       return undefined;
     });
     await screen.findByRole("option", { name: "Prompt 库" });
@@ -157,9 +184,9 @@ describe("快捷菜单：截取自身主窗口", () => {
   it("Linux Wayland 下点击录屏直接交给系统门户选源，不先展开空的 X11 窗口列表", async () => {
     const { user, calls } = await renderPalette((command) => {
       if (command === "platform_capabilities") return { os: "linux", displayServer: "Wayland", recording: { available: true }, scrolling: { available: false } };
-      if (command === "get_recording_status") return { active: false, target: null, startedAt: null };
+      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null };
       if (command === "list_capturable_windows") return [];
-      if (command === "start_recording") return { active: true, target: "屏幕录制", startedAt: Date.now() };
+      if (command === "start_recording") return { phase: "recording", target: "屏幕录制", startedAt: Date.now() };
       return undefined;
     });
     await user.click(await screen.findByRole("option", { name: "录屏" }));
@@ -175,10 +202,10 @@ describe("快捷菜单：截取自身主窗口", () => {
   ] as const)("选择应用快照进行%s时使用它的明确窗口 id", async (label, commandName, payload) => {
     const ownMain = { id: 75, pid: 4244, appName: "snapshot", title: "应用快照", minimized: false };
     const { calls, user } = await renderPalette((command) => {
-      if (command === "get_recording_status") return { active: false, target: null, startedAt: null };
+      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null };
       if (command === "list_capturable_windows") return [...windowList, ownMain];
       if (command === "run_action") return "已复制 snapshot";
-      if (command === "start_recording") return { active: true, target: "snapshot", startedAt: 123 };
+      if (command === "start_recording") return { phase: "recording", target: "snapshot", startedAt: 123 };
       return undefined;
     });
     await user.click(await screen.findByRole("option", { name: label }));
@@ -309,9 +336,9 @@ describe("快捷菜单：macOS 屏幕录制授权", () => {
 describe("快捷菜单：录制", () => {
   it("选「录制」先列窗口，点哪个就录哪个", async () => {
     const { calls, user } = await renderPalette((command) => {
-      if (command === "get_recording_status") return { active: false, target: null, startedAt: null } satisfies RecordingStatus;
+      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null } satisfies RecordingStatus;
       if (command === "list_capturable_windows") return windowList;
-      if (command === "start_recording") return { active: true, target: "Visual Studio Code", startedAt: 123 } satisfies RecordingStatus;
+      if (command === "start_recording") return { phase: "recording", target: "Visual Studio Code", startedAt: 123 } satisfies RecordingStatus;
       return undefined;
     });
 
@@ -329,8 +356,8 @@ describe("快捷菜单：录制", () => {
 
   it("正在录时那一行变成停止，点了直接停，不再列窗口", async () => {
     const { calls, user } = await renderPalette((command) => {
-      if (command === "get_recording_status") return { active: true, target: "Visual Studio Code", startedAt: 123 } satisfies RecordingStatus;
-      if (command === "stop_recording") return { active: false, target: null, startedAt: null } satisfies RecordingStatus;
+      if (command === "get_recording_status") return { phase: "recording", target: "Visual Studio Code", startedAt: 123 } satisfies RecordingStatus;
+      if (command === "stop_recording") return { phase: "idle", target: null, startedAt: null } satisfies RecordingStatus;
       return undefined;
     });
 
@@ -347,7 +374,7 @@ describe("快捷菜单：录制", () => {
   it("窗口枚举完成前保留菜单，完成后直接切到稳定高度的列表", async () => {
     let finishWindows!: (windows: typeof windowList) => void;
     const { user } = await renderPalette((command) => {
-      if (command === "get_recording_status") return { active: false, target: null, startedAt: null };
+      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null };
       if (command === "list_capturable_windows") {
         return new Promise<typeof windowList>((resolve) => {
           finishWindows = resolve;
@@ -373,7 +400,7 @@ describe("快捷菜单：录制", () => {
       value: scrollIntoView,
     });
     const { user } = await renderPalette((command) => {
-      if (command === "get_recording_status") return { active: false, target: null, startedAt: null };
+      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null };
       if (command === "list_capturable_windows") return manyWindows;
       return undefined;
     });
@@ -400,7 +427,7 @@ describe("窗口名称", () => {
 describe("快捷菜单：Prompt 库", () => {
   it("可以直接从右键宠物的菜单打开 Prompt 库", async () => {
     const { calls, user } = await renderPalette((command) => {
-      if (command === "get_recording_status") return { active: false, target: null, startedAt: null };
+      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null };
       return undefined;
     });
     await user.click(await screen.findByRole("option", { name: /Prompt 库/ }));
@@ -411,7 +438,7 @@ describe("快捷菜单：Prompt 库", () => {
 describe("快捷菜单：精简菜单", () => {
   it("不显示搜索框和打开主窗口入口，窗口选择也不带搜索框", async () => {
     const { calls, user } = await renderPalette((command) => {
-      if (command === "get_recording_status") return { active: false, target: null, startedAt: null };
+      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null };
       if (command === "list_capturable_windows") return windowList;
       return undefined;
     });
@@ -597,7 +624,7 @@ describe("快捷菜单：润色", () => {
   it("点润色读取剪贴板；Tab 换规则重来；回车复制并收起", async () => {
     const { calls, user } = await renderPalette((command, payload) => {
       if (command === "load_settings") return settings;
-      if (command === "get_recording_status") return { active: false, target: null, startedAt: null };
+      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null };
       if (command === "read_clipboard_text") return "帮我把历史页按日期分组";
       if (command === "polish_text") {
         const args = payload as { text: string; templateId: string };
@@ -624,7 +651,7 @@ describe("快捷菜单：润色", () => {
   it("没配模型时不发请求，直接说去哪里填", async () => {
     const { calls, user } = await renderPalette((command) => {
       if (command === "load_settings") return { ...settings, baseUrl: "", model: "" };
-      if (command === "get_recording_status") return { active: false, target: null, startedAt: null };
+      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null };
       if (command === "read_clipboard_text") return "帮我把历史页按日期分组";
       return undefined;
     });
@@ -640,7 +667,7 @@ describe("快捷菜单：润色", () => {
     localStorage.setItem("snapshot-auto-copy", "1");
     const { calls, user } = await renderPalette((command) => {
       if (command === "load_settings") return settings;
-      if (command === "get_recording_status") return { active: false, target: null, startedAt: null };
+      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null };
       if (command === "read_clipboard_text") return "原始提示";
       if (command === "polish_text") return "润色结果";
       return undefined;
@@ -657,7 +684,7 @@ describe("快捷菜单：润色", () => {
     let runs = 0;
     const { calls, user } = await renderPalette((command) => {
       if (command === "load_settings") return settings;
-      if (command === "get_recording_status") return { active: false, target: null, startedAt: null };
+      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null };
       if (command === "read_clipboard_text") return "原始提示";
       if (command === "polish_text") {
         runs += 1;
@@ -690,7 +717,7 @@ describe("快捷菜单：窗口列表秒开", () => {
   it("再次打开时立刻给上一次的列表，后台重读；旧列表里已关的窗口确认后提示，不去截它", async () => {
     let next: ReturnType<typeof deferred<typeof windowList>> | null = null;
     const { calls, user } = await renderPalette((command) => {
-      if (command === "get_recording_status") return { active: false, target: null, startedAt: null };
+      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null };
       if (command === "run_action") return "ok";
       if (command !== "list_capturable_windows") return undefined;
       return next ? next.promise : windowList;
@@ -725,7 +752,7 @@ describe("快捷菜单：窗口列表秒开", () => {
   it("快捷键直开窗口列表模式时直接展示对应窗口列表，Esc 直接收起", async () => {
     const { calls, user } = await renderPalette((command) => {
       if (command === "list_capturable_windows") return windowList;
-      if (command === "get_recording_status") return { active: false, target: null, startedAt: null };
+      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null };
       if (command === "run_action") return "ok";
       return undefined;
     });

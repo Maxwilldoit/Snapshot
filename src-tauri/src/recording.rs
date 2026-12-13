@@ -36,10 +36,17 @@ struct Active {
 }
 
 #[derive(Default)]
+enum Session {
+    #[default]
+    Idle,
+    Starting,
+    Recording(Box<Active>),
+    Saving,
+}
+
+#[derive(Default)]
 pub(crate) struct Recorder {
-    active: Option<Active>,
-    /// 系统选窗、启动和落盘时，active 暂时为空，但本次录像已占用保存位置。
-    transitioning: bool,
+    session: Session,
     /// 上一次录制异常结束的原因，在下一次状态查询里带给界面
     last_message: Option<String>,
     /// 应用已进入退出流程：拒绝在退出后登记新启动的录制会话
@@ -51,20 +58,20 @@ static RECORDING_FINALIZE_LOCK: Mutex<()> = Mutex::new(());
 static RECORDING_META_LOCK: Mutex<()> = Mutex::new(());
 
 impl Recorder {
-    pub(crate) fn is_active(&self) -> bool {
-        self.active.is_some()
-    }
-
     pub(crate) fn is_busy(&self) -> bool {
-        self.is_active() || self.transitioning
+        !matches!(self.session, Session::Idle)
     }
 
-    /// 快捷键切换意图：选窗、启动和落盘收尾期间绝不反向排队新一次开录。
+    /// 选窗、启动和落盘期间不接收反向操作。
     fn shortcut_intent(&self) -> Option<Option<u64>> {
-        if self.transitioning || self.quitting {
+        if self.quitting {
             return None;
         }
-        Some(self.active.as_ref().map(|active| active.started_at))
+        match &self.session {
+            Session::Idle => Some(None),
+            Session::Recording(active) => Some(Some(active.started_at)),
+            Session::Starting | Session::Saving => None,
+        }
     }
 
     pub(crate) fn validate_directory_change(
@@ -83,23 +90,31 @@ impl Recorder {
     }
 
     fn status(&self, message: Option<String>) -> RecordingStatus {
+        let (phase, target, started_at) = match &self.session {
+            Session::Idle => (RecordingPhase::Idle, None, None),
+            Session::Starting => (RecordingPhase::Starting, None, None),
+            Session::Recording(active) => (
+                RecordingPhase::Recording,
+                Some(active.target.clone()),
+                Some(active.started_at),
+            ),
+            Session::Saving => (RecordingPhase::Saving, None, None),
+        };
         RecordingStatus {
-            active: self.active.is_some(),
-            transitioning: self.transitioning,
-            target: self.active.as_ref().map(|active| active.target.clone()),
-            started_at: self.active.as_ref().map(|active| active.started_at),
+            phase,
+            target,
+            started_at,
             message: message.or_else(|| self.last_message.clone()),
         }
     }
 
     /// 录制可能自己结束了（macOS 的录制组件崩溃等）：发现了就收尾并记下原因。
     fn refresh(&mut self) -> Option<String> {
-        if let Some(reason) = self
-            .active
-            .as_mut()
-            .and_then(|active| active.session.exit_reason())
-        {
-            self.active = None;
+        let Session::Recording(active) = &mut self.session else {
+            return None;
+        };
+        if let Some(reason) = active.session.exit_reason() {
+            self.session = Session::Idle;
             self.last_message = Some(reason.clone());
             return Some(reason);
         }
@@ -114,10 +129,10 @@ pub(crate) fn stop_for_quit(state: &AppState) {
     let active = {
         let mut recorder = state.recorder.lock();
         recorder.quitting = true;
-        recorder.active.take()
+        std::mem::take(&mut recorder.session)
     };
-    if let Some(active) = active {
-        if let Err(error) = finish_recording(state, active) {
+    if let Session::Recording(active) = active {
+        if let Err(error) = finish_recording(state, *active) {
             eprintln!("snapshot: {error}");
         }
     }
@@ -215,12 +230,19 @@ fn validate_recording_output(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum RecordingPhase {
+    Idle,
+    Starting,
+    Recording,
+    Saving,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecordingStatus {
-    pub(crate) active: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) transitioning: bool,
+    pub(crate) phase: RecordingPhase,
     pub(crate) target: Option<String>,
     pub(crate) started_at: Option<u64>,
     /// 启动时的 UI 提示（如 Linux portal 需重新选窗）；停止时为 None。
@@ -447,11 +469,8 @@ fn change_recording(
         },
     };
     let finalize_guard = RECORDING_FINALIZE_LOCK.lock();
-    let (active_to_stop, transition) = {
+    let (previous, transition) = {
         let mut recorder = state.recorder.lock();
-        if recorder.quitting || (expected.is_none() && recorder.transitioning) {
-            return Ok(recorder.status(None));
-        }
         if let Some(reason) = recorder.refresh() {
             let status = recorder.status(None);
             drop(recorder);
@@ -463,20 +482,25 @@ fn change_recording(
                 ui_text("录制意外结束", "Recording stopped unexpectedly")
             ));
         }
-        if recorder.active.as_ref().map(|a| a.started_at) != expected {
+        if recorder.shortcut_intent() != Some(expected) {
             return Ok(recorder.status(None));
         }
-        recorder.transitioning = true;
-        (recorder.active.take(), recorder.status(None))
+        let transition = if expected.is_some() {
+            Session::Saving
+        } else {
+            Session::Starting
+        };
+        let previous = std::mem::replace(&mut recorder.session, transition);
+        (previous, recorder.status(None))
     };
     let _ = app.emit("recording-changed", &transition);
 
-    if let Some(active) = active_to_stop {
-        let stop_result = finish_recording(state, active);
+    if let Session::Recording(active) = previous {
+        let stop_result = finish_recording(state, *active);
         let (finished, status) = {
             let mut recorder = state.recorder.lock();
 
-            recorder.transitioning = false;
+            recorder.session = Session::Idle;
             let finished = match stop_result {
                 Ok(()) => Some(()),
                 Err(error) => {
@@ -518,7 +542,7 @@ fn change_recording(
         Err(error) => {
             let status = {
                 let mut recorder = state.recorder.lock();
-                recorder.transitioning = false;
+                recorder.session = Session::Idle;
                 recorder.status(None)
             };
             let _ = app.emit("recording-changed", &status);
@@ -527,8 +551,8 @@ fn change_recording(
     };
     let _finalize_guard = RECORDING_FINALIZE_LOCK.lock();
     let mut recorder = state.recorder.lock();
-    recorder.transitioning = false;
     if recorder.quitting {
+        recorder.session = Session::Idle;
         let status = recorder.status(None);
         drop(recorder);
         let _ = active.session.stop();
@@ -537,7 +561,7 @@ fn change_recording(
         return Ok(status);
     }
     recorder.last_message = None;
-    recorder.active = Some(active);
+    recorder.session = Session::Recording(Box::new(active));
     let status = recorder.status(message);
     drop(recorder);
     let _ = app.emit("recording-changed", &status);
@@ -1262,7 +1286,7 @@ mod tests {
 
     #[test]
     fn starting_and_saving_lock_only_the_effective_recording_directory() {
-        use super::{settings::Settings, Path, Recorder};
+        use super::{settings::Settings, Path, Recorder, RecordingPhase, Session};
         let defaults = super::ActiveRecordingDirs::single(Path::new("default").to_owned());
         let default = Some(&defaults);
         let inherited = Settings {
@@ -1274,13 +1298,21 @@ mod tests {
             ..inherited.clone()
         };
         let mut recorder = Recorder {
-            transitioning: true,
+            session: Session::Starting,
             ..Default::default()
         };
         assert!(recorder.is_busy());
         assert_eq!(recorder.shortcut_intent(), None);
         let status = recorder.status(None);
-        assert!(status.transitioning && !status.active);
+        assert_eq!(status.phase, RecordingPhase::Starting);
+        assert_eq!(serde_json::to_value(&status).unwrap()["phase"], "starting");
+        recorder.session = Session::Saving;
+        assert_eq!(recorder.shortcut_intent(), None);
+        assert!(recorder.is_busy());
+        assert_eq!(
+            serde_json::to_value(recorder.status(None)).unwrap()["phase"],
+            "saving"
+        );
         let check =
             |from: &Settings, to: &Settings| recorder.validate_directory_change(from, to, default);
         assert!(check(&inherited, &explicit).is_err());
@@ -1294,8 +1326,9 @@ mod tests {
         assert!(check(&explicit, &changed).is_err());
         changed.recording_dir = "shots/Recordings".into();
         assert!(check(&inherited, &changed).is_ok());
-        recorder.transitioning = false;
+        recorder.session = Session::Idle;
         assert!(!recorder.is_busy());
+        assert_eq!(recorder.status(None).phase, RecordingPhase::Idle);
         assert_eq!(recorder.shortcut_intent(), Some(None));
         assert!(recorder
             .validate_directory_change(&inherited, &explicit, default)
