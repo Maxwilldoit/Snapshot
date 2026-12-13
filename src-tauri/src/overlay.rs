@@ -384,6 +384,7 @@ pub(crate) async fn pin_snapshot(app: AppHandle, id: String) -> Result<(), Strin
         let record = snapshots::find_record(state, &id)?;
         let label = format!("pin-{id}");
         if let Some(window) = app.get_webview_window(&label) {
+            change_pin_lock(&window, false)?;
             window
                 .show()
                 .and_then(|_| window.set_focus())
@@ -443,12 +444,54 @@ fn pins(app: &AppHandle, excluding: Option<&str>) -> Vec<WebviewWindow> {
         .collect()
 }
 
+fn change_pin_lock(window: &WebviewWindow, locked: bool) -> Result<(), String> {
+    if !window.label().starts_with("pin-") {
+        return Err("未知快捷键动作".into());
+    }
+    let state = window.state::<AppState>();
+    if state.locked_pins.lock().contains(window.label()) == locked {
+        return Ok(());
+    }
+    window
+        .set_ignore_cursor_events(locked)
+        .map_err(|error| error.to_string())?;
+    let _ = window.set_focusable(!locked);
+    if locked {
+        state.locked_pins.lock().insert(window.label().to_owned());
+    } else {
+        state.locked_pins.lock().remove(window.label());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn set_pin_locked(window: WebviewWindow, locked: bool) -> Result<(), String> {
+    change_pin_lock(&window, locked)?;
+    emit_status(window.app_handle(), None);
+    Ok(())
+}
+
 fn status_value(app: &AppHandle, excluding: Option<&str>) -> Value {
     let windows = pins(app, excluding);
-    json!({"pinned":!windows.is_empty(),"visible":windows.iter().any(|w|w.is_visible().unwrap_or(false))})
+    let state = app.state::<AppState>();
+    let locked = state.locked_pins.lock().clone();
+    json!({
+        "pinned": !windows.is_empty(),
+        "visible": windows.iter().any(|w| w.is_visible().unwrap_or(false)),
+        "locked": locked,
+    })
 }
 
 pub(crate) fn emit_status(app: &AppHandle, excluding: Option<&str>) {
+    let state = app.state::<AppState>();
+    if let Some(label) = excluding {
+        state.locked_pins.lock().remove(label);
+    }
+    let has_locks = !state.locked_pins.lock().is_empty();
+    let item = state.unlock_pins_item.lock().clone();
+    if let Some(item) = item {
+        let _ = item.set_enabled(has_locks);
+    }
     let _ = app.emit("overlays-changed", status_value(app, excluding));
 }
 
@@ -457,14 +500,32 @@ pub(crate) fn overlay_status(app: AppHandle) -> Value {
     status_value(&app, None)
 }
 
-pub(crate) fn toggle_pins(app: &AppHandle) -> Result<String, String> {
+// Recover every reachable image even if another window was closed during this action.
+pub(crate) fn toggle_pins(app: &AppHandle, unlock_only: bool) -> Result<String, String> {
     let windows = pins(app, None);
-    let hide = windows.iter().any(|w| w.is_visible().unwrap_or(false));
-    for w in windows {
-        (if hide { w.hide() } else { w.show() }).map_err(|e| e.to_string())?;
+    let hide = !unlock_only && windows.iter().any(|w| w.is_visible().unwrap_or(false));
+    let mut failure = None;
+    for window in windows {
+        if unlock_only
+            && !app
+                .state::<AppState>()
+                .locked_pins
+                .lock()
+                .contains(window.label())
+        {
+            continue;
+        }
+        let result = if hide {
+            window.hide().map_err(|e| e.to_string())
+        } else {
+            change_pin_lock(&window, false).and_then(|()| window.show().map_err(|e| e.to_string()))
+        };
+        if let Err(error) = result {
+            failure = Some(error);
+        }
     }
     emit_status(app, None);
-    Ok(String::new())
+    failure.map_or_else(|| Ok(String::new()), Err)
 }
 
 #[cfg(test)]

@@ -6,6 +6,10 @@ pub(crate) fn sync_tray_texts(state: &AppState) -> Result<(), String> {
         item.set_text(ui_text("打开设置", "Settings…"))
             .map_err(|error| error.to_string())?;
     }
+    if let Some(item) = state.unlock_pins_item.lock().as_ref() {
+        item.set_text(ui_text("解锁全部贴图", "Unlock Pinned Images"))
+            .map_err(|error| error.to_string())?;
+    }
     if let Some(item) = state.shortcut_pause_item.lock().as_ref() {
         item.set_text(ui_text("暂停全局快捷键", "Pause Shortcuts"))
             .map_err(|error| error.to_string())?;
@@ -892,7 +896,8 @@ async fn perform_with_trace(
                 .await
                 .map(|_| String::new())
         }
-        "pins" => overlay::toggle_pins(app),
+        "pins" => overlay::toggle_pins(app, false),
+        "unlock-pins" => overlay::toggle_pins(app, true),
         "fullscreen" => {
             let include_cursor = state.settings.lock().include_cursor;
             let capture_trace = trace.cloned().unwrap_or_else(CaptureTrace::start);

@@ -45,6 +45,8 @@ async function windowFixture(
   const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
   setupTauriMock((command, args) => {
     calls.push({ command, args: invokeArgs(args) });
+    if (command === "platform_capabilities") return { textRecognition: { available: true } };
+    if (command === "plugin:menu|new") return [45, "pin-menu"];
   }, { currentWindow: label, shouldMockEvents: true });
   vi.resetModules();
   vi.stubGlobal("PointerEvent", MouseEvent);
@@ -151,14 +153,60 @@ describe("区域截图和桌面贴图", () => {
     expect(commands("finish_region")).toHaveLength(0);
   });
 
-  it("贴图锁定后停止拖拽和透明度调整，仍能关闭", async () => {
+  it("double click and 0 or 1 restore physical image pixels without starting a drag", async () => {
+    vi.stubGlobal("devicePixelRatio", 2);
+    const { image, commands } = await windowFixture("pin-hi", { width: 1224, height: 528 });
+    fireEvent.mouseDown(image, { button: 0 });
+    fireEvent.mouseUp(image);
+    fireEvent.doubleClick(image);
+    fireEvent.keyDown(window, { key: "1" });
+    fireEvent.keyDown(window, { key: "0" });
+    expect(commands("plugin:window|start_dragging")).toHaveLength(0);
+    const sizes = commands("plugin:window|set_size");
+    expect(sizes).toHaveLength(3);
+    for (const { args } of sizes) expect(args.value).toMatchObject({ size: { width: 1224, height: 528 } });
+    fireEvent.mouseDown(image, { button: 0, clientX: 1 });
+    fireEvent.mouseMove(image, { buttons: 1, clientX: 6 });
+    expect(commands("plugin:window|start_dragging")).toHaveLength(1);
+  });
+
+  it("uses a single native context menu even for a narrow pin and targets the current image", async () => {
+    const { image, commands } = await windowFixture("pin-test-image", { width: 12, height: 400 });
+    fireEvent.contextMenu(image, { clientX: 4, clientY: 180 });
+    await waitFor(() => expect(commands("plugin:menu|popup")).toHaveLength(1));
+    const options = commands("plugin:menu|new")[0].args.options as {
+      items: Array<{ text?: string; enabled?: boolean; handler: { onmessage: () => void } }>;
+    };
+    expect(options.items.map((item) => item.text).filter(Boolean)).toEqual([
+      "复制图片", "提取并复制文字", "标注", "原始像素大小", "锁定贴图", "关闭",
+    ]);
+    expect(options.items[1].enabled).toBe(true);
+    for (const item of options.items.slice(0, 3)) item.handler.onmessage();
+    for (const name of ["copy_snapshot", "copy_image_text", "annotate_snapshot"]) {
+      expect(commands(name)[0].args.id).toBe("test-image");
+    }
+    fireEvent.keyDown(window, { key: "F10", shiftKey: true });
+    await waitFor(() => expect(commands("plugin:menu|popup")).toHaveLength(2));
+    expect(commands("plugin:menu|new")).toHaveLength(1);
+  });
+
+  it("贴图锁定交给系统，穿透期间隐藏控件，外部解锁后恢复原透明度", async () => {
     const { surface, image, commands } = await windowFixture("pin-my-image");
     expect(image.src).toContain("my-image");
     fireEvent.wheel(surface, { deltaY: 100, altKey: true });
     expect(image.style.opacity).toBe("0.7");
     fireEvent.keyDown(window, { key: "l" });
+    expect(commands("set_pin_locked")[0].args).toEqual({ locked: true });
+    const { emit } = await import("@tauri-apps/api/event");
+    await act(async () => emit("overlays-changed", { pinned: true, visible: true, locked: ["pin-my-image"] }));
+    expect(image.style.opacity).toBe("0.55");
+    expect(screen.queryByRole("button", { name: "关闭" })).toBeNull();
     fireEvent.wheel(surface, { deltaY: 100, altKey: true });
     fireEvent.mouseDown(image, { button: 0 });
+    fireEvent.mouseMove(image, { buttons: 1, clientX: 14 });
+    fireEvent.keyDown(window, { key: "1" });
+    expect(commands("plugin:window|set_size")).toHaveLength(0);
+    await act(async () => emit("overlays-changed", { pinned: true, visible: true, locked: [] }));
     expect(image.style.opacity).toBe("0.7");
     expect(commands("plugin:window|start_dragging")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
