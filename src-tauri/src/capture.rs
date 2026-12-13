@@ -274,8 +274,7 @@ pub(crate) fn open_annotate_window(
 ) -> Result<(), String> {
     let window = app.get_webview_window("annotate").ok_or("标注窗口不存在")?;
     let (width_px, height_px) = (source.record.width, source.record.height);
-    let title = source.record.app_name.clone();
-    {
+    let (session_id, previous) = {
         let mut current = state.annotate_session.lock();
         if let Some(existing) = current.as_ref() {
             if replacing.is_none() {
@@ -295,11 +294,9 @@ pub(crate) fn open_annotate_window(
         if current.as_ref().map(|s| s.id) != replacing {
             return Err("待标注的截图已更换，请重新打开标注".into());
         }
-        *current = Some(AnnotateSession {
-            id: next_annotate_session_id(),
-            source,
-        });
-    }
+        let id = next_annotate_session_id();
+        (id, current.replace(AnnotateSession { id, source }))
+    };
     let monitor = annotate_target_monitor(app, &window, replacing.is_some());
     let scale = monitor
         .as_ref()
@@ -381,9 +378,18 @@ pub(crate) fn open_annotate_window(
         let _ = window.set_size(LogicalSize::new(width, height));
         let _ = window.center();
     }
-    window.show().map_err(|error| error.to_string())?;
-    window.set_focus().map_err(|error| error.to_string())?;
-    let _ = app.emit("annotate-ready", json!({ "title": title }));
+    if let Err(error) = window.show().and_then(|()| window.set_focus()) {
+        let mut current = state.annotate_session.lock();
+        if current.as_ref().map(|s| s.id) == Some(session_id) {
+            *current = previous;
+        }
+        return Err(error.to_string());
+    }
+    // The editor reads its replacement session on command completion. Only
+    // an externally opened document needs to wake the window with an event.
+    if replacing.is_none() {
+        let _ = window.emit("annotate-ready", ());
+    }
     Ok(())
 }
 

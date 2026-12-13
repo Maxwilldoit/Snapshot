@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { emit } from "@tauri-apps/api/event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AnnotateWindow } from "./AnnotateWindow";
-import { setupTauriMock, invokeArgs } from "../test/tauri";
+import { setupTauriMock, invokeArgs, type IPCHandler } from "../test/tauri";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -10,11 +10,14 @@ afterEach(() => {
 });
 
 /** 原图 200×100，显示成 100×50：屏幕上 1px = 原图 2px */
-async function editor(copyError: string | null = null) {
+async function editor(copyError: string | null = null, handleSession?: IPCHandler) {
   const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
   let image = "data:image/png;base64,original";
   setupTauriMock((command, payload) => {
     calls.push({ command, args: invokeArgs(payload) });
+    if (handleSession && (command === "get_annotate_session" || command === "annotate_snapshot")) {
+      return handleSession(command, payload);
+    }
     if (command === "get_annotate_session") return image ? { id: 1, imageData: image, title: "历史截图" } : null;
     if (command === "commit_markup") return copyError;
   }, { currentWindow: "annotate", shouldMockEvents: true });
@@ -450,6 +453,62 @@ describe("截图标注：对象编辑与裁剪出口", () => {
     expect(screen.getByText("没有待标注的截图")).toBeTruthy();
     key({ key: "Escape" });
     await waitFor(() => expect(calls.at(-1)).toEqual({ command: "annotate_close", args: { sessionId: null } }));
+  });
+
+  it("切换失败保留原有画笔和撤销历史，关闭时仍保护未保存的内容", async () => {
+    const { drag } = await editor(null, (command) => {
+      if (command === "annotate_snapshot") throw new Error("快照文件已被移动或删除");
+      return { id: 1, title: "原图", imageData: "data:image/png;base64,original" };
+    });
+    drag([2, 5], [40, 32]);
+    await act(async () => { await emit("markup-request", "deleted"); });
+    fireEvent.click(button("放弃标注"));
+    expect(await screen.findByText(/快照文件已被移动或删除/)).toBeTruthy();
+    key({ key: "w", ctrlKey: true });
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    fireEvent.click(button("取消"));
+    key({ key: "z", ctrlKey: true });
+    key({ key: "w", ctrlKey: true });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("读取会话时排队的下一张已删除，仍能在当前截图上画笔并保存", async () => {
+    const active = { id: 2, title: "当前截图", imageData: "data:image/png;base64,current" };
+    let resolveRead!: (session: typeof active) => void;
+    let reads = 0;
+    const { drag, calls } = await editor(null, (command) => {
+      if (command === "annotate_snapshot") throw new Error("找不到这条快照");
+      if (++reads === 2) return new Promise<typeof active>((resolve) => { resolveRead = resolve; });
+      return reads === 1 ? { ...active, id: 1 } : active;
+    });
+    await act(async () => { await emit("annotate-ready"); });
+    await act(async () => { await emit("markup-request", "deleted"); });
+    await act(async () => { resolveRead(active); });
+    expect(await screen.findByText(/找不到这条快照/)).toBeTruthy();
+    expect(button("画笔").disabled).toBe(false);
+    drag([4, 3], [23, 15]);
+    fireEvent.click(button("保存"));
+    await waitFor(() => expect(calls.find((call) => call.command === "commit_markup")?.args)
+      .toEqual(new Uint8Array([1, 2, 3])));
+  });
+
+  it("切换命令先返回时，后续请求也使用新会话，不依赖就绪事件", async () => {
+    let id = 1;
+    let finishSwitch!: () => void;
+    const { calls } = await editor(null, (command, payload) => {
+      if (command === "get_annotate_session") return { id, title: `截图${id}`, imageData: "data:image/png;base64,ok" };
+      const args = invokeArgs(payload);
+      if (args.replacing !== id) throw new Error("待标注的截图已更换，请重新打开标注");
+      ++id;
+      if (args.id === "b") return new Promise<void>((resolve) => { finishSwitch = resolve; });
+    });
+    await act(async () => { await emit("markup-request", "b"); });
+    await act(async () => { await emit("markup-request", "c"); });
+    await act(async () => { finishSwitch(); });
+    expect(calls.filter((call) => call.command === "annotate_snapshot").map((call) => call.args))
+      .toEqual([{ id: "b", replacing: 1 }, { id: "c", replacing: 2 }]);
+    expect(id).toBe(3);
+    expect(button("保存").disabled).toBe(false);
   });
 
   it("读取当前标注会话期间收到新截图切换请求时排队等待会话 ID，不会以空 replacing 循环触发", async () => {
