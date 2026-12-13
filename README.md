@@ -147,11 +147,7 @@ By default, the companion shows your **active app icon** as a right-click anchor
 
 - **Custom packs**: One file per action (`idle` sets default; `walk` / `run` sets movement and auto-mirrors single-sided sprites), with automatic solid-background stripping for GIFs — see the [Pets authoring guide](https://github.com/Maxwilldoit/Pets/blob/main/catalog/README.md#给素材作者按事件设计动作).
 
-<details>
-<summary><strong>Preview Catalog Packs: Makima (Event Feedback) &amp; Chubby Whale / 大肥鱼 (Throw Physics)</strong></summary>
-<br />
-
-#### Makima · Pixel
+### Makima · Pixel
 
 Click to cycle poses, drag for directional walking, with visual reactions for capture success, failure, recording, and pause:
 
@@ -176,7 +172,7 @@ Click to cycle poses, drag for directional walking, with visual reactions for ca
   </tr>
 </table>
 
-#### Chubby Whale / 大肥鱼
+### Chubby Whale / 大肥鱼
 
 Adapted from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) — supports left-click bounce, drag-and-throw physics, double-click slingshot, double-click sleep, and 100+ transparent daily clips (right-click stays Snapshot's Quick Menu):
 
@@ -194,8 +190,6 @@ Adapted from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) —
     <td align="center"><img src="docs/screenshots/dsh-pet/humming.gif" width="168" alt="Humming"><br><sub>Humming</sub></td>
   </tr>
 </table>
-
-</details>
 
 > **Character Origin & Non-Commercial Notice**: Physics and behavior parameters are adapted from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) (MIT). "大肥鱼" is a community fan derivative (**not** an official DeepSeek mascot); original character "溟月" by Bilibili [@上善无形](https://space.bilibili.com/4456176), maid-whale design by Bilibili [@ZipZipPipe](https://space.bilibili.com/4168597), licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) ([statement](https://www.bilibili.com/opus/1247156596114456581)) — **non-commercial use only**.
 

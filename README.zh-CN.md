@@ -147,11 +147,7 @@
 
 - **自制素材**：一个动画文件对应一个动作（文件名含 `idle` 设为默认，含 `walk` / `run` 自动识别行走并镜像单侧方向），GIF 自动抠除纯色边缘背景；详见 [Pets 素材作者指南](https://github.com/Maxwilldoit/Pets/blob/main/catalog/README.md#给素材作者按事件设计动作)。
 
-<details>
-<summary><strong>展开预览内置角色：玛奇玛（状态反馈）与大肥鱼（物理抛掷互动）</strong></summary>
-<br />
-
-#### 玛奇玛 · 像素
+### 玛奇玛 · 像素
 
 点击轮换日常动作，拖拽自动切换行走方向，并对截图成功、失败、录制中与暂停提供表情反馈：
 
@@ -176,7 +172,7 @@
   </tr>
 </table>
 
-#### 大肥鱼
+### 大肥鱼
 
 适配自 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)，支持左键单击挤压、拖拽抛掷反弹、双击回拉弹弓、原地双击哄睡及百余段日常透明动画（右键仍为快捷菜单）：
 
@@ -194,8 +190,6 @@
     <td align="center"><img src="docs/screenshots/dsh-pet/humming.gif" width="168" alt="悠闲哼歌"><br><sub>悠闲哼歌</sub></td>
   </tr>
 </table>
-
-</details>
 
 > **大肥鱼形象出处与授权**：动作与物理参数源自 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)（MIT）。「大肥鱼」为社区二创形象（**非** DeepSeek 官方形象），原型「溟月」由 Bilibili [@上善无形](https://space.bilibili.com/4456176) 创作，女仆鲸鱼娘设计出自 Bilibili [@ZipZipPipe](https://space.bilibili.com/4168597)，遵循 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)（[原作者声明](https://www.bilibili.com/opus/1247156596114456581)），**严禁商用**。
 
