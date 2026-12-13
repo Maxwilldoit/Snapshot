@@ -2,7 +2,7 @@
 //! Pins use the existing immutable media URL and never duplicate the image on disk.
 use super::*;
 use crate::capture_timing::CaptureTrace;
-use tauri::{WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{LogicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub(crate) const REGION_LABEL: &str = "region-picker";
 struct Frame {
@@ -29,7 +29,7 @@ fn picker(app: &AppHandle) -> Result<WebviewWindow, String> {
     let _building = PICKER_BUILD.lock();
     match app.get_webview_window(REGION_LABEL) {
         Some(window) => Ok(window),
-        None => overlay(app, REGION_LABEL, false),
+        None => overlay(app, REGION_LABEL, false, None),
     }
 }
 
@@ -47,18 +47,35 @@ pub(crate) fn preload(app: AppHandle) {
     });
 }
 
-fn overlay(app: &AppHandle, label: &str, transparent: bool) -> Result<WebviewWindow, String> {
-    WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+fn overlay(
+    app: &AppHandle,
+    label: &str,
+    transparent: bool,
+    initial_bounds: Option<(LogicalPosition<f64>, LogicalSize<f64>)>,
+) -> Result<WebviewWindow, String> {
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .visible(false)
         .focused(false)
         .decorations(false)
         .transparent(transparent)
         .always_on_top(true)
         .shadow(false)
-        .resizable(false)
-        .skip_taskbar(true)
-        .build()
-        .map_err(|e| e.to_string())
+        // Linux GTK3 treats a non-resizable window's initial default size as a minimum floor,
+        // blocking narrow pins, wheel zoom-out, and cross-monitor picker reuse from shrinking.
+        .resizable(cfg!(target_os = "linux"))
+        .skip_taskbar(true);
+    if let Some((position, size)) = initial_bounds {
+        builder = builder.inner_size(size.width, size.height);
+        #[cfg(target_os = "linux")]
+        if os::global_coordinates_available() {
+            builder = builder.position(position.x, position.y);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            builder = builder.position(position.x, position.y);
+        }
+    }
+    builder.build().map_err(|e| e.to_string())
 }
 
 // macOS monitor lookup in Tao and xcap both use CGDisplayBounds (points).
@@ -113,6 +130,21 @@ fn display_at(app: &AppHandle, (x, y): (f64, f64)) -> Result<tauri::Monitor, Str
         .ok_or_else(|| "找不到显示器".into())
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn linux_logical_bounds(
+    position: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    scale: f64,
+) -> (LogicalPosition<f64>, LogicalSize<f64>) {
+    let s = scale.max(0.1);
+    let pos = position.to_logical::<f64>(s);
+    let sz = size.to_logical::<f64>(s);
+    (
+        LogicalPosition::new(pos.x.round(), pos.y.round()),
+        LogicalSize::new(sz.width.round().max(1.0), sz.height.round().max(1.0)),
+    )
+}
+
 // A new NSWindow may start on a display with a different backing scale.
 fn place(
     window: &WebviewWindow,
@@ -137,13 +169,13 @@ fn place(
     }
     #[cfg(target_os = "linux")]
     {
-        let scale = display.scale_factor();
-        let logical_size = size.to_logical::<f64>(scale);
+        let (logical_pos, logical_size) =
+            linux_logical_bounds(position, size, display.scale_factor());
         if !os::global_coordinates_available() {
             // Wayland owns placement. The compositor can still support manual drag.
             return window.set_size(logical_size);
         }
-        window.set_position(position.to_logical::<f64>(scale))?;
+        window.set_position(logical_pos)?;
         window.set_size(logical_size)
     }
 }
@@ -421,15 +453,18 @@ pub(crate) async fn pin_snapshot(app: AppHandle, id: String) -> Result<(), Strin
             .min(1.);
         let w = (ratio * record.width as f64).round().max(1.) as u32;
         let h = (ratio * record.height as f64).round().max(1.) as u32;
-        let window = overlay(app, &label, true)?;
         let x = area.position.x + area.size.width.saturating_sub(w) as i32 / 2;
         let y = area.position.y + area.size.height.saturating_sub(h) as i32 / 2;
-        if let Err(e) = place(
-            &window,
-            &monitor,
-            PhysicalPosition::new(x, y),
-            PhysicalSize::new(w, h),
-        ) {
+        let initial_pos = PhysicalPosition::new(x, y);
+        let initial_size = PhysicalSize::new(w, h);
+        let window = overlay(
+            app,
+            &label,
+            true,
+            cfg!(target_os = "linux")
+                .then(|| linux_logical_bounds(initial_pos, initial_size, monitor.scale_factor())),
+        )?;
+        if let Err(e) = place(&window, &monitor, initial_pos, initial_size) {
             let _ = window.destroy();
             return Err(e.to_string());
         }
@@ -541,8 +576,27 @@ pub(crate) fn toggle_pins(app: &AppHandle, unlock_only: bool) -> Result<String, 
 #[cfg(test)]
 mod tests {
     use super::{
-        bounds, contains_physical_point, xcap_point_for_display, PhysicalPosition, PhysicalSize,
+        bounds, contains_physical_point, linux_logical_bounds, xcap_point_for_display,
+        PhysicalPosition, PhysicalSize,
     };
+    #[test]
+    fn linux_overlay_bounds_preserve_narrow_pins_and_clamp_hidpi_subpixel_edges() {
+        let (pos, size) = linux_logical_bounds(
+            PhysicalPosition::new(320, 430),
+            PhysicalSize::new(800, 40),
+            1.0,
+        );
+        assert_eq!((pos.x, pos.y), (320.0, 430.0));
+        assert_eq!((size.width, size.height), (800.0, 40.0));
+
+        let (hi_pos, hi_size) = linux_logical_bounds(
+            PhysicalPosition::new(-1440, 211),
+            PhysicalSize::new(800, 1),
+            2.0,
+        );
+        assert_eq!((hi_pos.x, hi_pos.y), (-720.0, 106.0));
+        assert_eq!((hi_size.width, hi_size.height), (400.0, 1.0));
+    }
     #[test]
     fn only_current_region_returns_exact_unencoded_pixels() {
         let pixels = vec![204, 1, 44, 255, 32, 223, 1, 255];
