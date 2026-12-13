@@ -497,7 +497,7 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       return structuredClone(clipboardHistory);
     case "delete_clipboard_history":
       clipboardHistory = clipboardHistory.filter((item) => !(args.ids as string[]).includes(item.id));
-      return structuredClone(clipboardHistory);
+      return;
     case "copy_clipboard_history": {
       const source = clipboardHistory.find((item) => item.id === args.id);
       if (!source) throw new Error("这条剪贴板记录已被删除");
@@ -507,8 +507,9 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
         id: `clip-preview-${now}-${clipboardHistory.length + 1}`,
         createdAt: now,
       };
-      clipboardHistory = [created, ...clipboardHistory];
-      return structuredClone(created);
+      const limit = 500;
+      clipboardHistory = [created, ...clipboardHistory].slice(0, limit);
+      return { entry: structuredClone(created), limit };
     }
     case "list_saved_prompts":
       return structuredClone(savedPrompts);
@@ -539,9 +540,9 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       savedPrompts = savedPrompts.filter((prompt) => prompt.id !== args.id);
       return structuredClone(savedPrompts);
     case "delete_snapshots":
-      return moveToTrash(args.ids, "snapshot");
     case "delete_recordings":
-      return moveToTrash(args.ids, "recording");
+      moveToTrash(args.ids, command === "delete_snapshots" ? "snapshot" : "recording");
+      return emit("trash-added");
     case "list_trash":
       return structuredClone(trashEntries);
     case "restore_trash": {

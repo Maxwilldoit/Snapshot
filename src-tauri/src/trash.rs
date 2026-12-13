@@ -216,6 +216,13 @@ fn read_archived_image(root: &Path, id: &str) -> Result<(&'static str, Vec<u8>),
     Ok((snapshots::mime_for_snapshot_file(&record.file_name), bytes))
 }
 
+/// 历史和回收站共用同一规格的 JPEG。缓存缺失或移动失败时仍可从归档原图生成。
+pub(crate) fn reuse_thumbnail(root: &Path, entry: &TrashEntry, source: &Path) {
+    if fs::symlink_metadata(source).is_ok_and(|meta| meta.is_file()) {
+        let _ = fs::rename(source, root.join(&entry.id).join("thumb.jpg"));
+    }
+}
+
 pub(crate) fn read_thumbnail(state: &AppState, id: &str) -> Result<Vec<u8>, String> {
     let (thumb_path, raw_bytes) = {
         let _guard = state.trash_lock.lock();

@@ -36,14 +36,12 @@ import { acceleratorOf } from "../lib/shortcuts";
 import { errorText, useApp } from "../app/context";
 import { useI18n } from "../lib/i18n";
 import { mergeTimeline, type MediaItem, type RecordingMeta } from "../lib/mediaTimeline";
+import { scrollBandAt, scrollBounds, VIRTUALIZE_THRESHOLD } from "../lib/listViewport";
 import type { RecordingRecord, SnapshotRecord } from "../types";
 
 type HistoryMenu = { item: MediaItem; anchor: HTMLElement; point: { x: number; y: number } };
 
 const mediaItemSize = (item: MediaItem) => item;
-const SCROLL_BAND_STEP = 360;
-const SCROLL_OVERSCAN = 800;
-const VIRTUALIZE_THRESHOLD = 60;
 
 function sameSnapshots(a: SnapshotRecord[] | null, b: SnapshotRecord[]): boolean {
   if (!a || a.length !== b.length) return false;
@@ -96,8 +94,8 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   const { t, language } = useI18n();
   const activeRef = useRef(active);
   activeRef.current = active;
-  const cachedHistory = pageCache?.history ?? null;
-  const cachedMeta = pageCache?.recordingMeta ?? {};
+  const cachedHistory = pageCache.history;
+  const cachedMeta = pageCache.recordingMeta;
   const [staggerDone, setStaggerDone] = useState(() => cachedHistory !== null);
   const [snapshots, setSnapshots] = useState<SnapshotRecord[] | null>(() => cachedHistory?.snapshots ?? null);
   const [recordings, setRecordings] = useState<RecordingRecord[]>(() => cachedHistory?.recordings ?? []);
@@ -172,7 +170,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     dismissHoverCold();
     const scrollEl = scrollRef.current;
     if (scrollEl) {
-      const nextBand = Math.max(0, Math.floor(scrollEl.scrollTop / SCROLL_BAND_STEP));
+      const nextBand = scrollBandAt(scrollEl.scrollTop);
       if (nextBand > 0) setStaggerDone(true);
       setScrollBand((prev) => (prev === nextBand ? prev : nextBand));
     }
@@ -239,11 +237,9 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   }, []);
 
   useEffect(() => {
-    if (pageCache) {
-      pageCache.recordingMeta = recordingMeta;
-      if (snapshots !== null) {
-        pageCache.history = { snapshots, recordings };
-      }
+    pageCache.recordingMeta = recordingMeta;
+    if (snapshots !== null) {
+      pageCache.history = { snapshots, recordings };
     }
   }, [pageCache, snapshots, recordings, recordingMeta]);
 
@@ -378,7 +374,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
         const nextViewH = Math.ceil(scrollEl.clientHeight);
         if (nextViewH > 0) {
           setViewportHeight((prev) => (prev === nextViewH ? prev : nextViewH));
-          const nextBand = Math.max(0, Math.floor(scrollEl.scrollTop / SCROLL_BAND_STEP));
+          const nextBand = scrollBandAt(scrollEl.scrollTop);
           setScrollBand((prev) => (prev === nextBand ? prev : nextBand));
         }
         if (firstGrid && nextWidth > 0 && nextViewH > 0) {
@@ -411,7 +407,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   useLayoutEffect(() => {
     const scrollEl = scrollRef.current;
     if (!scrollEl) return;
-    const nextBand = Math.max(0, Math.floor(scrollEl.scrollTop / SCROLL_BAND_STEP));
+    const nextBand = scrollBandAt(scrollEl.scrollTop);
     setScrollBand((prev) => (prev === nextBand ? prev : nextBand));
   }, [filtered.length, query, viewportHeight]);
 
@@ -612,7 +608,6 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
         const removeGroup = kind === "snapshot" ? deleteSnapshots : deleteRecordings;
         const removed = new Set(group);
         await changeHistory(kind, () => removeGroup(group), (records) => records.filter((r) => !removed.has(r.id)));
-        if (pageCache) pageCache.trash = null;
       };
       const results = await Promise.allSettled([deleteGroup("snapshot", snapIds), deleteGroup("recording", recIds)]);
       for (const result of results) if (result.status === "rejected") throw result.reason;
@@ -806,8 +801,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
       );
     }
     const virtualized = filtered.length > VIRTUALIZE_THRESHOLD && gridWidth > 0;
-    const winTop = scrollBand * SCROLL_BAND_STEP - SCROLL_OVERSCAN;
-    const winBottom = (scrollBand + 1) * SCROLL_BAND_STEP + viewportHeight + SCROLL_OVERSCAN;
+    const { top: winTop, bottom: winBottom } = scrollBounds(scrollBand, viewportHeight);
     return (
       <div className={`history-groups gallery ${selecting ? "is-selecting" : ""}`} ref={listRef}>
         {groupLayouts.map(({ group, layout, gridTop, startIndex }) => {

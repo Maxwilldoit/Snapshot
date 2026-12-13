@@ -37,6 +37,26 @@ pub(crate) struct ClipboardHistoryEntry {
     pub(crate) hash: String,
 }
 
+/// 追加时只发送新记录和后端实际保留的条数上限，避免每次复制都传输整份文字历史。
+#[derive(Clone, Serialize)]
+pub(crate) struct ClipboardAppend {
+    entry: ClipboardHistoryEntry,
+    limit: usize,
+}
+
+impl ClipboardAppend {
+    fn new(entry: ClipboardHistoryEntry) -> Self {
+        Self {
+            entry,
+            limit: MAX_ENTRIES,
+        }
+    }
+
+    fn notify_main(self, app: &AppHandle) {
+        let _ = app.emit_to("main", "clipboard-history-changed", self);
+    }
+}
+
 pub(crate) struct ClipboardHistory {
     path: PathBuf,
     dir: PathBuf,
@@ -324,7 +344,7 @@ pub(crate) fn start(app: AppHandle) {
             if let Ok(Some(entry)) =
                 capture_sample(&state.clipboard_history, &mut suppressed_after, &sample)
             {
-                let _ = app.emit("clipboard-history-changed", &entry);
+                ClipboardAppend::new(entry).notify_main(&app);
             }
             if suppressed_after != suppressed_before {
                 let mut poll = poll_state().lock();
@@ -348,7 +368,7 @@ pub(crate) fn record_unarchived(app: &AppHandle, state: &AppState, image: RgbaIm
         }),
     };
     if let Ok(Some(entry)) = capture_sample(&state.clipboard_history, &mut None, &sample) {
-        let _ = app.emit("clipboard-history-changed", &entry);
+        ClipboardAppend::new(entry).notify_main(app);
     }
 }
 
@@ -374,7 +394,7 @@ fn capture_sample(
     }
 
     if let Some(raw_image) = sample.image.as_ref() {
-        // 解码与 PNG/缩略图压缩全部放在互斥锁之外，避免阻塞主线程列表读取与 media:// 图片加载。
+        // 解码与 PNG/缩略图压缩全部放在互斥锁之外，避免阻塞列表读取与 media:// 图片加载。
         let Some(rgba) = decode_bounded_image(raw_image) else {
             *suppressed_image_hash = None;
             return Ok(None);
@@ -411,23 +431,22 @@ fn capture_sample(
 }
 
 #[tauri::command]
-pub(crate) fn list_clipboard_history(state: State<'_, AppState>) -> Vec<ClipboardHistoryEntry> {
-    state.clipboard_history.lock().entries.clone()
+pub(crate) async fn list_clipboard_history(
+    app: AppHandle,
+) -> Result<Vec<ClipboardHistoryEntry>, String> {
+    on_worker(app, |_, state| {
+        Ok(state.clipboard_history.lock().entries.clone())
+    })
+    .await
 }
 
 #[tauri::command]
 pub(crate) async fn delete_clipboard_history(
     app: AppHandle,
     ids: Vec<String>,
-) -> Result<Vec<ClipboardHistoryEntry>, String> {
-    on_worker(app, move |app, state| {
-        let entries = {
-            let mut history = state.clipboard_history.lock();
-            history.remove(&ids)?;
-            history.entries.clone()
-        };
-        let _ = app.emit("clipboard-history-changed", ());
-        Ok(entries)
+) -> Result<(), String> {
+    on_worker(app, move |_, state| {
+        state.clipboard_history.lock().remove(&ids)
     })
     .await
 }
@@ -438,7 +457,7 @@ pub(crate) async fn delete_clipboard_history(
 pub(crate) async fn copy_clipboard_history(
     app: AppHandle,
     id: String,
-) -> Result<ClipboardHistoryEntry, String> {
+) -> Result<ClipboardAppend, String> {
     on_worker(app, move |_app, state| {
         let (entry, dir) = {
             let history = state.clipboard_history.lock();
@@ -474,7 +493,7 @@ pub(crate) async fn copy_clipboard_history(
             if let Some(marker) = os::clipboard_marker().or(fallback_marker) {
                 poll.last_marker = marker;
             }
-            Ok(created)
+            Ok(ClipboardAppend::new(created))
         } else {
             let fallback_marker = os::clipboard_marker()
                 .is_none()
@@ -489,7 +508,7 @@ pub(crate) async fn copy_clipboard_history(
             if let Some(marker) = os::clipboard_marker().or(fallback_marker) {
                 poll.last_marker = marker;
             }
-            Ok(created)
+            Ok(ClipboardAppend::new(created))
         }
     })
     .await
@@ -587,6 +606,10 @@ mod tests {
         assert_eq!(history.entries[1].id, second.id);
         assert_eq!(history.entries[2].id, first.id);
         assert!(history.is_head_hash(&h1));
+
+        let change = serde_json::to_value(ClipboardAppend::new(recopied.clone())).unwrap();
+        assert_eq!(change["entry"]["id"], recopied.id);
+        assert_eq!(change["limit"], MAX_ENTRIES);
 
         let reloaded = dir.history();
         assert_eq!(reloaded.entries.len(), 3);

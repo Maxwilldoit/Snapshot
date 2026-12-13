@@ -9,11 +9,8 @@ import {
   getShortcutConflicts,
   loadSettings,
   onCaptureShot,
-  onClipboardHistoryChanged,
   onPromptLibraryOpened,
-  onRecordingsChanged,
   onSettingsChanged,
-  onSnapshotsChanged,
   platformCapabilities,
 } from "./lib/backend";
 import { prepareHintSound, previewHintSound, primeHintSound } from "./lib/sound";
@@ -23,8 +20,8 @@ import {
   AppContext,
   errorText,
   type AppContextValue,
-  type PageSessionCache,
 } from "./app/context";
+import { usePageCache } from "./app/pageCache";
 import { SideNav, WindowChrome } from "./app/Shell";
 import { NoticeLine, useNotices } from "./app/notices";
 import { LoadingState } from "./components/LoadingState";
@@ -77,12 +74,7 @@ export function App() {
   const recentCaptureShots = useRef<string[]>([]);
   const [pendingPreviewId, setPendingPreviewId] = useState<string | null>(null);
   const { notify, noticeStore, dismissNotice } = useNotices();
-  const pageCache = useRef<PageSessionCache>({
-    history: null,
-    recordingMeta: {},
-    clipboard: null,
-    trash: null,
-  }).current;
+  const pageCache = usePageCache(settings !== null, !!caps?.clipboardHistory?.available);
   const mainRef = useRef<HTMLElement>(null);
 
   const recording = useRecordingStatus();
@@ -183,6 +175,11 @@ export function App() {
     if (options?.petId !== undefined) setViewedPetId(options.petId);
     const from = pageRef.current;
     if (next === from) return;
+    // 刚启动就换页时，让尚未开始的读取和切页过渡并行。页面挂载后会复用这个请求。
+    if (next === "clipboard" || next === "trash") {
+      const list = pageCache[next];
+      if (list.getSnapshot().items === null) void list.read();
+    }
     pageEnters.current = !canViewTransition();
     viewTransition(
       "page",
@@ -194,23 +191,6 @@ export function App() {
       },
       { direction: directionFor(from, next) },
     );
-  }, []);
-
-  useEffect(() => {
-    const pendingSnapshots = onSnapshotsChanged(() => {
-      if (pageRef.current !== "trash") pageCache.trash = null;
-    });
-    const pendingRecordings = onRecordingsChanged(() => {
-      if (pageRef.current !== "trash") pageCache.trash = null;
-    });
-    const pendingClipboard = onClipboardHistoryChanged(() => {
-      if (pageRef.current !== "clipboard") pageCache.clipboard = null;
-    });
-    return () => {
-      void pendingSnapshots.then((unlisten) => unlisten()).catch(() => {});
-      void pendingRecordings.then((unlisten) => unlisten()).catch(() => {});
-      void pendingClipboard.then((unlisten) => unlisten()).catch(() => {});
-    };
   }, [pageCache]);
 
   useEffect(() => {

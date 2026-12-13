@@ -41,11 +41,62 @@ const capabilities: PlatformCapabilities = {
 };
 
 async function renderApp(handle: (command: string, payload?: InvokeArgs) => unknown) {
-  setupTauriMock(handle, { currentWindow: "main", shouldMockEvents: true });
+  setupTauriMock((command, payload) => {
+    const result = handle(command, payload);
+    return result === undefined && command === "list_trash" ? [] : result;
+  }, { currentWindow: "main", shouldMockEvents: true });
   vi.resetModules();
   const { App } = await import("./App");
   render(<App />);
 }
+
+describe("主窗口后台预读", () => {
+  it("只预读数据，切页复用结果，连续复制和收藏不重读整份列表", async () => {
+    const clip = (id: string, createdAt: number) => ({
+      id, createdAt, kind: "text", text: id, width: 0, height: 0, hash: id,
+    });
+    const clipboard = vi.fn(() => [clip("old", 2), clip("expired", 1)]);
+    const trash = vi.fn(() => [{
+      id: "trash-1", trashedAt: 5, kind: "recording",
+      record: { id: "video", fileName: "test.mp4", appName: "Terminal", createdAt: 4, sizeBytes: 2000 },
+    }]);
+    await renderApp((command) => {
+      if (command === "load_settings") return settings;
+      if (command === "platform_capabilities") return { ...capabilities, clipboardHistory: { available: true } };
+      if (command === "list_snapshots" || command === "list_recordings") return [];
+      if (command === "list_clipboard_history") return clipboard();
+      if (command === "list_trash") return trash();
+    });
+    const user = userEvent.setup();
+    const nav = (name: string) => screen.getByRole("button", { name });
+    await waitFor(() => expect(clipboard).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(trash).toHaveBeenCalledTimes(1));
+    expect(document.querySelector(".clip-entry, .trash-row")).toBeNull();
+    await act(async () => {
+      await emit("snapshots-changed");
+      await emit("recordings-changed");
+      const change = { entry: clip("latest", 3), limit: 2 };
+      await emit("clipboard-history-changed", change);
+      await emit("clipboard-history-changed", change);
+    });
+    await user.click(nav("剪贴板"));
+    expect(screen.getAllByText("latest")).toHaveLength(1);
+    expect(screen.getByText("old")).toBeTruthy();
+    expect(screen.queryByText("expired")).toBeNull();
+    await act(async () => { await emit("clipboard-history-changed", { entry: clip("live", 4), limit: 2 }); });
+    expect(screen.getByText("live")).toBeTruthy();
+    expect(screen.queryByText("old")).toBeNull();
+    await user.click(nav("回收站"));
+    expect(screen.getByText("Terminal")).toBeTruthy();
+    expect(trash).toHaveBeenCalledTimes(1);
+    await user.click(nav("历史"));
+    await act(async () => { await emit("trash-added"); });
+    await waitFor(() => expect(trash).toHaveBeenCalledTimes(2));
+    await user.click(nav("剪贴板"));
+    expect(screen.getByText("live")).toBeTruthy();
+    expect(clipboard).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("主窗口 Prompt 页的内嵌 Prompt 库", () => {
   it("只提供一个新建入口，换页和快捷入口保留草稿，隐藏时不接管快捷键", async () => {

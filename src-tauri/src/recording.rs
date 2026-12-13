@@ -966,6 +966,7 @@ pub(crate) async fn delete_recordings(app: AppHandle, ids: Vec<String>) -> Resul
             changed
         };
         if changed {
+            let _ = app.emit("trash-added", ());
             let _ = app.emit("recordings-changed", ());
         }
         Ok(())
