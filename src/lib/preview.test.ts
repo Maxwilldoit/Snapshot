@@ -7,6 +7,23 @@ async function preview() {
   return import("./backend");
 }
 
+it("桌宠预览可读取虚拟屏幕并同步原生窗口的尺寸和位置", async () => {
+  const original = window.location.href;
+  try {
+    window.history.replaceState(null, "", "?demo&window=pet");
+    const backend = await preview();
+    const { currentMonitor, availableMonitors, getCurrentWindow } = await import("@tauri-apps/api/window");
+    const win = getCurrentWindow();
+    expect(await currentMonitor()).toEqual((await availableMonitors())[0]);
+    expect(await win.scaleFactor()).toBe(1);
+    await backend.setPetBounds({ x: 20, y: 30, width: 90, height: 75, shiftX: 0, shiftY: 0, canvas: null });
+    expect(await win.outerPosition()).toMatchObject({ x: 20, y: 30 });
+    expect(await win.outerSize()).toMatchObject({ width: 90, height: 75 });
+  } finally {
+    window.history.replaceState(null, "", original);
+  }
+});
+
 it("清空润色历史不会删除 Prompt 库的收藏", async () => {
   const original = window.location.href;
   try {
