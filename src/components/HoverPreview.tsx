@@ -19,7 +19,6 @@ type ClipboardHoverItem = {
   kind: "clipboard-image";
   width: number;
   height: number;
-  createdAt: number;
 };
 
 export type HoverPreviewAnchor = {
@@ -33,7 +32,7 @@ type HoverPreviewBox = {
   left: number;
   top: number;
   cardWidth: number;
-  stageWidth: number;
+  padding: number;
   mediaWidth: number;
   mediaHeight: number;
   hasRealDims: boolean;
@@ -41,9 +40,8 @@ type HoverPreviewBox = {
 
 const MARGIN = 12;
 const GAP = 12;
-const PAD = 6;
-const FOOTER_H = 26;
-const MIN_CARD_W = 228;
+const RECORDING_FOOTER_H = 26;
+const MIN_RECORDING_W = 228;
 const MAX_CARD_W = 760;
 
 /**
@@ -59,6 +57,10 @@ export function computeHoverPreviewBox(
   const vw = Math.max(320, viewport.width);
   const vh = Math.max(240, viewport.height);
   const { item, rect } = anchor;
+  const isRecording = item.kind === "recording";
+  const padding = isRecording ? 6 : 4;
+  const footerHeight = isRecording ? RECORDING_FOOTER_H : 0;
+  const minCardWidth = isRecording ? MIN_RECORDING_W : 0;
 
   const rightSpace = vw - rect.right - GAP - MARGIN;
   const leftSpace = rect.left - GAP - MARGIN;
@@ -75,25 +77,23 @@ export function computeHoverPreviewBox(
     const leftFromCursor = px - 24 - MARGIN;
     side = rightFromCursor >= leftFromCursor ? "right" : "left";
     availWidth = Math.max(
-      MIN_CARD_W,
+      minCardWidth,
       Math.min(MAX_CARD_W, Math.floor(vw * 0.56), side === "right" ? rightFromCursor : leftFromCursor),
     );
   }
 
-  const isPlaceholderRecording = item.kind === "recording" && item.width <= 16 && item.height <= 9;
+  const isPlaceholderRecording = isRecording && item.width <= 16 && item.height <= 9;
   const hasRealDims = !isPlaceholderRecording && item.width > 0 && item.height > 0;
   const natW = isPlaceholderRecording ? 1280 : Math.max(1, item.width || 1280);
   const natH = isPlaceholderRecording ? 720 : Math.max(1, item.height || 800);
 
-  const maxMediaW = Math.max(120, availWidth - PAD * 2);
-  const maxMediaH = Math.max(120, vh - MARGIN * 2 - FOOTER_H - PAD * 2);
+  const maxMediaW = Math.max(1, availWidth - padding * 2);
+  const maxMediaH = Math.max(1, vh - MARGIN * 2 - footerHeight - padding * 2);
   const scale = Math.min(maxMediaW / natW, maxMediaH / natH, 1);
-
-  const mediaWidth = Math.max(48, Math.round(natW * scale));
-  const mediaHeight = Math.max(36, Math.round(natH * scale));
-  const stageWidth = Math.max(MIN_CARD_W - PAD * 2, mediaWidth);
-  const cardWidth = stageWidth + PAD * 2;
-  const cardHeight = mediaHeight + PAD * 2 + FOOTER_H;
+  const mediaWidth = Math.max(isRecording ? 48 : 1, Math.round(natW * scale));
+  const mediaHeight = Math.max(isRecording ? 36 : 1, Math.round(natH * scale));
+  const cardWidth = Math.max(minCardWidth, mediaWidth + padding * 2);
+  const cardHeight = mediaHeight + padding * 2 + footerHeight;
 
   let left: number;
   if (tileSideAvailable) {
@@ -111,14 +111,45 @@ export function computeHoverPreviewBox(
     left: Math.round(left),
     top: Math.round(top),
     cardWidth,
-    stageWidth,
+    padding,
     mediaWidth,
     mediaHeight,
     hasRealDims,
   };
 }
 
-/** 历史缩略图悬停无损预览窗：在左/右侧即时浮出原图（或录屏静音预览），底部仅附带分辨率、格式、体积与拍摄时间。 */
+function RecordingFooter({ item, hasRealDims }: { item: MediaItem; hasRealDims: boolean }) {
+  const { language, t } = useI18n();
+  const [iconFailed, setIconFailed] = useState(false);
+  const specs = [];
+  if (hasRealDims) specs.push(`${item.width} × ${item.height}`);
+  if (item.durationMs != null) specs.push(formatDuration(item.durationMs));
+  specs.push("MP4", formatBytes(item.sizeBytes));
+
+  return (
+    <div className="hover-preview-foot mono">
+      <span className="hover-preview-lead">
+        {item.favorite && (
+          <Star className="preview-favorite" size={12} fill="currentColor" role="img" aria-label={t("已收藏")} />
+        )}
+        {!iconFailed && (
+          <img
+            className="hover-preview-app-icon"
+            src={item.appId ? appIconUrl(item.appId, 16) : appNameIconUrl(item.appName, 16)}
+            alt=""
+            decoding="async"
+            onError={() => setIconFailed(true)}
+          />
+        )}
+        <span className="hover-preview-specs">{specs.join(" · ")}</span>
+      </span>
+      <time className="hover-preview-time" dateTime={new Date(item.createdAt).toISOString()}>
+        {formatCalendarDate(item.createdAt, Date.now(), language)} {formatClock(item.createdAt)}
+      </time>
+    </div>
+  );
+}
+
 export function HoverPreview({
   anchor,
   onMeta,
@@ -126,9 +157,8 @@ export function HoverPreview({
   anchor: HoverPreviewAnchor;
   onMeta?: (id: string, meta: RecordingMeta) => void;
 }) {
-  const { language, t } = useI18n();
+  const { t } = useI18n();
   const [loadedId, setLoadedId] = useState<string | null>(null);
-  const [iconFailedId, setIconFailedId] = useState<string | null>(null);
   const [viewport, setViewport] = useState(() => ({
     width: typeof window !== "undefined" ? window.innerWidth : 960,
     height: typeof window !== "undefined" ? window.innerHeight : 600,
@@ -144,34 +174,17 @@ export function HoverPreview({
   const isRecording = item.kind === "recording";
   const isClipboardImage = item.kind === "clipboard-image";
   const box = computeHoverPreviewBox(anchor, viewport);
-  const ext = isRecording
-    ? "MP4"
-    : isClipboardImage
-      ? "PNG"
-      : (item.fileName.split(".").pop()?.toUpperCase() || "PNG");
-
-  const specs: string[] = [];
-  if (box.hasRealDims) specs.push(`${item.width} × ${item.height}`);
-  if (isRecording && item.durationMs != null) specs.push(formatDuration(item.durationMs));
-  specs.push(ext);
-  if (!isClipboardImage) specs.push(formatBytes(item.sizeBytes));
-
   const fullLoaded = loadedId === item.id;
-  const iconSrc = isClipboardImage
-    ? null
-    : (item.appId ? appIconUrl(item.appId, 16) : appNameIconUrl(item.appName, 16));
-  const showIcon = iconSrc !== null && iconFailedId !== item.id;
-  const previewThumbSrc = isClipboardImage ? clipboardThumbUrl(item.id) : thumbUrl(item.id);
-  const previewFullSrc = isClipboardImage ? clipboardImageUrl(item.id) : snapshotUrl(item.id);
 
   return createPortal(
     <div
       className="hover-preview"
       data-side={box.side}
       role="tooltip"
-      style={{ left: box.left, top: box.top, width: box.cardWidth }}
+      aria-label={isRecording ? undefined : t("图片 {width} × {height}", { width: item.width, height: item.height })}
+      style={{ left: box.left, top: box.top, width: box.cardWidth, padding: box.padding }}
     >
-      <div className="hover-preview-stage" style={{ width: box.stageWidth, height: box.mediaHeight }}>
+      <div className="hover-preview-stage" style={{ height: box.mediaHeight }}>
         {isRecording ? (
           <video
             key={item.id}
@@ -198,7 +211,7 @@ export function HoverPreview({
           <>
             <img
               className="hover-preview-thumb"
-              src={previewThumbSrc}
+              src={isClipboardImage ? clipboardThumbUrl(item.id) : thumbUrl(item.id)}
               alt=""
               style={{ width: box.mediaWidth, height: box.mediaHeight }}
               decoding="sync"
@@ -206,7 +219,7 @@ export function HoverPreview({
             <img
               key={item.id}
               className={`hover-preview-full ${fullLoaded ? "is-loaded" : ""}`}
-              src={previewFullSrc}
+              src={isClipboardImage ? clipboardImageUrl(item.id) : snapshotUrl(item.id)}
               alt=""
               style={{ width: box.mediaWidth, height: box.mediaHeight }}
               decoding="async"
@@ -215,28 +228,7 @@ export function HoverPreview({
           </>
         )}
       </div>
-      <div className="hover-preview-foot mono">
-        <span className="hover-preview-lead">
-          {"favorite" in item && item.favorite && (
-            <Star className="preview-favorite" size={12} fill="currentColor" role="img" aria-label={t("已收藏")} />
-          )}
-          {showIcon && (
-            <img
-              key={item.id}
-              className="hover-preview-app-icon"
-              src={iconSrc}
-              alt=""
-              aria-hidden="true"
-              decoding="async"
-              onError={() => setIconFailedId(item.id)}
-            />
-          )}
-          <span className="hover-preview-specs">{specs.join(" · ")}</span>
-        </span>
-        <time className="hover-preview-time" dateTime={new Date(item.createdAt).toISOString()}>
-          {formatCalendarDate(item.createdAt, Date.now(), language)} {formatClock(item.createdAt)}
-        </time>
-      </div>
+      {isRecording && <RecordingFooter key={item.id} item={item} hasRealDims={box.hasRealDims} />}
     </div>,
     document.body,
   );

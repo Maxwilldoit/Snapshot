@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { recordingUrl, snapshotUrl } from "../lib/media";
 import { annotateSnapshot, copySnapshot } from "../lib/backend";
 import { errorText } from "../app/context";
+import { NoticeLine, useNotices } from "../app/notices";
 import { formatBytes, formatClock, formatDuration, formatCalendarDate } from "../lib/format";
 import { motionReduced } from "../lib/motion";
 import { useI18n } from "../lib/i18n";
@@ -125,8 +126,7 @@ export function PhotoViewer({
   const [boxes, setBoxes] = useState<Record<string, { width: number; height: number }>>({});
   const [videoDims, setVideoDims] = useState<Record<string, { width: number; height: number }>>({});
   const [isClosing, setIsClosing] = useState(false);
-  const [copyError, setCopyError] = useState<string | null>(null);
-  const [copyMessage, setCopyMessage] = useState<string | null>(null);
+  const { notify, noticeStore, dismissNotice } = useNotices();
   const { t, language } = useI18n();
   const stageRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
@@ -510,10 +510,9 @@ export function PhotoViewer({
     engine.raw = { ...engine.cur };
     engine.tracker.clear();
     setCurrentId(item.id);
-    setCopyError(null);
-    setCopyMessage(null);
+    dismissNotice();
     requestAnimationFrame(() => paintRef.current());
-  }, []);
+  }, [dismissNotice]);
   commitPageRef.current = commitPage;
 
   const step = useCallback((delta: number) => {
@@ -552,23 +551,17 @@ export function PhotoViewer({
     kick();
   }, [interrupt, paint, kick]);
 
-  const copy = useCallback(async () => {
+  const runImageAction = useCallback(async (action: typeof copySnapshot | typeof annotateSnapshot) => {
     const item = recordsRef.current[indexRef.current];
     if (!item || item.kind !== "snapshot") return;
-    setCopyMessage(null);
-    setCopyError(null);
+    dismissNotice();
     try {
-      setCopyMessage(await copySnapshot(item.id));
+      const message = await action(item.id);
+      if (message && recordsRef.current[indexRef.current]?.id === item.id) notify(message);
     } catch (error) {
-      setCopyError(errorText(error));
+      if (recordsRef.current[indexRef.current]?.id === item.id) notify(errorText(error), "error");
     }
-  }, []);
-
-  const annotate = useCallback(() => {
-    const item = recordsRef.current[indexRef.current];
-    if (!item || item.kind !== "snapshot") return;
-    void annotateSnapshot(item.id).catch((error) => setCopyError(errorText(error)));
-  }, []);
+  }, [dismissNotice, notify]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -920,7 +913,7 @@ export function PhotoViewer({
       } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") {
         if (isRecording) return;
         event.preventDefault();
-        void copy();
+        void runImageAction(copySnapshot);
       } else if (event.key === "Enter" || event.key === " ") {
         if ((event.target as HTMLElement | null)?.tagName === "BUTTON" || inVideo) return;
         event.preventDefault();
@@ -933,7 +926,7 @@ export function PhotoViewer({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [close, copy, step, isRecording, zoomAtPoint]);
+  }, [close, runImageAction, step, isRecording, zoomAtPoint]);
 
   useEffect(() => () => stopAnimation(), [stopAnimation]);
 
@@ -956,11 +949,12 @@ export function PhotoViewer({
         </button>
         <span className="lightbox-title" title={record.appName}>{record.appName}</span>
         {!isRecording && (
-          <button type="button" className="lightbox-annotate" onClick={annotate}>{t("标注")}</button>
+          <button type="button" className="lightbox-annotate" onClick={() => void runImageAction(annotateSnapshot)}>{t("标注")}</button>
         )}
         <span className="lightbox-count mono">{index + 1} / {records.length}</span>
       </div>
 
+      <NoticeLine store={noticeStore} onDismiss={dismissNotice} />
       <div className="lightbox-body">
         <button type="button" className="lightbox-arrow" aria-label={t("上一张")} disabled={index === 0} onClick={() => step(-1)}>
           <svg width="12" height="22" viewBox="0 0 12 22" aria-hidden="true"><path d="M11 1L1 11l10 10" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
@@ -1014,19 +1008,17 @@ export function PhotoViewer({
         </button>
       </div>
 
-      <div className="lightbox-foot">
-        {copyError && <span role="alert">{copyError}</span>}
-        {copyMessage && <span role="status">{copyMessage}</span>}
-        <span className="mono lightbox-meta">
-          {isRecording
-            ? `${record.durationMs != null ? `${formatDuration(record.durationMs)} · ` : ""}${formatBytes(record.sizeBytes)} · MP4`
-            : `${record.width} × ${record.height} · ${formatBytes(record.sizeBytes)} · ${record.fileName.split(".").pop()?.toUpperCase()}`}
-          {" · "}
-          <time dateTime={new Date(record.createdAt).toISOString()}>
-            {formatCalendarDate(record.createdAt, Date.now(), language)} {formatClock(record.createdAt)}
-          </time>
-        </span>
-      </div>
+      {isRecording && (
+        <div className="lightbox-foot">
+          <span className="mono lightbox-meta">
+            {record.durationMs != null && `${formatDuration(record.durationMs)} · `}
+            {formatBytes(record.sizeBytes)} · MP4 ·{" "}
+            <time dateTime={new Date(record.createdAt).toISOString()}>
+              {formatCalendarDate(record.createdAt, Date.now(), language)} {formatClock(record.createdAt)}
+            </time>
+          </span>
+        </div>
+      )}
     </div>,
     document.body,
   );

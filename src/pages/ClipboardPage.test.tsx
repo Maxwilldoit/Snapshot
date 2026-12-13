@@ -164,7 +164,8 @@ describe("ClipboardPage performance, search, and hover preview", () => {
       // 悬停到图片缩略图本身才弹出无损预览，移出缩略图到空白区立即收起
       fireEvent.pointerEnter(img, { clientX: 200 });
       const tip = screen.getByRole("tooltip");
-      expect(tip.textContent).toContain("1600 × 1000 · PNG");
+      expect(tip.textContent).toBe("");
+      expect(tip.querySelector(".hover-preview-foot")).toBeNull();
       const full = tip.querySelector<HTMLImageElement>("img.hover-preview-full");
       expect(full?.src).toContain("clipboard");
       expect(full?.src).not.toContain("clipboard-thumb");

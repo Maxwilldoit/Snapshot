@@ -23,12 +23,10 @@ import {
   AppContext,
   errorText,
   type AppContextValue,
-  type Notice,
-  type NoticeKind,
-  type NoticeStore,
   type PageSessionCache,
 } from "./app/context";
-import { NoticeLine, SideNav, WindowChrome } from "./app/Shell";
+import { SideNav, WindowChrome } from "./app/Shell";
+import { NoticeLine, useNotices } from "./app/notices";
 import { LoadingState } from "./components/LoadingState";
 import { useRecordingStatus } from "./hooks/useLive";
 import { ShortcutsPage } from "./pages/ShortcutsPage";
@@ -47,9 +45,6 @@ const NAV_ORDER: NavPage[] = ["history", "clipboard", "prompts", "trash", "captu
 function directionFor(from: NavPage, to: NavPage): TransitionDirection {
   return NAV_ORDER.indexOf(to) >= NAV_ORDER.indexOf(from) ? "down" : "up";
 }
-
-/** 普通提示自己消失，出错的多留一会儿 */
-const NOTICE_MS: Record<NoticeKind, number> = { info: 3200, error: 9000 };
 
 function PageView({ page }: { page: NavPage }) {
   switch (page) {
@@ -81,9 +76,7 @@ export function App() {
   const [caps, setCaps] = useState<PlatformCapabilities | null>(null);
   const recentCaptureShots = useRef<string[]>([]);
   const [pendingPreviewId, setPendingPreviewId] = useState<string | null>(null);
-  const noticeTimer = useRef<number | null>(null);
-  const noticeRef = useRef<Notice | null>(null);
-  const noticeListenersRef = useRef<Set<() => void>>(new Set());
+  const { notify, noticeStore, dismissNotice } = useNotices();
   const pageCache = useRef<PageSessionCache>({
     history: null,
     recordingMeta: {},
@@ -93,36 +86,6 @@ export function App() {
   const mainRef = useRef<HTMLElement>(null);
 
   const recording = useRecordingStatus();
-
-  const updateNotice = useCallback((next: Notice | null) => {
-    noticeRef.current = next;
-    noticeListenersRef.current.forEach((listener) => listener());
-  }, []);
-
-  const noticeStore = useMemo<NoticeStore>(
-    () => ({
-      get: () => noticeRef.current,
-      subscribe: (listener) => {
-        noticeListenersRef.current.add(listener);
-        return () => {
-          noticeListenersRef.current.delete(listener);
-        };
-      },
-    }),
-    [],
-  );
-
-  const notify = useCallback((text: string, kind: NoticeKind = "info") => {
-    if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
-    const now = Date.now();
-    updateNotice({ id: now, text, kind, at: now });
-    noticeTimer.current = window.setTimeout(() => updateNotice(null), NOTICE_MS[kind]);
-  }, [updateNotice]);
-
-  const dismissNotice = useCallback(() => {
-    if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
-    updateNotice(null);
-  }, [updateNotice]);
 
   useEffect(() => {
     loadSettings()

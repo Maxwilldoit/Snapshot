@@ -3,6 +3,7 @@ import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks"
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import type { PetAsset, PetCatalogAsset, PlatformCapabilities, PromptHistoryEntry, RecordingRecord, SavedPrompt, Settings, SnapshotRecord, TrashEntry } from "../types";
 import { demoVideos } from "./demoVideos";
+import { getActiveLanguage, translate } from "./i18n";
 
 /**
  * 浏览器预览（直接 `npm run dev` 打开页面）用的假后端。
@@ -41,7 +42,6 @@ function demoSnapshotImage(record: SnapshotRecord) {
   const cached = demoSnapshotSvgCache.get(cacheKey);
   if (cached) return cached;
   const bar = Math.max(18, Math.round(h * 0.06));
-  const fontSize = Math.max(12, Math.round(Math.min(w, h) * 0.055));
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`
     + `<rect width="${w}" height="${h}" fill="${bg}"/>`
     + `<rect width="${w}" height="${bar}" fill="rgba(0,0,0,0.14)"/>`
@@ -51,7 +51,6 @@ function demoSnapshotImage(record: SnapshotRecord) {
     + `<rect x="${w * 0.06}" y="${bar + h * 0.16}" width="${w * 0.88}" height="${Math.max(6, h * 0.03)}" rx="3" fill="rgba(0,0,0,0.08)"/>`
     + `<rect x="${w * 0.06}" y="${bar + h * 0.23}" width="${w * 0.72}" height="${Math.max(6, h * 0.03)}" rx="3" fill="rgba(0,0,0,0.08)"/>`
     + `<rect x="${w * 0.06}" y="${bar + h * 0.3}" width="${w * 0.8}" height="${Math.max(6, h * 0.03)}" rx="3" fill="rgba(0,0,0,0.08)"/>`
-    + `<text x="${w * 0.06}" y="${h * 0.92}" font-family="monospace" font-size="${fontSize}" fill="rgba(0,0,0,0.4)">${w} × ${h}</text>`
     + `</svg>`;
   const uri = `data:image/svg+xml,${encodeURIComponent(svg)}`;
   demoSnapshotSvgCache.set(cacheKey, uri);
@@ -556,9 +555,9 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       trashEntries = trashEntries.filter((item) => !args.ids.includes(item.id));
       return undefined;
     case "copy_snapshot":
-      return "预览模式下不会写剪贴板";
+      return translate(getActiveLanguage(), "预览模式下不会写剪贴板");
     case "annotate_snapshot":
-      throw new Error("请在桌面应用中打开标注窗口");
+      throw new Error(translate(getActiveLanguage(), "请在桌面应用中打开标注窗口"));
     case "get_annotate_session": {
       const record = snapshots[0];
       return record ? { id: 1, title: record.appName, imageData: demoSnapshotImage(record) } : null;
