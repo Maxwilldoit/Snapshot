@@ -17,7 +17,7 @@ import {
 } from "../lib/backend";
 import { useRecordingStatus } from "../hooks/useLive";
 import { iconUrl, isWebmEntry, petAlphaUrl, petUrl } from "../lib/media";
-import { preloadMacPetVideoData } from "../components/MacPetVideo";
+import { preloadMacPetVideoData } from "../lib/macPetVideoSource";
 import { MediaImage } from "../components/MediaImage";
 import { PetMedia, type PetMediaElement } from "../components/PetMedia";
 import { createPetAlphaReader, unionMediaBounds } from "../lib/petMediaBounds";
@@ -269,6 +269,7 @@ async function readDragGeometry(petWindow: Window, content: MediaBounds | null, 
 export function PetWindow() {
   const { t } = useI18n();
   const hasLaunchpad = !/Macintosh|Mac OS X/.test(navigator.userAgent);
+  const needsNativeHitbox = /Windows/i.test(navigator.userAgent);
   useWindowTitle(t("桌宠"));
   const [app, setApp] = useState<PreviousApp>({ id: null, pid: null, name: "", title: "" });
   const [appearanceId, setAppearanceId] = useState("app-icon");
@@ -757,6 +758,7 @@ export function PetWindow() {
       window.clearTimeout(clickTimer.current);
       window.clearTimeout(eventTimer.current);
       clearHurtExpression();
+      positionRevision.current += 1;
       cancelPointerDrag.current?.();
       cancelBehaviorPlayback();
     },
@@ -1503,7 +1505,7 @@ export function PetWindow() {
     cancelPointerDrag.current?.();
     pointerHeld.current = true;
     setPressed(true);
-    positionRevision.current += 1;
+    const revision = ++positionRevision.current;
     needsHorizontalFit.current = false;
     const profile = behaviorRef.current;
     const pressNow = performance.now();
@@ -1535,6 +1537,7 @@ export function PetWindow() {
     let placedShift = { ...dragShift };
     let lastScreenX = startScreenX;
     let lastScreenY = startScreenY;
+    const geometryRead = readDragGeometry(petWindow, visibleBounds.current, groundOffset.current).catch(() => null);
     let geometry: DragGeometry | null = null;
     let target: { x: number; y: number } | null = null;
     let trail: PointerSample[] = [{ t: pressNow, x: startScreenX, y: startScreenY }];
@@ -1618,14 +1621,6 @@ export function PetWindow() {
         shift.x === placedShift.x && shift.y === placedShift.y) return;
       placedShift = { ...shift };
       flushPosition({ x, y });
-    };
-
-    const schedulePlace = () => {
-      if (frame) return;
-      frame = window.requestAnimationFrame(() => {
-        frame = 0;
-        placeTarget();
-      });
     };
 
     const detectHeldWallHit = (screenX: number, screenY: number, now: number) => {
@@ -1728,8 +1723,15 @@ export function PetWindow() {
 
     const reframe = () => {
       if (finished || !dragged.current || !geometry) return;
+      const firstMove = target === null;
       target = clampTarget(lastScreenX, lastScreenY);
-      schedulePlace();
+      // 起拖立即跟手，之后每个刷新周期只提交最新位置。
+      if (firstMove) return placeTarget();
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        placeTarget();
+      });
     };
     reframeDrag.current = reframe;
 
@@ -1776,8 +1778,22 @@ export function PetWindow() {
       }
       if (!geometry) return;
       detectHeldWallHit(lastScreenX, lastScreenY, now);
-      target = clampTarget(lastScreenX, lastScreenY);
-      schedulePlace();
+      reframe();
+    };
+
+    const land = async (allowFloorImpact: boolean, cancelled: boolean) => {
+      const current = () => revision === positionRevision.current && !pointerHeld.current;
+      // 极短的拖动可能先松手才收到屏幕信息，仍按最后一个拖动点落下。
+      if (!geometry && !cancelled) {
+        geometry = await geometryRead;
+        if (!current()) return;
+        target = clampTarget(lastScreenX, lastScreenY);
+      }
+      if (target) {
+        const shift = frameShift.current;
+        await petWindow.setPosition(new PhysicalPosition(Math.round(target.x + shift.x), Math.round(target.y + shift.y))).catch(() => {});
+      }
+      if (current()) finishDrag.current(allowFloorImpact);
     };
 
     const finish = (cancelled: boolean) => {
@@ -1814,7 +1830,6 @@ export function PetWindow() {
             setManualAction(false);
             showManualEntry(restingRef.current);
           }
-          const revision = positionRevision.current;
           if (gravityEnabled.current) {
             void dropToFloor(() => revision === positionRevision.current && !pointerHeld.current, false).catch(() => {});
           }
@@ -1896,11 +1911,7 @@ export function PetWindow() {
             if (blockedHit && !pendingWallHit && visitedAway[blockedHit.edge] && blockedHit.speed >= 420) {
               triggerCurrentImpact(blockedHit.edge, blockedHit.speed);
               triggerCharacterHitClip(blockedHit.edge, blockedHit.speed);
-              const revision = positionRevision.current;
-              const landing = petWindow.setPosition(new PhysicalPosition(Math.round(target.x + frameShift.current.x), Math.round(target.y + frameShift.current.y))).catch(() => {});
-              void landing.then(() => {
-                if (revision === positionRevision.current && !pointerHeld.current) finishDrag.current(false);
-              });
+              void land(false, cancelled);
               return;
             }
           }
@@ -1915,14 +1926,7 @@ export function PetWindow() {
         }
       }
 
-      const revision = positionRevision.current;
-      const hadWallHit = Boolean(pendingWallHit?.clip);
-      const landing = target && geometry
-        ? petWindow.setPosition(new PhysicalPosition(Math.round(target.x + frameShift.current.x), Math.round(target.y + frameShift.current.y))).catch(() => {})
-        : Promise.resolve();
-      void landing.then(() => {
-        if (revision === positionRevision.current && !pointerHeld.current) finishDrag.current(!hadWallHit);
-      });
+      void land(!pendingWallHit?.clip, cancelled);
     };
 
     const finishPress = (up: PointerEvent) => {
@@ -1940,7 +1944,7 @@ export function PetWindow() {
     window.addEventListener("pointercancel", cancelPress);
     element.addEventListener("lostpointercapture", loseCapture);
 
-    void readDragGeometry(petWindow, visibleBounds.current, groundOffset.current).then((result) => {
+    void geometryRead.then((result) => {
       if (finished) return;
       geometry = result;
       if (geometry) {
@@ -1956,8 +1960,7 @@ export function PetWindow() {
       if (dragged.current && geometry) {
         moved.x = geometry.position.x - dragShift.x;
         moved.y = geometry.position.y - dragShift.y;
-        target = clampTarget(lastScreenX, lastScreenY);
-        schedulePlace();
+        reframe();
       }
     }).catch(() => {});
   }
@@ -2036,13 +2039,18 @@ export function PetWindow() {
     let videoWasPlayed = false;
     let videoEnded = false;
     let lastVideoTime: number | null = null;
-    const needsNativeHitbox = /Windows/i.test(navigator.userAgent);
     const initialShape = displayedFrame
       ? mediaShapes.get(mediaShapeKey(displayedFrame.assetId, displayedFrame.entry ?? "", displayedFrame.walk))
       : null;
     let videoCommitted = Boolean(initialShape?.bounds);
 
-    const send = (bounds: { left: number; top: number; width: number; height: number }) => {
+    const clearBounds = () => {
+      visibleBounds.current = null;
+      lastHitbox = "";
+      if (needsNativeHitbox) void setPetHitbox(0, 0, 0, 0).catch(() => {});
+    };
+    const send = (bounds: MediaBounds) => {
+      if (!needsNativeHitbox) return;
       const key = [bounds.left, bounds.top, bounds.width, bounds.height].map(Math.round).join("/");
       if (key === lastHitbox) return;
       lastHitbox = key;
@@ -2084,19 +2092,8 @@ export function PetWindow() {
     };
 
     const report = () => {
-      if (!custom) {
-        visibleBounds.current = null;
-        lastHitbox = "";
-        void setPetHitbox(0, 0, 0, 0).catch(() => {});
-        return;
-      }
-      const media = root.querySelector<PetMediaElement>(".pet-current");
-      if (!media) {
-        visibleBounds.current = null;
-        lastHitbox = "";
-        void setPetHitbox(0, 0, 0, 0).catch(() => {});
-        return;
-      }
+      const media = custom ? root.querySelector<PetMediaElement>(".pet-current") : null;
+      if (!media) return clearBounds();
       // 取未施加临时弹射拉伸/碰撞压扁动画的媒体节点布局框，避免形变动画污染边界测量。
       const rect = media.getBoundingClientRect();
       // DOM coordinates are relative to the stable WebView, not the cropped
@@ -2108,12 +2105,7 @@ export function PetWindow() {
       const content = framed
         ? { left: box.left, top: box.top, width: box.width, height: box.height }
         : containedMediaBounds(box, naturalWidth, naturalHeight);
-      if (!content || !(content.width > 0) || !(content.height > 0)) {
-        visibleBounds.current = null;
-        lastHitbox = "";
-        void setPetHitbox(0, 0, 0, 0).catch(() => {});
-        return;
-      }
+      if (!content || !(content.width > 0) || !(content.height > 0)) return clearBounds();
       const scanned = scanAlpha(media, content);
       if (media instanceof HTMLVideoElement) {
         const currentTime = media.currentTime;
@@ -2206,11 +2198,11 @@ export function PetWindow() {
       window.clearInterval(scanTimer);
       window.removeEventListener("resize", schedule);
     };
-  }, [custom, displayed?.key, fittedKey, framed, visibleFlip]);
+  }, [custom, displayed?.key, fittedKey, framed, visibleFlip, needsNativeHitbox]);
 
   useEffect(() => () => {
-    void setPetHitbox(0, 0, 0, 0).catch(() => {});
-  }, []);
+    if (needsNativeHitbox) void setPetHitbox(0, 0, 0, 0).catch(() => {});
+  }, [needsNativeHitbox]);
 
   function onContextMenu(event: React.MouseEvent) {
     event.preventDefault();

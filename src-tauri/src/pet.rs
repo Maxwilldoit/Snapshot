@@ -663,6 +663,7 @@ fn pet_hitbox_region(
     (right > left && bottom > top).then_some((left, top, right - left, bottom - top))
 }
 
+#[cfg(target_os = "windows")]
 #[tauri::command]
 pub(crate) fn set_pet_hitbox(
     window: tauri::WebviewWindow,
@@ -671,22 +672,14 @@ pub(crate) fn set_pet_hitbox(
     width: f64,
     height: f64,
 ) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        let handle = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
-        let factor = window.scale_factor().map_err(|error| error.to_string())?;
-        let client = window.inner_size().map_err(|error| error.to_string())?;
-        match pet_hitbox_region(x, y, width, height, factor, client.width, client.height) {
-            Some((left, top, region_width, region_height)) => {
-                crate::os::set_window_region(handle, left, top, region_width, region_height)
-            }
-            None => crate::os::set_window_region(handle, 0, 0, 0, 0),
+    let handle = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+    let factor = window.scale_factor().map_err(|error| error.to_string())?;
+    let client = window.inner_size().map_err(|error| error.to_string())?;
+    match pet_hitbox_region(x, y, width, height, factor, client.width, client.height) {
+        Some((left, top, region_width, region_height)) => {
+            crate::os::set_window_region(handle, left, top, region_width, region_height)
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (window, x, y, width, height);
-        Ok(())
+        None => crate::os::set_window_region(handle, 0, 0, 0, 0),
     }
 }
 

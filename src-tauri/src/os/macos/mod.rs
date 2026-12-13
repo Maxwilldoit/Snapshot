@@ -34,7 +34,7 @@ pub(crate) use icon::{png_for_app_id as app_icon_for_id, stable_id_for_pid as ap
 pub(crate) use permissions::require_screen_capture_access;
 pub(crate) use recorder::{start_recording, Recording};
 pub(crate) use scroll::refresh_scroll_bounce;
-pub(crate) use window::{capture_window_image, list_windows, window_server_has_window};
+pub(crate) use window::{capture_window_image, list_windows, sample_windows, WindowSample};
 
 /// Dock 已经激活了应用。桌宠和贴图也算可见窗口，所以只看主窗口自身的状态。
 pub(crate) fn reopen_main_window(app: &tauri::AppHandle) {

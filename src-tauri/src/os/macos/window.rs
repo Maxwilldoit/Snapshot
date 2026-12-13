@@ -1,48 +1,156 @@
 //! 无感窗口截图：ScreenCaptureKit 经现有 Swift sidecar 采集，不激活或还原目标窗口。
 
 use super::recorder::recorder_program;
+use crate::tracker::{content_window_area_from_size, is_own_title, TrackedWindow};
 use core_foundation::{
     array::{CFArray, CFArrayRef},
-    base::TCFType,
+    base::{CFType, TCFType},
+    dictionary::{CFDictionary, CFDictionaryRef},
+    number::CFNumber,
+    string::CFString,
 };
 use image::{ImageFormat, RgbaImage};
-use objc2::rc::autoreleasepool;
-use objc2_app_kit::NSRunningApplication;
+use objc2_foundation::NSRect;
 use serde::Deserialize;
 use std::{
-    ffi::c_void,
     io::Read,
     process::{Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
-const K_CG_WINDOW_LIST_OPTION_INCLUDING_WINDOW: u32 = 1 << 3;
+const ON_SCREEN_ONLY: u32 = 1 << 0;
+const EXCLUDE_DESKTOP: u32 = 1 << 4;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> CFArrayRef;
+    fn CGWindowListCreateDescriptionFromArray(ids: CFArrayRef) -> CFArrayRef;
+    fn CGRectMakeWithDictionaryRepresentation(dict: CFDictionaryRef, rect: *mut NSRect) -> bool;
 }
 
-/// 进程仍在运行且指定 `CGWindowID` 仍存在于 WindowServer 中（微秒级进程内探测，不弹权限请求）。
-pub(crate) fn window_server_has_window(id: u32, pid: u32) -> bool {
+type WindowInfo = CFDictionary<CFString, CFType>;
+
+fn window_info(id: Option<u32>) -> Option<CFArray<WindowInfo>> {
+    let raw = if let Some(id) = id {
+        // IncludingWindow 只返回屏幕上的窗口。按编号查询才能区分最小化和关闭。
+        // SAFETY: CoreGraphics expects unboxed CGWindowIDs in pointer-sized slots.
+        let ids = CFArray::from_copyable(&[id as usize]);
+        unsafe { CGWindowListCreateDescriptionFromArray(ids.as_concrete_TypeRef()) }
+    } else {
+        unsafe { CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP, 0) }
+    };
+    // SAFETY: Both calls return a retained array of window dictionaries or null.
+    (!raw.is_null()).then(|| unsafe { TCFType::wrap_under_create_rule(raw) })
+}
+
+fn number(info: &WindowInfo, key: &'static str) -> Option<u32> {
+    let value = info.find(CFString::from_static_string(key))?;
+    value.downcast::<CFNumber>()?.to_i64()?.try_into().ok()
+}
+
+fn text(info: &WindowInfo, key: &'static str) -> Option<String> {
+    let value = info.find(CFString::from_static_string(key))?;
+    Some(value.downcast::<CFString>()?.to_string())
+}
+
+fn content_area(info: &WindowInfo) -> Option<u64> {
+    let bounds = info
+        .find(CFString::from_static_string("kCGWindowBounds"))?
+        .downcast::<CFDictionary>()?;
+    let mut rect = NSRect::default();
+    // SAFETY: bounds is a live CFDictionary and NSRect is CGRect on macOS.
+    if !unsafe { CGRectMakeWithDictionaryRepresentation(bounds.as_concrete_TypeRef(), &mut rect) } {
+        return None;
+    }
+    content_window_area_from_size(rect.size.width as u32, rect.size.height as u32)
+}
+
+pub(crate) enum WindowSample {
+    Focused(TrackedWindow),
+    PreviousVisible,
+    PreviousOffscreen(u32, u32),
+    PreviousClosed(u32),
+}
+
+/// xcap 在 macOS 每取一个字段都会重查整张窗口表。一次读取后只解析前台应用和已有目标。
+pub(crate) fn sample_windows(
+    frontmost: Option<u32>,
+    previous: Option<(u32, u32)>,
+) -> Option<WindowSample> {
+    let windows = window_info(None)?;
+    if let Some(sample) = visible_target(&windows, frontmost, previous) {
+        return Some(sample);
+    }
+    let (id, pid) = previous?;
+    Some(if window_server_has_window(id, pid)? {
+        WindowSample::PreviousOffscreen(id, pid)
+    } else {
+        WindowSample::PreviousClosed(id)
+    })
+}
+
+fn visible_target(
+    windows: &CFArray<WindowInfo>,
+    frontmost: Option<u32>,
+    previous: Option<(u32, u32)>,
+) -> Option<WindowSample> {
+    let mut focused = None;
+    let mut largest = 0;
+    let mut visible = false;
+    for info in windows.iter() {
+        let Some(pid) = number(&info, "kCGWindowOwnerPID") else {
+            continue;
+        };
+        if Some(pid) != frontmost && previous.is_none_or(|(_, owner)| owner != pid) {
+            continue;
+        }
+        let Some(id) = number(&info, "kCGWindowNumber") else {
+            continue;
+        };
+        let Some(area) = content_area(&info) else {
+            continue;
+        };
+        if !matches!(number(&info, "kCGWindowSharingState"), Some(1..)) {
+            continue;
+        }
+        let (Some(title), Some(app_name)) = (
+            text(&info, "kCGWindowName"),
+            text(&info, "kCGWindowOwnerName"),
+        ) else {
+            continue;
+        };
+        if app_name == "Window Server" && title == "StatusIndicator" {
+            continue;
+        }
+        visible |= previous == Some((id, pid));
+        if Some(pid) != frontmost || area < largest || is_own_title(&title) {
+            continue;
+        }
+        largest = area;
+        focused = Some(TrackedWindow {
+            id,
+            pid,
+            title,
+            app_name,
+        });
+    }
+    focused
+        .map(WindowSample::Focused)
+        .or_else(|| visible.then_some(WindowSample::PreviousVisible))
+}
+
+/// WindowServer 暂不可用时保留目标；编号被另一进程复用则视为已关闭。
+fn window_server_has_window(id: u32, pid: u32) -> Option<bool> {
     if id == 0 || pid == 0 {
-        return false;
+        return Some(false);
     }
-    let process_alive = autoreleasepool(|_| {
-        NSRunningApplication::runningApplicationWithProcessIdentifier(pid as i32)
-            .is_some_and(|app| !app.isTerminated())
-    });
-    if !process_alive {
-        return false;
-    }
-    // SAFETY: `CGWindowListCopyWindowInfo` obeys the Create/Copy ownership rule and returns null or +1 CFArrayRef.
-    let raw = unsafe { CGWindowListCopyWindowInfo(K_CG_WINDOW_LIST_OPTION_INCLUDING_WINDOW, id) };
-    if raw.is_null() {
-        return false;
-    }
-    let list: CFArray<*const c_void> = unsafe { TCFType::wrap_under_create_rule(raw) };
-    !list.is_empty()
+    let windows = window_info(Some(id))?;
+    Some(
+        windows
+            .iter()
+            .any(|info| number(&info, "kCGWindowOwnerPID") == Some(pid)),
+    )
 }
 
 const CAPTURE_TIMEOUT: &str = "无感窗口采集超时，请检查屏幕录制权限或先还原最小化窗口";
@@ -230,6 +338,64 @@ mod tests {
     use image::Rgba;
     use std::{io::Cursor, os::unix::process::ExitStatusExt, process::ExitStatus};
 
+    #[test]
+    fn one_window_list_selects_the_largest_shareable_content_and_finds_the_previous_target() {
+        let window = |id: i32, pid: i32, title: &str, side: i32, sharing: i32| {
+            let bounds = CFDictionary::from_CFType_pairs(&[
+                (CFString::new("X"), CFNumber::from(0)),
+                (CFString::new("Y"), CFNumber::from(0)),
+                (CFString::new("Width"), CFNumber::from(side)),
+                (CFString::new("Height"), CFNumber::from(side)),
+            ]);
+            WindowInfo::from_CFType_pairs(&[
+                (
+                    CFString::new("kCGWindowNumber"),
+                    CFNumber::from(id).as_CFType(),
+                ),
+                (
+                    CFString::new("kCGWindowOwnerPID"),
+                    CFNumber::from(pid).as_CFType(),
+                ),
+                (
+                    CFString::new("kCGWindowOwnerName"),
+                    CFString::new("Editor").as_CFType(),
+                ),
+                (
+                    CFString::new("kCGWindowName"),
+                    CFString::new(title).as_CFType(),
+                ),
+                (CFString::new("kCGWindowBounds"), bounds.as_CFType()),
+                (
+                    CFString::new("kCGWindowSharingState"),
+                    CFNumber::from(sharing).as_CFType(),
+                ),
+            ])
+        };
+        let windows = CFArray::from_CFTypes(&[
+            window(1, 10, "Other app", 900, 1),
+            window(2, 20, "文稿", 600, 1),
+            window(3, 20, "Tools", 300, 1),
+            window(4, 20, "Protected", 800, 0),
+            window(5, 20, "Quick Menu", 750, 1),
+            window(6, 30, "Menu", 24, 1),
+        ]);
+        let Some(WindowSample::Focused(focused)) =
+            visible_target(&windows, Some(20), Some((1, 10)))
+        else {
+            panic!("missing foreground window");
+        };
+        assert_eq!((focused.id, focused.pid), (2, 20));
+        assert_eq!(focused.app_name, "Editor");
+        assert_eq!(focused.title, "文稿");
+        assert!(matches!(
+            visible_target(&windows, Some(30), Some((2, 20))),
+            Some(WindowSample::PreviousVisible)
+        ));
+        assert!(visible_target(&windows, None, Some((2, 10))).is_none());
+        assert!(visible_target(&windows, None, Some((4, 20))).is_none());
+        assert!(visible_target(&windows, Some(30), None).is_none());
+    }
+
     fn output(image: RgbaImage, width: u32, height: u32) -> Output {
         let mut stdout = serde_json::to_vec(&serde_json::json!({
             "appName": "Code\n测试",
@@ -394,10 +560,13 @@ mod tests {
     }
 
     #[test]
-    fn window_server_probe_rejects_terminated_processes_and_missing_windows() {
-        assert!(!window_server_has_window(0, std::process::id()));
-        assert!(!window_server_has_window(1, 0));
-        assert!(!window_server_has_window(1, u32::MAX));
-        assert!(!window_server_has_window(u32::MAX, std::process::id()));
+    fn window_server_probe_rejects_missing_windows_or_mismatched_owners() {
+        assert_eq!(window_server_has_window(0, std::process::id()), Some(false));
+        assert_eq!(window_server_has_window(1, 0), Some(false));
+        assert_ne!(window_server_has_window(1, u32::MAX), Some(true));
+        assert_ne!(
+            window_server_has_window(u32::MAX, std::process::id()),
+            Some(true)
+        );
     }
 }
