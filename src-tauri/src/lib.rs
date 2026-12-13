@@ -391,6 +391,7 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             launchpad::preload(app.handle().clone());
             pet_catalog::preload(app.handle().clone());
+            overlay::preload(app.handle().clone());
             #[cfg(target_os = "windows")]
             os::start_pet_visibility(app.handle().clone());
 
@@ -542,10 +543,16 @@ pub fn run() {
                 }
             }
             if matches!(event, WindowEvent::Destroyed) {
-                if window.label().starts_with("region-") {
-                    overlay::discard(window.label());
+                if window.label() == overlay::REGION_LABEL {
+                    overlay::discard();
                 } else if window.label().starts_with("pin-") {
                     overlay::emit_status(window.app_handle(), Some(window.label()));
+                }
+            }
+            if window.label() == overlay::REGION_LABEL {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    overlay::close_picker(window.app_handle());
                 }
             }
             if matches!(window.label(), "main" | "pet-catalog") {
@@ -704,6 +711,8 @@ pub fn run() {
             launchpad::save_launchpad,
             #[cfg(not(target_os = "macos"))]
             launchpad::launch_app,
+            overlay::current_region,
+            overlay::cancel_region,
             overlay::finish_region,
             overlay::show_overlay,
             overlay::pin_snapshot,

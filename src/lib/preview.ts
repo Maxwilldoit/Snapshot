@@ -292,6 +292,7 @@ function update(patch: Partial<Settings>): Settings {
   return structuredClone(settings);
 }
 
+let regionUrl = "";
 async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
   // 入参形状由 backend.ts 那一侧的类型保证，这里只是假后端，不再重复校验
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -409,7 +410,26 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
     case "get_previous_app":
       return { id: null, pid: null, name: "上一个应用", title: "等待切换应用" };
     case "overlay_status": return { pinned: false, visible: false };
-    case "pin_snapshot": case "show_overlay": case "finish_region": return;
+    case "current_region": {
+      const record = snapshots[0];
+      if (!record) return null;
+      const { width, height } = record;
+      const image = new Image();
+      image.src = demoSnapshotImage(record);
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(image, 0, 0);
+      if (regionUrl) URL.revokeObjectURL(regionUrl);
+      regionUrl = URL.createObjectURL(new Blob([ctx.getImageData(0, 0, width, height).data]));
+      return { id: 1, width, height, text: true };
+    }
+    case "cancel_region": case "finish_region":
+      URL.revokeObjectURL(regionUrl);
+      return;
+    case "pin_snapshot": case "show_overlay": return;
     case "capture_window":
     case "run_action":
       return "预览模式下不会读取系统窗口";
@@ -563,7 +583,7 @@ export function installPreviewBackend() {
   internals.convertFileSrc = (path, protocol) => {
     const [kind, id] = path.split("/");
     if (protocol === "media") {
-      if (kind === "region" && snapshots.length) return demoSnapshotImage(snapshots[0]);
+      if (kind === "region") return regionUrl;
       if (kind === "snapshot" || kind === "thumb") {
         if (id.startsWith("snap-")) {
           const idx = Number.parseInt(id.slice(5), 10);

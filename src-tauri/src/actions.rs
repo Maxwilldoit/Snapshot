@@ -911,6 +911,7 @@ async fn perform_with_trace(
                     cursor_degraded,
                     capture_trace,
                 )
+                .map(|capture| capture.message)
             })
             .await
             .map_err(|error| error.to_string())?
@@ -940,6 +941,7 @@ async fn perform_with_trace(
                 None,
                 trace.cloned().unwrap_or_else(CaptureTrace::start),
             )
+            .map(|capture| capture.message)
         }
         _ => Err("未知快捷键动作".into()),
     }

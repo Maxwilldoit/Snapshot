@@ -297,7 +297,7 @@ export function auditRepository(rootDir = process.cwd()) {
   const capturePath = path.join(rootDir, "src-tauri", "src", "capture.rs");
   if (fs.existsSync(capturePath)) {
     const captureText = fs.readFileSync(capturePath, "utf8").split("#[cfg(test)]")[0];
-    const fnMatch = captureText.match(/pub\(crate\)\s+fn\s+finalize_capture\s*\(([\s\S]*?)\)\s*->\s*Result<String,\s*String>\s*\{([\s\S]*?)\n\}/);
+    const fnMatch = captureText.match(/pub\(crate\)\s+fn\s+finalize_capture\s*\(([\s\S]*?)\)\s*->\s*Result<Captured,\s*String>\s*\{([\s\S]*?)\n\}/);
     if (!fnMatch) {
       findings.push(`src-tauri/src/capture.rs: missing finalize_capture pipeline`);
     } else {
