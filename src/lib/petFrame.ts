@@ -14,10 +14,17 @@ export const PET_WINDOW_PAD = 2;
 
 export type PetRenderCanvas = { left: number; top: number; width: number; height: number };
 
+const renderCanvasCache = new WeakMap<PetLayout, Map<string, PetRenderCanvas>>();
+
 /** A stable WebKit backing surface, NOT the visible/native window. Cropping it
  * in AppKit avoids resizing the WebView and then waiting for a separate DOM
  * paint to undo that movement. Include both facings and click-squash overscan. */
 export function petRenderCanvas(side: number, layout: PetLayout | null): PetRenderCanvas {
+  const cacheKey = layout ? `${side}|${layout.frames.length}` : "";
+  if (layout) {
+    const existing = renderCanvasCache.get(layout)?.get(cacheKey);
+    if (existing) return existing;
+  }
   const pad = Math.ceil(side * .04);
   let left = -pad, top = -pad, right = side + pad, bottom = side + pad;
   for (const frame of layout?.frames ?? []) {
@@ -32,7 +39,16 @@ export function petRenderCanvas(side: number, layout: PetLayout | null): PetRend
       bottom = Math.max(bottom, Math.ceil(place.imageY + place.imageHeight + PET_WINDOW_PAD));
     }
   }
-  return { left, top, width: right - left, height: bottom - top };
+  const result = { left, top, width: right - left, height: bottom - top };
+  if (layout) {
+    let bySize = renderCanvasCache.get(layout);
+    if (!bySize) {
+      bySize = new Map();
+      renderCanvasCache.set(layout, bySize);
+    }
+    bySize.set(cacheKey, result);
+  }
+  return result;
 }
 
 export interface PetPlacement {

@@ -54,6 +54,183 @@ function loadVideoDataUrl(url: string): Promise<string> {
   return pending;
 }
 
+type PetVideoCompositor = {
+  draw: (colour: HTMLVideoElement, alpha: HTMLVideoElement, width: number, height: number) => void;
+  dispose: () => void;
+};
+
+const VERTEX_SHADER_SOURCE = `
+attribute vec2 a_pos;
+varying vec2 v_uv;
+void main() {
+  v_uv = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5);
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+}
+`;
+
+const FRAGMENT_SHADER_SOURCE = `
+precision mediump float;
+varying vec2 v_uv;
+uniform sampler2D u_colour;
+uniform sampler2D u_mask;
+void main() {
+  vec4 c = texture2D(u_colour, v_uv);
+  float a = texture2D(u_mask, v_uv).r;
+  gl_FragColor = vec4(c.rgb * a, a);
+}
+`;
+
+function compileShader(gl: WebGLRenderingContext, type: number, source: string): WebGLShader | null {
+  const shader = gl.createShader(type);
+  if (!shader) return null;
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    gl.deleteShader(shader);
+    return null;
+  }
+  return shader;
+}
+
+function createTexture(gl: WebGLRenderingContext, unit: number): WebGLTexture | null {
+  const texture = gl.createTexture();
+  if (!texture) return null;
+  gl.activeTexture(unit);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  return texture;
+}
+
+/**
+ * Composite colour + grayscale alpha directly on the GPU via WebGL so playing
+ * 30–60fps WebM companions during high-rate dragging/throwing never stalls the
+ * main thread on dual getImageData readbacks or megabyte pixel loops.
+ */
+function createWebGLCompositor(canvas: HTMLCanvasElement): PetVideoCompositor | null {
+  if (typeof WebGLRenderingContext === "undefined") return null;
+  let raw: RenderingContext | null = null;
+  try {
+    raw = canvas.getContext("webgl", {
+      alpha: true,
+      premultipliedAlpha: true,
+      preserveDrawingBuffer: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: "low-power",
+    });
+  } catch {
+    return null;
+  }
+  if (!(raw instanceof WebGLRenderingContext)) return null;
+  const gl = raw;
+
+  const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SOURCE);
+  const program = gl.createProgram();
+  if (!vs || !fs || !program) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    if (program) gl.deleteProgram(program);
+    return null;
+  }
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    return null;
+  }
+
+  const quad = gl.createBuffer();
+  const colourTex = createTexture(gl, gl.TEXTURE0);
+  const maskTex = createTexture(gl, gl.TEXTURE1);
+  if (!quad || !colourTex || !maskTex) {
+    if (quad) gl.deleteBuffer(quad);
+    if (colourTex) gl.deleteTexture(colourTex);
+    if (maskTex) gl.deleteTexture(maskTex);
+    gl.deleteProgram(program);
+    return null;
+  }
+
+  gl.useProgram(program);
+  gl.disable(gl.BLEND);
+  gl.disable(gl.DEPTH_TEST);
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const posLoc = gl.getAttribLocation(program, "a_pos");
+  gl.enableVertexAttribArray(posLoc);
+  gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform1i(gl.getUniformLocation(program, "u_colour"), 0);
+  gl.uniform1i(gl.getUniformLocation(program, "u_mask"), 1);
+
+  return {
+    draw(colour, alpha, width, height) {
+      if (gl.isContextLost()) return;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, colourTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, colour);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, maskTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, alpha);
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      gl.viewport(0, 0, width, height);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    },
+    dispose() {
+      if (!gl.isContextLost()) {
+        gl.deleteTexture(colourTex);
+        gl.deleteTexture(maskTex);
+        gl.deleteBuffer(quad);
+        gl.deleteProgram(program);
+        gl.getExtension("WEBGL_lose_context")?.loseContext();
+      }
+    },
+  };
+}
+
+function createCanvas2DCompositor(canvas: HTMLCanvasElement): PetVideoCompositor | null {
+  const buffer = document.createElement("canvas");
+  const mask = document.createElement("canvas");
+  const display = canvas.getContext("2d");
+  const context = buffer.getContext("2d", { willReadFrequently: true });
+  const maskContext = mask.getContext("2d", { willReadFrequently: true });
+  if (!display || !context || !maskContext) return null;
+  return {
+    draw(colour, alpha, width, height) {
+      if (buffer.width !== width || buffer.height !== height) {
+        buffer.width = mask.width = width;
+        buffer.height = mask.height = height;
+      }
+      context.clearRect(0, 0, width, height);
+      context.drawImage(colour, 0, 0, width, height);
+      maskContext.drawImage(alpha, 0, 0, width, height);
+      const pixels = context.getImageData(0, 0, width, height);
+      applyPetAlpha(pixels.data, maskContext.getImageData(0, 0, width, height).data);
+      // Never expose the cleared canvas or WebKit's opaque colour plane.
+      // All readback/compositing happens offscreen; publish only a complete
+      // RGBA frame, keeping the last good display if a decoder is between frames.
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      display.putImageData(pixels, 0, 0);
+    },
+    dispose() {
+      buffer.width = buffer.height = 0;
+      mask.width = mask.height = 0;
+    },
+  };
+}
+
 /** Keep the real video as the playback clock; only its pixels need a WebKit fallback. */
 export function MacPetVideo({
   src, alphaSrc, className, style, hidden, alt, playing = true, loop = true, onReady, onEnded, onError,
@@ -65,6 +242,7 @@ export function MacPetVideo({
   callbacks.current = { onReady, onEnded, onError };
   const playback = useRef({ hidden, playing, loop });
   playback.current = { hidden, playing, loop };
+  const nativeOnlyRef = useRef(false);
   const [opaque, setOpaque] = useState(false);
 
   useEffect(() => {
@@ -72,20 +250,24 @@ export function MacPetVideo({
     const alpha = alphaRef.current;
     const canvas = canvasRef.current;
     if (!colour || !alpha || !canvas) return;
-    const buffer = document.createElement("canvas");
-    const mask = document.createElement("canvas");
-    const display = canvas.getContext("2d");
-    const context = buffer.getContext("2d", { willReadFrequently: true });
-    const maskContext = mask.getContext("2d", { willReadFrequently: true });
-    if (!display || !context || !maskContext) { callbacks.current.onError?.(); return; }
+    const compositor = createWebGLCompositor(canvas) ?? createCanvas2DCompositor(canvas);
+    if (!compositor) { callbacks.current.onError?.(); return; }
     const unregister = registerPetAlpha(colour, canvas);
     let disposed = false;
     let nativeOnly = false;
+    nativeOnlyRef.current = false;
     let reported = false;
     let frame: number | null = null;
     let animation: number | null = null;
     let lastDraw = -Infinity;
+    let lastAlphaSeekAt = -Infinity;
 
+    const resetAlphaRate = () => {
+      const baseRate = colour.playbackRate || 1;
+      if (Math.abs((alpha.playbackRate || 1) - baseRate) > 0.005) {
+        alpha.playbackRate = baseRate;
+      }
+    };
     const ready = () => {
       if (reported || disposed) return;
       reported = true;
@@ -100,31 +282,49 @@ export function MacPetVideo({
       if (reported && (playback.current.hidden || !playback.current.playing)) return;
       if (nativeOnly) { ready(); return; }
       if (alpha.readyState < 2 || colour.seeking || alpha.seeking) return;
-      // Never combine a newly sought colour frame with the old opacity frame.
-      if (Math.abs(colour.currentTime - alpha.currentTime) > 0.08) {
-        alpha.currentTime = colour.currentTime;
-        return;
+      const drift = colour.currentTime - alpha.currentTime;
+      const absDrift = Math.abs(drift);
+      if (colour.paused) {
+        // Never combine a newly sought paused colour frame with an old opacity frame.
+        if (absDrift > 0.08) {
+          resetAlphaRate();
+          alpha.currentTime = colour.currentTime;
+          return;
+        }
+      } else {
+        // Remuxed alpha WebMs omit Cues; mid-stream hard seeks stall decoding and
+        // cause colour to outrun alpha again in a seek-chase loop. Catch up smoothly
+        // via playbackRate during active playback, and only hard-seek on loop wrap
+        // to t≈0 (Cluster 0 keyframe) or large discontinuities with a cooldown.
+        const wrappedToStart = colour.currentTime < 0.25 && alpha.currentTime > colour.currentTime + 0.35;
+        if (wrappedToStart) {
+          resetAlphaRate();
+          lastAlphaSeekAt = performance.now();
+          alpha.currentTime = colour.currentTime;
+          return;
+        }
+        if (absDrift > 0.45) {
+          const now = performance.now();
+          if (now - lastAlphaSeekAt >= 350) {
+            resetAlphaRate();
+            lastAlphaSeekAt = now;
+            alpha.currentTime = colour.currentTime;
+            return;
+          }
+        } else if (absDrift > 0.025) {
+          const baseRate = colour.playbackRate || 1;
+          const nextRate = Math.min(1.25, Math.max(0.75, baseRate + drift * 1.2));
+          if (Math.abs((alpha.playbackRate || 1) - nextRate) > 0.01) {
+            alpha.playbackRate = nextRate;
+          }
+        } else {
+          resetAlphaRate();
+        }
       }
       const { videoWidth: width, videoHeight: height } = colour;
       if (!(width > 0 && height > 0) || width !== alpha.videoWidth || height !== alpha.videoHeight) return;
-      if (buffer.width !== width || buffer.height !== height) {
-        buffer.width = mask.width = width;
-        buffer.height = mask.height = height;
-      }
       try {
-        context.clearRect(0, 0, width, height);
-        context.drawImage(colour, 0, 0, width, height);
-        maskContext.drawImage(alpha, 0, 0, width, height);
-        const pixels = context.getImageData(0, 0, width, height);
-        applyPetAlpha(pixels.data, maskContext.getImageData(0, 0, width, height).data);
-        // Never expose the cleared canvas or WebKit's opaque colour plane.
-        // All readback/compositing happens offscreen; publish only a complete
-        // RGBA frame, keeping the last good display if a decoder is between frames.
-        if (canvas.width !== width || canvas.height !== height) {
-          canvas.width = width;
-          canvas.height = height;
-        }
-        display.putImageData(pixels, 0, 0);
+        compositor.draw(colour, alpha, width, height);
         ready();
       } catch (error) {
         if (!(error instanceof DOMException && error.name === "InvalidStateError")) fail(error);
@@ -142,33 +342,43 @@ export function MacPetVideo({
         });
       }
     };
-    const sync = () => {
+    const sync = (forceSeek = false) => {
       if (disposed) return;
       if (nativeOnly) { draw(); return; }
-      if (alpha.readyState >= 1 && Math.abs(colour.currentTime - alpha.currentTime) > 0.02) {
+      const absDrift = Math.abs(colour.currentTime - alpha.currentTime);
+      if (alpha.readyState >= 1 && (forceSeek ? absDrift > 0.02 : (colour.paused && absDrift > 0.02) || absDrift > 0.45)) {
+        resetAlphaRate();
+        lastAlphaSeekAt = performance.now();
         alpha.currentTime = colour.currentTime;
       }
-      if (colour.paused) alpha.pause();
-      else if (alpha.paused) void alpha.play().catch(fail);
+      if (colour.paused) {
+        resetAlphaRate();
+        alpha.pause();
+      } else if (alpha.paused) {
+        void alpha.play().catch(fail);
+      }
       draw();
       schedule();
     };
+    const syncPlayback = () => sync(false);
+    const syncSeek = () => sync(true);
     const nativeFallback = () => {
       // A regular, opaque WebM legitimately has no BlockAdditional plane.
       nativeOnly = true;
+      nativeOnlyRef.current = true;
       unregister();
       alpha.pause();
       setOpaque(true);
       if (colour.readyState >= 2) ready();
     };
     const loaded = () => {
-      sync();
+      syncPlayback();
       if (!playback.current.hidden && playback.current.playing && colour.paused) void colour.play().catch(fail);
     };
     const listeners: Array<[EventTarget, string, () => void]> = [
-      [colour, "loadeddata", loaded], [alpha, "loadeddata", sync],
-      [colour, "play", sync], [colour, "pause", sync],
-      [colour, "seeking", sync], [colour, "seeked", sync], [alpha, "seeked", draw],
+      [colour, "loadeddata", loaded], [alpha, "loadeddata", syncPlayback],
+      [colour, "play", syncPlayback], [colour, "pause", syncPlayback],
+      [colour, "seeking", syncSeek], [colour, "seeked", syncSeek], [alpha, "seeked", draw],
       [alpha, "error", nativeFallback], [colour, "error", fail],
     ];
     for (const [target, event, listener] of listeners) target.addEventListener(event, listener);
@@ -183,6 +393,7 @@ export function MacPetVideo({
     return () => {
       disposed = true;
       unregister();
+      compositor.dispose();
       for (const [target, event, listener] of listeners) target.removeEventListener(event, listener);
       if (frame !== null) colour.cancelVideoFrameCallback(frame);
       if (animation !== null) cancelAnimationFrame(animation);
@@ -197,12 +408,20 @@ export function MacPetVideo({
 
   useEffect(() => {
     const video = colourRef.current;
+    const alpha = alphaRef.current;
     if (!video) return;
     let cancelled = false;
-    if (hidden || !playing) { if (!video.paused) video.pause(); }
-    else if (video.getAttribute("src") && (loop || !video.ended)) void video.play().catch((error) => {
-      if (!cancelled && !interrupted(error)) callbacks.current.onError?.();
-    });
+    if (hidden || !playing) {
+      if (!video.paused) video.pause();
+      if (alpha && !alpha.paused) alpha.pause();
+    } else if (video.getAttribute("src") && (loop || !video.ended)) {
+      void video.play().catch((error) => {
+        if (!cancelled && !interrupted(error)) callbacks.current.onError?.();
+      });
+      if (!nativeOnlyRef.current && alpha && alpha.getAttribute("src") && (loop || !alpha.ended)) {
+        void alpha.play().catch(() => {});
+      }
+    }
     return () => { cancelled = true; };
   }, [hidden, playing, loop]);
 
