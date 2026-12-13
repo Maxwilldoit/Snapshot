@@ -1,19 +1,19 @@
 <p align="center">
-  <img src="src-tauri/icons/128x128@2x.png" alt="Snapshot" width="112" />
+  <img src="src-tauri/icons/128x128@2x.png" alt="Snapshot" width="108" />
 </p>
 
 <h1 align="center">Snapshot</h1>
 
 <p align="center">
   Cross-platform desktop screenshot, window recording, and visual workspace for Windows, macOS, and Linux.<br />
-  Every capture copies straight to your clipboard and archives locally — with instant secret redaction, click-through desktop pins, offline OCR search, clipboard history, and a reusable Prompt Library.
+  Every capture copies straight to your clipboard and archives locally — with ten-second secret redaction, click-through reference pins, offline in-image text search, clipboard history, and a reusable Prompt Library.
 </p>
 
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#built-for-real-workflows">Workflows</a> ·
   <a href="#interaction-cheat-sheet">Cheat Sheet</a> ·
-  <a href="#desktop-companion--custom-packs">Companion</a> ·
+  <a href="#desktop-companion">Companion</a> ·
   <a href="#platform-support">Platform Support</a> ·
   <a href="#building-from-source">Build</a>
 </p>
@@ -21,44 +21,37 @@
 <p align="center"><a href="README.zh-CN.md">简体中文</a> · English</p>
 
 <p align="center">
-  <a href="https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml"><img src="https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml/badge.svg" alt="CI Check" /></a>
-  <a href="https://github.com/Maxwilldoit/Snapshot/releases"><img src="https://img.shields.io/github/v/release/Maxwilldoit/Snapshot?label=release&logo=github" alt="Latest Release" /></a>
+  <a href="https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml"><img src="https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml/badge.svg?branch=main" alt="CI Check" /></a>
+  <a href="https://github.com/Maxwilldoit/Snapshot/releases"><img src="https://img.shields.io/github/v/release/Maxwilldoit/Snapshot?include_prereleases&label=release&logo=github" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-007aff" alt="Windows | macOS | Linux" />
   <img src="https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust-dea584?logo=rust" alt="Tauri 2 + Rust" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-2ea44f" alt="GPL-3.0-or-later" /></a>
 </p>
 
-<table>
-  <tr>
-    <th align="center" width="50%">Light Appearance</th>
-    <th align="center" width="50%">Dark Appearance</th>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/en/history.png" alt="Snapshot History timeline in light appearance" />
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/en/history-dark.png" alt="Snapshot History timeline in dark appearance" />
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/history-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/en/history.png" />
+    <img src="docs/screenshots/en/history.png" alt="Snapshot History timeline grouping screenshots and window recordings by day" width="920" />
+  </picture>
+</p>
 
 <p align="center">
-  <sub>Follows your system language and light/dark appearance automatically. All screenshots, recordings, thumbnails, and OCR indices live on local disk — zero cloud uploads.</sub>
+  <sub>Adapts automatically to your system language and light/dark appearance (switches live with GitHub's theme above). All screenshots, recordings, thumbnails, and OCR indices stay on local disk — zero cloud uploads.</sub>
 </p>
 
 ---
 
 ## Why Snapshot
 
-Built-in OS screenshot utilities usually force a tradeoff: **copy-only captures vanish** the moment you copy a terminal command, while **save-to-desktop captures bury your workspace** in unnamed `Screenshot-*.png` files you can never dig up when writing a postmortem or PR.
+Built-in OS screenshot tools usually force an awkward tradeoff: **clipboard-only captures vanish** the moment you copy a terminal command, while **save-to-desktop captures clutter your workspace** with unnamed `Screenshot-*.png` files you can never find when writing a bug report or postmortem.
 
-**Snapshot** turns everyday visual work into a single friction-free local loop:
+**Snapshot** connects everyday visual work into one fast local loop:
 
 - **Copied and archived in one shot**: Every window, region, or full-screen capture **immediately copies to the clipboard and commits atomically to local History** — no "Save As" interruption.
-- **Ten-second secret redaction before sharing**: Pixelate `Bearer` tokens with Mosaic, highlight failing payloads, and circle root causes; saving automatically moves the unredacted original to Trash and invalidates stale OCR tokens.
-- **Reference without `Cmd/Alt + Tab` thrashing**: Pin metrics, checklists, or design specs above your IDE and press `L` for translucent click-through so mouse clicks land directly on the editor underneath.
-- **Find past shots, commands, and prompts instantly**: Optional offline OCR lets you search text inside screenshots locally, while deduplicated Clipboard History and a dedicated Prompt Library keep daily commands and review templates one shortcut away.
+- **Ten-second secret redaction before sharing**: Pixelate `Bearer` tokens with Mosaic, highlight failing payloads, and circle root causes; saving moves the unredacted original to Trash and clears stale OCR tokens automatically.
+- **Side-by-side reference without `Cmd/Alt + Tab` thrashing**: Pin metrics, checklists, or UI specs above your IDE and press `L` for translucent click-through so pointer clicks pass straight to the editor underneath.
+- **Find past shots, commands, and prompts in seconds**: Offline local OCR searches text inside your screenshots, while deduplicated Clipboard History and a dedicated Prompt Library keep daily commands and templates one shortcut away.
 
 ---
 
@@ -66,56 +59,60 @@ Built-in OS screenshot utilities usually force a tradeoff: **copy-only captures 
 
 ### 1. Right at Your Cursor: Quick Menu & Click-Through Reference Pins
 
-Comparing latency charts, release checklists, or UI tokens against live code shouldn't require constant window switching. Right-click the desktop companion (or press `⌥Space` / `Alt+Space`) to open the compact Quick Menu right where you are working. Pin any screenshot to the desktop, scroll to zoom smoothly across mixed-DPI monitors, hold `Option/Alt + Scroll` to adjust opacity, and press `L` to lock it into a **translucent click-through overlay**.
+Comparing latency dashboards, release checklists, or design tokens against live code shouldn't require constant window switching. Right-click the desktop companion (or press `⌥Space` / `Alt+Space`) to open the compact Quick Menu right where you work. Pin any screenshot to the desktop, scroll to zoom smoothly across mixed-DPI displays, hold `Option/Alt + Scroll` to tune opacity, and press `L` to lock it into a **translucent click-through overlay**:
 
 <p align="center">
-  <img src="docs/screenshots/en/desktop-workflow.png" alt="Desktop workflow showing click-through reference pin, companion, and Quick Menu" width="960" />
+  <img src="docs/screenshots/en/desktop-workflow.png" alt="Desktop workflow showing a translucent click-through latency pin over an IDE alongside the Quick Menu and companion" width="920" />
 </p>
 
-- **Branch straight from region selection**: While dragging or fine-tuning a region, press `P` to pin immediately, `M` to jump into markup, or `T` to recognize text into the clipboard on supported devices (while still archiving the original image in History).
-- **1:1 physical pixel reset & instant unlock**: Double-click a pin (or press `1` / `0`) for exact physical pixels; unlock click-through pins anytime via **Unlock Pinned Images** in the Quick Menu or system tray.
+- **Branch straight from region capture**: While dragging or fine-tuning a region, press `P` to pin immediately, `M` to jump into markup, or `T` to copy recognized text to the clipboard on supported systems (while still archiving the original shot in History).
+- **1:1 physical pixel reset & one-click unlock**: Double-click any pin (or press `1` / `0`) for exact physical pixels; unlock click-through pins anytime via **Unlock Pinned Images** in the Quick Menu or system tray.
 
 ---
 
-### 2. Redact Secrets & Highlight Repro Details Before Pasting
+### 2. Redact Secrets & Spotlight Root Causes Before Pasting
 
-Before dropping an API trace, webhook failure, or internal dashboard shot into a GitHub Issue or team chat, open **Mark Up** to strip credentials and spotlight what matters:
+Before dropping an API failure trace, webhook payload, or internal dashboard shot into a GitHub Issue or team chat, open **Mark Up** to strip credentials and highlight what matters:
 
 <p align="center">
-  <img src="docs/screenshots/en/annotate.png" alt="Annotate window redacting a Bearer token with Mosaic, highlighting a 502 timeout error, and circling retry_policy" width="960" />
+  <img src="docs/screenshots/en/annotate.png" alt="Mark Up window pixelating a Bearer token with Mosaic, highlighting an upstream_connect_timeout line, and circling retry_policy" width="900" />
 </p>
 
 - **Five focused tools**: Select (`V` / `1`), Pen (`P` / `2`), Highlighter (`H` / `3`), Mosaic (`M` / `4`), and non-destructive Crop (`C` / `5`, operating in original image coordinates so you can undo or re-crop without losing pixels).
-- **Leak-safe save lifecycle**: Press `Cmd/Ctrl + C` to copy and keep editing, or `Cmd/Ctrl + Enter` to save and copy. Saving edits **moves the unredacted original to Trash, clears its old OCR index entry, and closes open desktop pins of the original**, while preserving favorite and pin-to-top status on the redacted image.
+- **Leak-safe save lifecycle**: Press `Cmd/Ctrl + C` to copy and keep editing, `Cmd/Ctrl + S` to save, or `Cmd/Ctrl + Enter` to save and copy. Saving edits **moves the unredacted original to Trash, invalidates its old OCR index entry, and dismisses open desktop pins of the original**, while preserving favorite and pin-to-top flags on the redacted image.
 
 ---
 
-### 3. Single-Window MP4 Recording & Offline In-Image Text Search
+### 3. Find Past Screenshots by In-Image Text & Record Single Windows to MP4
 
-Record a clean bug reproduction or terminal verification run from a **single target window** to MP4 — without exposing unrelated desktop notifications — and browse recordings alongside screenshots in one day-grouped justified timeline:
+Need a screenshot from yesterday where you only remember `"connect_timeout"` inside the JSON error body? Enable **Search text in screenshots** (off by default) to index existing and new captures 100% locally via **Apple Vision** on macOS or **Tesseract** on Windows and Linux — then type any word inside the image and hover to inspect a lossless preview:
+
+<p align="center">
+  <img src="docs/screenshots/en/ocr-search.png" alt="History search matching connect_timeout inside a 502 error screenshot via offline OCR with lossless hover preview" width="900" />
+</p>
+
+- **On-demand or indexed local OCR**: Right-click any screenshot for **Copy Text from Image** without turning on background indexing; disabling **Search text in screenshots** purges the local text index immediately.
+- **Scoped single-window MP4 recording**: Record a bug reproduction or terminal check from one target window — without exposing unrelated desktop notifications — with optional system audio and microphone capture. Recordings save to `Downloads/Snapshot/Recordings` by default (or `<custom screenshot folder>/Recordings`, with an explicit recording folder taking precedence).
+- **Composable History filters & ten global shortcuts**: Stack filters by media type, source app, favorites, pinned items, or largest files; bind every everyday action with conflict detection and one-click tray pause:
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/en/capture.png" alt="Capture and Recording settings with formats, offline OCR search toggle, and audio switches" /><br />
-      <sub><b>Capture &amp; Recording</b> — PNG / JPEG / WebP, local OCR indexing, system audio &amp; microphone</sub>
+      <img src="docs/screenshots/en/capture.png" alt="Capture and Recording settings showing image formats, offline OCR search toggle, shutter sound, and audio recording switches" /><br />
+      <sub><b>Capture &amp; Recording</b> — PNG / JPEG / WebP, local OCR indexing, shutter sound &amp; audio</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/en/shortcuts.png" alt="Global shortcuts settings showing all ten workflow bindings" /><br />
-      <sub><b>Global Shortcuts</b> — bind capture, markup, pins &amp; prompts with conflict detection and tray pause</sub>
+      <sub><b>Global Shortcuts</b> — capture, record, markup, pins &amp; prompts with conflict detection</sub>
     </td>
   </tr>
 </table>
-
-- **Scoped window recording**: Optionally capture system audio and microphone input. Recordings save to `Downloads/Snapshot/Recordings` by default (or `<custom screenshot folder>/Recordings`, with an explicit recording folder taking precedence) and auto-suffix name collisions.
-- **100% local OCR & search**: Right-click any image for **Copy Text from Image**, or enable **Search text in screenshots** (off by default) to index existing and new captures locally via **Apple Vision** on macOS or **Tesseract** on Windows and Linux. Turning it off clears the local text index immediately.
-- **Composable History filters & storage controls**: Stack filters by media type, source app, favorites, pinned items, or file size without reopening the menu, inspect storage usage across thumbnails / OCR / Trash, and clear cached thumbnails in one click.
 
 ---
 
 ### 4. Reuse Commands & Engineering Prompts Without Clipboard Clutter
 
-Keep recurring shell commands, diagnostic SQL queries, and battle-tested AI prompts at your fingertips without flooding your clipboard with duplicate captures:
+Keep recurring shell commands, copied charts, diagnostic SQL queries, and battle-tested AI prompts at your fingertips without flooding your clipboard with duplicate captures:
 
 <table>
   <tr>
@@ -124,14 +121,14 @@ Keep recurring shell commands, diagnostic SQL queries, and battle-tested AI prom
       <sub><b>Clipboard History</b> — honors password-manager privacy markers and skips duplicate Snapshot captures</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/en/prompts.png" alt="Prompt Library storing reusable Code Review, Stack Trace Triage, and PR Summary templates" /><br />
-      <sub><b>Prompt Library &amp; Rewriter</b> — one-click reusable templates (<code>⇧⌘P</code> / <code>Ctrl+Shift+P</code>) plus OpenAI-compatible draft rewriting</sub>
+      <img src="docs/screenshots/en/prompts.png" alt="Prompt Library storing reusable Code Review, Stack Trace Triage, and Pull Request Summary templates" /><br />
+      <sub><b>Prompt Library &amp; Rewriter</b> — reusable templates (<code>⇧⌘P</code> / <code>Ctrl+Shift+P</code>) plus OpenAI-compatible draft rewriting</sub>
     </td>
   </tr>
 </table>
 
-- **Signal-only clipboard**: Captures text and external images across Windows, macOS, and Linux X11/XWayland (`xclip`), while automatically skipping screenshots already archived by Snapshot.
-- **Credential-store API key safety**: Connect any OpenAI-compatible endpoint (or local key-free services such as Ollama) to rewrite rough drafts into structured instructions. API keys live strictly in your OS credential store (macOS Keychain / Windows Credential Manager / Linux Secret Service) and require explicit re-entry or clearing when changing base URLs.
+- **Signal-only clipboard**: Tracks text and external images across Windows, macOS, and Linux X11/XWayland (`xclip`), while automatically skipping screenshots already archived by Snapshot.
+- **OS-credential-store API key safety**: Connect any OpenAI-compatible endpoint (or local key-free services like Ollama) to turn rough notes into structured instructions. API keys are stored strictly in your OS credential store (macOS Keychain / Windows Credential Manager / Linux Secret Service) and require explicit re-entry or clearing whenever the base URL changes.
 
 ---
 
@@ -140,18 +137,18 @@ Keep recurring shell commands, diagnostic SQL queries, and battle-tested AI prom
 | Context | Keys & Gestures |
 |---|---|
 | **Region Capture & Fine-Tuning** | Hold `Space` while dragging to pan the selection; hold `Shift` on release to fine-tune (arrow keys move end point, `Option/Alt + Arrows` move start point, add `Shift` for 10 px steps); press `P` to pin, `M` to mark up, or `T` to copy text; `Enter` confirms, `Esc` cancels |
-| **History Timeline** | Hover or focus an item: `F` toggles favorite, `Cmd/Ctrl + C` copies a screenshot, `P` pins to desktop, `Delete` / `Backspace` reviews move to Trash; inside filter menus, `←` / `Backspace` steps back |
+| **History Timeline** | Hover or focus an item: `F` toggles favorite, `Cmd/Ctrl + C` copies a screenshot, `P` pins to desktop, `Delete` / `Backspace` moves to Trash; inside filter menus, `←` / `Backspace` steps back |
 | **Mark Up Window** | `1`–`5` or `V` / `P` / `H` / `M` / `C` switches tools; `Cmd/Ctrl + Z` undoes; `Cmd/Ctrl + C` copies and keeps editing, `Cmd/Ctrl + S` saves, `Cmd/Ctrl + Enter` saves and copies |
 | **Desktop Pins** | Drag to move, scroll to zoom, `Option/Alt + Scroll` adjusts opacity, double-click or `1` / `0` resets to 1:1 physical pixels, `L` toggles click-through lock, `Esc` closes, right-click opens pin actions |
 
 ---
 
-## Desktop Companion & Custom Packs
+## Desktop Companion
 
-Out of the box, the desktop companion quietly mirrors your **active application icon**, serving as a zero-distraction right-click anchor for the Quick Menu (and double-click App Launchpad on Windows and Linux). When you want character animations on your desktop, install packs in one click from the built-in [Pets catalog](https://github.com/Maxwilldoit/Pets/blob/main/catalog/README.md) or drag any GIF, transparent VP9 WebM, or ZIP archive straight onto the window:
+Out of the box, the desktop companion quietly mirrors your **active application icon**, acting as a zero-distraction right-click anchor for the Quick Menu (and double-click App Launchpad on Windows and Linux). When you want character animations on your desktop, install packs in one click from the built-in [Pets catalog](https://github.com/Maxwilldoit/Pets/blob/main/catalog/README.md) or drag any GIF, transparent VP9 WebM, or ZIP archive onto the window:
 
 <p align="center">
-  <img src="docs/screenshots/en/companion.png" alt="Companion settings showing animation list, global size, per-pack baseline scale, wander, and gravity" width="960" />
+  <img src="docs/screenshots/en/companion.png" alt="Companion page showing Makima preview stage, global size and per-pack base size sliders, desktop toggles, and animation list" width="900" />
 </p>
 
 - **Bring your own animations**: One GIF or WebM per action (`idle` sets the default pose; `walk`, `run`, or `move` with `left`/`right` sets directional walking and auto-mirrors single-sided sprites). Solid edge backgrounds on imported GIFs are stripped automatically while preserving interior colors; visible bounds are measured on import so transparent margins never shrink your sprite, and multi-canvas packs can share a foot anchor via `pet.json` (up to 50 MB per file / 100 MB per ZIP — see the [Pets authoring guide](https://github.com/Maxwilldoit/Pets/blob/main/catalog/README.md#给素材作者按事件设计动作)).
