@@ -176,33 +176,61 @@ pub(crate) fn forget(state: &AppState, dir: &Path, id: &str) {
     }
 }
 
-fn text_matches_query(text: &str, query: &str) -> bool {
-    let mut parts = query.split_whitespace();
-    let Some(first) = parts.next() else {
-        return false;
-    };
-    text.contains(first) && parts.all(|part| text.contains(part))
+// Return IDs only. Short queries also have per-term matches for searches
+// spanning OCR, app name and date. Longer queries keep the all-terms rule.
+fn search_index(words: &HashMap<String, String>, query: &str) -> HashMap<String, Vec<String>> {
+    let query = query.trim();
+    if query.is_empty() {
+        return HashMap::new();
+    }
+    let mut terms: Vec<_> = query.split_whitespace().collect();
+    terms.sort_unstable();
+    terms.dedup();
+    let mut full = Vec::new();
+    let mut matches = HashMap::new();
+    if terms.len() > 8 {
+        for (id, text) in words {
+            if terms.iter().all(|term| text.contains(term)) {
+                full.push(id.clone());
+            }
+        }
+    } else {
+        let mut groups: Vec<_> = terms
+            .iter()
+            .map(|term| (memchr::memmem::Finder::new(term.as_bytes()), Vec::new()))
+            .collect();
+        let include_terms = terms.len() > 1;
+        for (id, text) in words {
+            let mut all = true;
+            for (finder, ids) in &mut groups {
+                if finder.find(text.as_bytes()).is_none() {
+                    all = false;
+                } else if include_terms {
+                    ids.push(id.clone());
+                }
+            }
+            if all {
+                full.push(id.clone());
+            }
+        }
+        if include_terms {
+            for (term, (_, ids)) in terms.into_iter().zip(groups) {
+                matches.insert(term.to_owned(), ids);
+            }
+        }
+    }
+    matches.insert(query.to_owned(), full);
+    matches
 }
 
 #[tauri::command]
 pub(crate) async fn search_image_text(
     app: AppHandle,
     query: String,
-) -> Result<Vec<String>, String> {
+) -> Result<HashMap<String, Vec<String>>, String> {
     on_worker(app, move |_, state| {
-        let query = query.trim().to_lowercase();
-        if query.is_empty() {
-            return Ok(Vec::new());
-        }
-        let matches = state
-            .text_index
-            .lock()
-            .words
-            .iter()
-            .filter(|(_, text)| text_matches_query(text, &query))
-            .map(|(id, _)| id.clone())
-            .collect();
-        Ok(matches)
+        let query = query.to_lowercase();
+        Ok(search_index(&state.text_index.lock().words, &query))
     })
     .await
 }
@@ -249,12 +277,33 @@ mod tests {
 
     #[test]
     fn multiline_ocr_text_matches_whitespace_separated_tokens() {
-        let indexed = "报错原因\nconnection refused\nport 5432";
-        assert!(text_matches_query(indexed, "connection refused"));
-        assert!(text_matches_query(indexed, "报错 refused"));
-        assert!(text_matches_query(indexed, "5432   报错"));
-        assert!(!text_matches_query(indexed, "报错 timeout"));
-        assert!(!text_matches_query(indexed, ""));
-        assert!(!text_matches_query(indexed, "   "));
+        let words = HashMap::from([
+            (
+                "a".to_owned(),
+                "报错原因\nconnection refused\nport 5432".to_owned(),
+            ),
+            ("b".to_owned(), "connection established".to_owned()),
+        ]);
+        let found = search_index(&words, "connection refused");
+        assert_eq!(found["connection refused"], ["a"]);
+        assert_eq!(found["refused"], ["a"]);
+        assert_eq!(found["connection"].len(), 2);
+        assert_eq!(search_index(&words, "报错 refused")["报错 refused"], ["a"]);
+        assert_eq!(search_index(&words, "5432   报错")["5432   报错"], ["a"]);
+        assert!(search_index(&words, "报错 timeout")["报错 timeout"].is_empty());
+        assert!(search_index(&words, "   ").is_empty());
+    }
+
+    #[test]
+    fn overlapping_terms_match_once_and_long_queries_bound_the_response() {
+        let words = HashMap::from([("a".to_owned(), "abcdefghi".to_owned())]);
+        let repeated = search_index(&words, "ab bc ab");
+        assert_eq!(repeated.len(), 3);
+        assert_eq!(repeated["ab"], ["a"]);
+        assert_eq!(repeated["ab bc ab"], ["a"]);
+        let long = "a b c d e f g h i";
+        let matches = search_index(&words, long);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[long], ["a"]);
     }
 }

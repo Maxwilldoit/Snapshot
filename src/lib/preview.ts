@@ -419,9 +419,19 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       return;
     }
     case "copy_image_text": return;
-    case "search_image_text": return snapshots.filter((item) =>
-      (item.appName + " " + item.width + " × " + item.height).toLowerCase().includes(String(args.query).toLowerCase())
-    ).map((item) => item.id);
+    case "search_image_text": {
+      const query = String(args.query).trim().toLowerCase();
+      if (!query) return {};
+      const terms = [...new Set(query.split(/\s+/))];
+      const keys = terms.length > 1 && terms.length <= 8 ? [query, ...terms] : [query];
+      return Object.fromEntries(keys.map((key) => {
+        const parts = key.split(/\s+/);
+        return [key, snapshots.filter((item) => {
+          const text = (item.appName + " " + item.width + " × " + item.height).toLowerCase();
+          return parts.every((part) => text.includes(part));
+        }).map((item) => item.id)];
+      }));
+    }
     case "history_storage": return {trash:trashEntries.reduce((sum, item) => sum + item.record.sizeBytes, 0), thumbnails: 0, ocr: 0};
     case "clear_thumbnails": return;
     case "list_snapshots":

@@ -27,6 +27,8 @@ dirs = "7"
 gif = "0.14"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "tiff"] }
 keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service"] }
+# Reuse the substring finder already used by regex for each OCR search term.
+memchr = "2"
 parking_lot = "0.13"
 # media:// 协议的路径解码；依赖树里本来就有（url 用它），不新增 crate
 percent-encoding = "2"
