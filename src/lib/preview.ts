@@ -266,7 +266,7 @@ let clipboardHistory = demo
     ]
   : [];
 
-const idleRecording = { active: false, target: null, startedAt: null };
+const idleRecording = { phase: "idle", target: null, startedAt: null };
 const defaultSnapshotDir = () => (demo ? "D:\\Dropbox\\工作\\2026\\截图归档\\应用快照\\原始文件" : "~/Pictures/Snapshot");
 const defaultRecordingDir = "~/Downloads/Snapshot/Recordings";
 let trashEntries: TrashEntry[] = [];

@@ -38,7 +38,7 @@ const context: AppContextValue = {
   conflicts: [],
   setConflicts: () => {},
   caps: null,
-  recording: { active: false, target: null, startedAt: null },
+  recording: { phase: "idle", target: null, startedAt: null },
   page: "history",
   navigate: () => {},
   pendingPreviewId: null,
