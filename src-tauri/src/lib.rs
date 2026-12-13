@@ -745,8 +745,15 @@ pub fn run() {
             snapshots::annotate_snapshot,
             capture::annotate_close,
         ])
-        .run(context)
-        .expect("运行 snapshot 失败");
+        .build(context)
+        .expect("运行 snapshot 失败")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                // 桌宠或贴图可见时，has_visible_windows 无法反映主窗口是否已最小化。
+                actions::focus_existing_window(_app);
+            }
+        });
 }
 
 #[cfg(test)]
