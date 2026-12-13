@@ -23,9 +23,21 @@ export function WindowControls({ variant = "win", onError }: { variant?: "win" |
   if (variant === "mac") {
     return (
       <span className="traffic-lights">
-        <button type="button" className="is-close" aria-label={t("关闭")} onClick={close} />
-        <button type="button" className="is-min" aria-label={t("最小化")} onClick={minimize} />
-        <button type="button" className="is-max" aria-label={t("最大化或还原")} onClick={maximize} />
+        <button type="button" className="is-close" aria-label={t("关闭")} onClick={close}>
+          <svg viewBox="0 0 12 12" aria-hidden="true">
+            <path d="M3.5 3.5l5 5m0-5-5 5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+        </button>
+        <button type="button" className="is-min" aria-label={t("最小化")} onClick={minimize}>
+          <svg viewBox="0 0 12 12" aria-hidden="true">
+            <path d="M2.75 6h6.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </button>
+        <button type="button" className="is-max" aria-label={t("最大化或还原")} onClick={maximize}>
+          <svg viewBox="0 0 12 12" aria-hidden="true">
+            <path d="M3 3h5L3 8zM9 9H4l5-5z" fill="currentColor" />
+          </svg>
+        </button>
       </span>
     );
   }
