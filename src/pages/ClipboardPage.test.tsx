@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createPageCache } from "../app/pageCache";
 import { AppContext, type AppContextValue } from "../app/context";
 import { invokeArgs, setupTauriMock } from "../test/tauri";
 import type { ClipboardHistoryEntry, Settings } from "../types";
@@ -28,6 +29,7 @@ const settings: Settings = {
 };
 
 const context: AppContextValue = {
+  pageCache: createPageCache(),
   settings,
   onSaved: () => {},
   notify: () => {},
@@ -44,6 +46,8 @@ const context: AppContextValue = {
 };
 
 describe("ClipboardPage performance, search, and hover preview", () => {
+  beforeEach(() => { context.pageCache = createPageCache(); });
+
   it("uses lightweight clipboard thumbnails with explicit dimensions, truncates huge text, and copies on row click", async () => {
     const hugeText = `${"alpha ".repeat(200)}needle-at-end`;
     const entries: ClipboardHistoryEntry[] = [
@@ -53,13 +57,17 @@ describe("ClipboardPage performance, search, and hover preview", () => {
     const copied = vi.fn();
     setupTauriMock((command, args) => {
       if (command === "list_clipboard_history") return structuredClone(entries);
-      if (command === "copy_clipboard_history") copied(invokeArgs(args).id);
+      if (command === "copy_clipboard_history") {
+        copied(invokeArgs(args).id);
+        return { entry: { ...entries[1], id: "clip-copy" }, limit: 500 };
+      }
       return undefined;
     }, { shouldMockEvents: true });
 
     const { container } = render(<AppContext.Provider value={context}><ClipboardPage /></AppContext.Provider>);
     const img = await screen.findByRole("img", { name: "图片 2560 × 1440" });
     expect(img.getAttribute("src")).toContain("clipboard-thumb");
+    expect(img.getAttribute("loading")).toBe("eager");
     expect(img.getAttribute("width")).toBe("114");
     expect(img.getAttribute("height")).toBe("64");
     expect(container.querySelector(".clip-copy-icon")).toBeNull();
@@ -96,12 +104,12 @@ describe("ClipboardPage performance, search, and hover preview", () => {
           createdAt: recopiedTime,
         };
         entries = [created, ...entries];
-        return structuredClone(created);
+        return { entry: structuredClone(created), limit: 500 };
       }
       if (command === "delete_clipboard_history") {
         const ids = invokeArgs(args).ids as string[];
         entries = entries.filter((item) => !ids.includes(item.id));
-        return structuredClone(entries);
+        return;
       }
       return undefined;
     }, { shouldMockEvents: true });
@@ -130,6 +138,33 @@ describe("ClipboardPage performance, search, and hover preview", () => {
     expect(screen.getByText("09:15")).toBeTruthy();
   });
 
+  it("keeps a new copy received while a deletion is in flight", async () => {
+    const old = { id: "old", createdAt: 1, kind: "text" as const, text: "delete me", width: 0, height: 0, hash: "old" };
+    let finish!: () => void;
+    setupTauriMock((command) => {
+      if (command === "list_clipboard_history") return [old];
+      if (command === "delete_clipboard_history") return new Promise<void>((resolve) => { finish = resolve; });
+    });
+    render(<AppContext.Provider value={context}><ClipboardPage /></AppContext.Provider>);
+    fireEvent.click(await screen.findByRole("button", { name: "删除这条记录" }));
+    await act(async () => {
+      context.pageCache.clipboardChanged({ entry: { ...old, id: "new", text: "just copied", createdAt: 2 }, limit: 500 });
+      finish();
+    });
+    expect(screen.queryByText("delete me")).toBeNull();
+    expect(screen.getByText("just copied")).toBeTruthy();
+  });
+
+  it("offers a retry after a failed read instead of displaying an empty clipboard", async () => {
+    const load = vi.fn().mockRejectedValueOnce("read failed").mockResolvedValueOnce([]);
+    setupTauriMock((command) => command === "list_clipboard_history" ? load() : undefined);
+    render(<AppContext.Provider value={context}><ClipboardPage /></AppContext.Provider>);
+    expect(await screen.findByRole("heading", { name: "无法读取剪贴板历史" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByRole("heading", { name: "还没有剪贴板记录" })).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it("shows hover tooltips/previews only on text or image content, never on blank row space", async () => {
     const prevSurface = document.documentElement.dataset.surface;
     document.documentElement.dataset.surface = "app";
@@ -148,6 +183,9 @@ describe("ClipboardPage performance, search, and hover preview", () => {
       const imgButton = img.closest("button")!;
       const txtSpan = screen.getByText("plain text");
       const txtButton = txtSpan.closest("button")!;
+      for (const row of container.querySelectorAll(".clip-entry")) {
+        expect(getComputedStyle(row).animation).not.toContain("rise-in");
+      }
 
       // 整行按钮不挂 title，文字节点宽度收敛到文字自身而非撑满整行空白区
       expect(imgButton.getAttribute("title")).toBeNull();
@@ -199,7 +237,6 @@ describe("ClipboardPage performance, search, and hover preview", () => {
       height: i % 10 === 0 ? 600 : 0,
       hash: `h-${i}`,
     }));
-    const widthSpy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(900);
     const heightSpy = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
     try {
       setupTauriMock((command) => {
@@ -212,9 +249,13 @@ describe("ClipboardPage performance, search, and hover preview", () => {
 
       const mounted = container.querySelectorAll<HTMLElement>(".clip-entry");
       expect(mounted.length).toBeLessThan(180);
+      const images = container.querySelectorAll(".clip-thumb");
+      expect(images[0].getAttribute("loading")).toBe("eager");
+      expect(images[images.length - 1].getAttribute("loading")).toBe("lazy");
       // 每一行虚拟化条目都带有显式像素高度，防止行高溢出重叠下一日期分组
       for (const row of mounted) {
         expect(row.style.height).toMatch(/^\d+px$/);
+        expect(row.style.getPropertyValue("--i")).toBe("");
       }
 
       // 滚在深处时搜索并清除筛选，立即显示匹配项且无空白
@@ -225,7 +266,6 @@ describe("ClipboardPage performance, search, and hover preview", () => {
       expect(await screen.findByText("deep-needle-text")).toBeTruthy();
       expect(scrollEl.scrollTop).toBe(0);
     } finally {
-      widthSpy.mockRestore();
       heightSpy.mockRestore();
     }
   });

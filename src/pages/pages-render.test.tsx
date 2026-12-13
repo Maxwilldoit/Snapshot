@@ -316,6 +316,7 @@ describe("B2 拆页后逐页渲染", () => {
     await renderApp((command) => command === "list_trash" ? structuredClone(entries) : handler(command));
     await user.click(screen.getByRole("button", { name: "回收站" }));
     const thumb = await screen.findByRole("img", { name: "放大查看：Codex" });
+    expect(thumb.querySelector("img")?.getAttribute("loading")).toBe("eager");
     const list = screen.getByRole("region", { name: "回收站内容" });
     fireEvent.pointerEnter(screen.getByText("Codex"));
     fireEvent.pointerEnter(list.querySelectorAll(".trash-thumb")[1]);
@@ -349,6 +350,39 @@ describe("B2 拆页后逐页渲染", () => {
     await user.tab();
     expect(document.activeElement).toBe(restore);
     expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("大回收站只渲染视口附近的行，滚到底和清空仍能访问完整列表", async () => {
+    let entries = Array.from({ length: 1000 }, (_, index) => ({
+      id: `trash-${index}`, trashedAt: 1000 - index, kind: "snapshot",
+      record: { id: `snapshot-${index}`, fileName: `${index}.png`, appName: `App ${index}`, width: 800, height: 400, createdAt: 1, sizeBytes: 2000 },
+    }));
+    const purged = vi.fn();
+    await renderApp((command, args) => {
+      if (command === "list_trash") return entries;
+      if (command === "purge_trash") {
+        purged((args as { ids: string[] }).ids);
+        entries = [];
+      }
+      return handler(command);
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "回收站" }));
+    const region = screen.getByRole("region", { name: "回收站内容" });
+    const first = (await screen.findByText("App 0")).closest("li")!;
+    expect(first.getAttribute("aria-setsize")).toBe("1000");
+    expect(region.querySelectorAll("li").length).toBeLessThan(60);
+    expect(region.querySelector('img[loading="lazy"]')).toBeTruthy();
+    const height = parseFloat(first.style.height);
+    fireEvent.scroll(region, { target: { scrollTop: 990 * height } });
+    const last = (await screen.findByText("App 999")).closest("li")!;
+    expect(last.getAttribute("aria-posinset")).toBe("1000");
+    expect(screen.queryByText("App 0")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "清空回收站" }));
+    const ids = entries.map((entry) => entry.id);
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "永久删除" }));
+    expect(await screen.findByRole("heading", { name: "回收站为空" })).toBeTruthy();
+    expect(purged).toHaveBeenCalledWith(ids);
   });
 
   it("资料库回收站可恢复原图，永久删除前会确认", async () => {

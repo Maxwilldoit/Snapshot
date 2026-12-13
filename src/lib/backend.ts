@@ -205,6 +205,7 @@ export const listRecordings = () => invoke<RecordingRecord[]>("list_recordings")
 export const deleteRecordings = (ids: string[]) => invoke<void>("delete_recordings", { ids });
 
 export const listTrash = () => invoke<TrashEntry[]>("list_trash");
+export const onTrashAdded = (callback: () => void) => listen("trash-added", () => callback());
 export const restoreTrash = (id: string) => invoke<void>("restore_trash", { id });
 export const purgeTrash = (ids: string[]) => invoke<void>("purge_trash", { ids });
 
@@ -244,13 +245,15 @@ export const readClipboardText = () => invoke<string>("read_clipboard_text");
 
 export const listClipboardHistory = () => invoke<ClipboardHistoryEntry[]>("list_clipboard_history");
 
-export const deleteClipboardHistory = (ids: string[]) => invoke<ClipboardHistoryEntry[]>("delete_clipboard_history", { ids });
+export const deleteClipboardHistory = (ids: string[]) => invoke<void>("delete_clipboard_history", { ids });
+
+export type ClipboardAppend = { entry: ClipboardHistoryEntry; limit: number };
 
 export const copyClipboardHistory = (id: string) =>
-  invoke<ClipboardHistoryEntry>("copy_clipboard_history", { id });
+  invoke<ClipboardAppend>("copy_clipboard_history", { id });
 
-export const onClipboardHistoryChanged = (callback: () => void) =>
-  listen("clipboard-history-changed", () => callback());
+export const onClipboardHistoryChanged = (callback: (change: ClipboardAppend) => void) =>
+  listen<ClipboardAppend>("clipboard-history-changed", ({ payload }) => callback(payload));
 
 export const onRecordingChanged = (callback: (status: RecordingStatus) => void) =>
   listen<RecordingStatus>("recording-changed", ({ payload }) => callback(payload));
