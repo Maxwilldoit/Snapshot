@@ -116,6 +116,8 @@ struct AppState {
     shortcut_pause_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     /// 托盘「开机时静默启动」勾选项；系统写不进启动项时把勾选同步回真实状态。
     autostart_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    locked_pins: Mutex<std::collections::HashSet<String>>,
+    unlock_pins_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     tray_open_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     tray_quit_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     #[cfg(not(target_os = "macos"))]
@@ -327,6 +329,8 @@ pub fn run() {
             shortcut_registrations: Mutex::new(Vec::new()),
             shortcut_pause_item: Mutex::new(None),
             autostart_item: Mutex::new(None),
+            locked_pins: Mutex::default(),
+            unlock_pins_item: Mutex::new(None),
             tray_open_item: Mutex::new(None),
             tray_quit_item: Mutex::new(None),
             #[cfg(not(target_os = "macos"))]
@@ -440,6 +444,14 @@ pub fn run() {
             } else {
                 None
             };
+            let unlock_pins = MenuItem::with_id(
+                app,
+                "unlock-pins",
+                ui_text("解锁全部贴图", "Unlock Pinned Images"),
+                false,
+                None::<&str>,
+            )?;
+            *state.unlock_pins_item.lock() = Some(unlock_pins.clone());
             let quit = MenuItem::with_id(
                 app,
                 "quit",
@@ -452,7 +464,7 @@ pub fn run() {
             // 若 WebView 在 setup 期间抢先调用了 set_app_language，补同步一次确保无中英混排。
             let _ = actions::sync_tray_texts(&state);
             let mut menu_items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
-                vec![&open_settings, &pause_shortcuts];
+                vec![&open_settings, &unlock_pins, &pause_shortcuts];
             if let Some(item) = launch_on_boot.as_ref() {
                 menu_items.push(item);
             }
@@ -462,6 +474,16 @@ pub fn run() {
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open-settings" => actions::show_main_window(app.clone()),
+                    "unlock-pins" => {
+                        if let Err(error) = overlay::toggle_pins(app, true) {
+                            use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                            app.dialog()
+                                .message(error)
+                                .title(ui_text("无法解锁贴图", "Couldn’t unlock pinned images"))
+                                .kind(MessageDialogKind::Error)
+                                .show(|_| {});
+                        }
+                    }
                     "pause-shortcuts" => shortcuts::toggle_from_tray(app),
                     "launch-on-boot" => actions::toggle_autostart_from_tray(app),
                     "quit" => {
@@ -716,6 +738,7 @@ pub fn run() {
             overlay::finish_region,
             overlay::show_overlay,
             overlay::pin_snapshot,
+            overlay::set_pin_locked,
             overlay::overlay_status,
             capture::get_annotate_session,
             capture::commit_markup,

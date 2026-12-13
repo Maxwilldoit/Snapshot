@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   authorizeScreenCapture,
   copyText,
-  getRecordingStatus, overlayStatus, onOverlaysChanged,
+  getRecordingStatus, overlayStatus, onOverlaysChanged, type OverlayStatus,
   getShortcutConflicts,
   hideQuickMenu,
   loadSettings,
@@ -31,7 +31,7 @@ import { actionAvailable } from "../lib/capabilities";
 
 type View = "menu" | "windows" | "polish";
 type Status = { kind: "busy" | "ok" | "error"; text: string };
-type Item = { id: "capture" | "region" | "markup" | "pins" | "fullscreen" | "scrolling" | "record" | "prompts" | "polish"; label: ReactNode; hint?: ReactNode; run: () => void };
+type Item = { id: "capture" | "region" | "markup" | "pins" | "unlock-pins" | "fullscreen" | "scrolling" | "record" | "prompts" | "polish"; label: ReactNode; hint?: ReactNode; run: () => void };
 
 /** 成功类提示停留多久后自动收起 */
 const OK_HIDE_DELAY_MS = 900;
@@ -61,7 +61,7 @@ export function QuickMenuWindow() {
   const [windows, setWindows] = useState<CapturableWindow[] | null>(null);
   const [capturePermissionRequired, setCapturePermissionRequired] = useState(false);
   const [pickerLoading, setPickerLoading] = useState(false);
-  const [overlays, setOverlays] = useState<{ pinned: boolean; visible: boolean }>();
+  const [overlays, setOverlays] = useState<OverlayStatus>();
   const [recording, setRecording] = useState<RecordingStatus>({ phase: "idle", target: null, startedAt: null });
   const [conflicts, setConflicts] = useState<string[]>([]);
   const [notice, setStatus] = useState<Status | null>(null);
@@ -209,7 +209,7 @@ export function QuickMenuWindow() {
     observer.observe(panel);
     return () => observer.disconnect();
     // 视图或能力变化会改变行数，当场重量一次，不等 ResizeObserver。
-  }, [opening, view, caps, recording.phase, overlays?.pinned]);
+  }, [opening, view, caps, recording.phase, overlays?.pinned, overlays?.locked?.length]);
 
   function showStatus(next: Status | null, hideAfter = false) {
     if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
@@ -498,6 +498,11 @@ export function QuickMenuWindow() {
         run: () => void runAction("markup").catch((e) => showStatus({ kind: "error", text: errorText(e) })),
       },
       {
+        id: "unlock-pins",
+        label: t("解锁全部贴图"),
+        run: () => void runAction("unlock-pins").catch((e) => showStatus({ kind: "error", text: errorText(e) })),
+      },
+      {
         id: "pins",
         label: t(overlays?.visible ? "隐藏全部贴图" : "显示全部贴图"),
         hint: shortcutHint("pins"),
@@ -518,7 +523,8 @@ export function QuickMenuWindow() {
     ];
     // An active session always keeps its Stop entry, even if a capability
     // probe fails after recording has already started.
-    return list.filter((item) => item.id === "pins" ? overlays?.pinned :
+    return list.filter((item) => item.id === "unlock-pins" ? overlays?.locked?.length :
+      item.id === "pins" ? overlays?.pinned :
       item.id === "capture" ||
       (item.id === "record" && recording.phase !== "idle") || actionAvailable(item.id, caps));
     // eslint-disable-next-line react-hooks/exhaustive-deps
