@@ -8,7 +8,9 @@ mod clipboard_history;
 mod launchpad;
 #[cfg(not(target_os = "macos"))]
 mod launchpad_cache;
+mod library;
 mod media;
+mod overlay;
 mod pet;
 mod pet_alpha;
 mod pet_catalog;
@@ -19,6 +21,7 @@ mod pet_walk;
 mod polish;
 mod prompt_history;
 mod prompt_library;
+mod recognition;
 mod recording;
 mod settings;
 mod shortcuts;
@@ -44,7 +47,6 @@ mod os;
 compile_error!("应用快照只支持 Windows、macOS 和 Linux");
 
 use arboard::{Clipboard, ImageData};
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use image::{ImageFormat, RgbaImage};
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -74,9 +76,11 @@ use xcap::{Monitor, Window};
 struct AppState {
     settings_path: PathBuf,
     snapshots_dir: PathBuf,
-    recordings_dir: Option<PathBuf>,
+    default_recording_dirs: Option<recording::ActiveRecordingDirs>,
     /// 快照缩略图，放在应用数据目录，不往用户选的保存目录里塞东西
     thumbs_dir: PathBuf,
+    text_dir: PathBuf,
+    text_index: Mutex<recognition::Index>,
     trash_dir: PathBuf,
     trash_lock: Mutex<()>,
     /// 导入时复制进来的伴侣素材与它们的缩略图
@@ -96,8 +100,8 @@ struct AppState {
     /// 存位置时减掉它，下次启动仍从方窗的位置摆。
     pet_frame_shift: Mutex<(i32, i32)>,
     quick_menu_anchor: Mutex<Option<(f64, f64)>>,
-    quick_menu_pending_show: AtomicBool,
-    /// 标注窗口待编辑 PNG（RGBA 编码前的原始 PNG 字节）
+    quick_menu_pending_show: AtomicU64,
+    /// 当前标注会话持有来源引用，不常驻整张图片。
     annotate_session: Mutex<Option<capture::AnnotateSession>>,
     /// 历史角标按稳定标识取到的图标缓存（键 `{id}/{size}`）。应用退出后图标不变，
     /// 内存缓存最轻：进程重启再取一次即可，不落盘。
@@ -112,6 +116,8 @@ struct AppState {
     shortcut_pause_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     /// 托盘「开机时静默启动」勾选项；系统写不进启动项时把勾选同步回真实状态。
     autostart_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    locked_pins: Mutex<std::collections::HashSet<String>>,
+    unlock_pins_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     tray_open_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     tray_quit_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     #[cfg(not(target_os = "macos"))]
@@ -195,40 +201,6 @@ pub(crate) fn ui_text(zh: &'static str, en: &'static str) -> &'static str {
     }
 }
 
-/// 桌宠窗口左上角的 y 上限：窗口底边最多贴到工作区底边，也就是任务栏上沿。
-fn pet_top_limit(work_area_bottom: i32, window_height: i32) -> i32 {
-    work_area_bottom - window_height.max(0)
-}
-
-/// 前端按显示器短边缩放；每个素材的 baseScale 只在 localStorage 中，取其上限 200%。
-/// 输入和结果均为物理像素，不再乘显示器的 DPI 缩放系数。
-fn max_pet_side(monitor_size: PhysicalSize<u32>, pet_scale: u32) -> i64 {
-    (f64::from(monitor_size.width.min(monitor_size.height))
-        * 0.19
-        * (f64::from(pet_scale) / 100.0)
-        * 2.0)
-        .ceil() as i64
-}
-
-fn can_restore_pet_position(
-    saved: &settings::PetPosition,
-    monitor_origin: PhysicalPosition<i32>,
-    monitor_size: PhysicalSize<u32>,
-    window_height: i32,
-    pet_scale: u32,
-) -> bool {
-    // 横向只要求保守最大方窗与屏幕相交，允许可见 body 贴边时透明外圈在屏幕外。
-    // 纵向仍要求初始窗口完全在屏幕内；宽整数也避免旧配置的极端坐标相加溢出。
-    let x = i64::from(saved.x);
-    let y = i64::from(saved.y);
-    let left = i64::from(monitor_origin.x);
-    let top = i64::from(monitor_origin.y);
-    x < left + i64::from(monitor_size.width)
-        && x + max_pet_side(monitor_size, pet_scale) > left
-        && y >= top
-        && y + i64::from(window_height) <= top + i64::from(monitor_size.height)
-}
-
 fn should_show_main_window(started_at_login: bool, tray_available: bool) -> bool {
     !started_at_login || !tray_available
 }
@@ -298,8 +270,8 @@ pub fn run() {
         .join(&profile_id);
     let snapshots_dir =
         snapshots::default_history_dir_for_mode(&data_dir.join("snapshots"), dev_isolated);
-    let recordings_dir =
-        recording::default_recording_dir_for_mode(&data_dir.join("recordings"), dev_isolated);
+    let default_recording_dirs =
+        recording::default_recording_dirs_for_mode(&data_dir.join("recordings"), dev_isolated);
     let thumbs_dir = data_dir.join("thumbs");
     let pets_dir = data_dir.join("pets");
     let sounds_dir = data_dir.join("sounds");
@@ -313,6 +285,8 @@ pub fn run() {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    let can_place_pet = os::global_coordinates_available();
     tauri::Builder::default()
         // 必须第一个注册：WebView2 的用户数据目录是独占锁，
         // 第二个实例抢不到就会静默退出（用户看到的是"双击没反应"）。
@@ -326,8 +300,10 @@ pub fn run() {
         .manage(AppState {
             settings_path,
             snapshots_dir,
-            recordings_dir,
+            default_recording_dirs,
             thumbs_dir,
+            text_index: Mutex::default(),
+            text_dir: data_dir.join("recognized-text"),
             trash_dir: data_dir.join("trash"),
             trash_lock: Mutex::new(()),
             pets_dir,
@@ -345,7 +321,7 @@ pub fn run() {
             pet_position_persistence: pet_position::PositionPersistence::default(),
             pet_frame_shift: Mutex::new((0, 0)),
             quick_menu_anchor: Mutex::new(None),
-            quick_menu_pending_show: AtomicBool::new(false),
+            quick_menu_pending_show: AtomicU64::new(0),
             annotate_session: Mutex::new(None),
             app_icons: Mutex::new(HashMap::new()),
             recording_meta_path,
@@ -353,6 +329,8 @@ pub fn run() {
             shortcut_registrations: Mutex::new(Vec::new()),
             shortcut_pause_item: Mutex::new(None),
             autostart_item: Mutex::new(None),
+            locked_pins: Mutex::default(),
+            unlock_pins_item: Mutex::new(None),
             tray_open_item: Mutex::new(None),
             tray_quit_item: Mutex::new(None),
             #[cfg(not(target_os = "macos"))]
@@ -366,55 +344,45 @@ pub fn run() {
         .setup(move |app| {
             clipboard::keep_alive();
             clipboard_history::start(app.handle().clone());
+            if app.state::<AppState>().settings.lock().index_text {
+                let handle = app.handle().clone();
+                thread::spawn(move || {
+                    let _ = recognition::reset(&handle, &handle.state::<AppState>());
+                });
+            }
             INTERFACE_ENGLISH.store(system_locale_is_english(), Ordering::Relaxed);
             let state = app.state::<AppState>();
             let settings = state.settings.lock().clone();
             let tracker = state.tracker.clone();
             if let Some(window) = app.get_webview_window("pet") {
-                let window_size = window.outer_size().ok();
-                let monitors = window.available_monitors().unwrap_or_default();
-                let saved = settings.pet_position.clone().and_then(|saved| {
-                    monitors.iter().find_map(|monitor| {
-                        let origin = monitor.position();
-                        let size = monitor.size();
-                        let height = window_size
-                            .as_ref()
-                            .map(|value| value.height as i32)
-                            .unwrap_or(60);
-                        if !can_restore_pet_position(
-                            &saved,
-                            *origin,
-                            *size,
-                            height,
-                            settings.pet_scale,
-                        ) {
-                            return None;
+                if let Some(placement) = pet_position::initial_placement(
+                    &window,
+                    settings.pet_position.as_ref(),
+                    settings.pet_scale,
+                ) {
+                    #[cfg(target_os = "windows")]
+                    {
+                        let _ = placement.logical_position;
+                        let _ = os::set_window_bounds(
+                            &window,
+                            placement.physical_position.x,
+                            placement.physical_position.y,
+                            placement.physical_size.width,
+                            placement.physical_size.height,
+                        );
+                    }
+                    #[cfg(target_os = "macos")]
+                    {
+                        let _ = (placement.physical_position, placement.physical_size);
+                        let _ = window.set_position(placement.logical_position);
+                    }
+                    #[cfg(target_os = "linux")]
+                    {
+                        let _ = (placement.physical_position, placement.physical_size);
+                        if can_place_pet {
+                            let _ = window.set_position(placement.logical_position);
                         }
-                        // 旧配置允许存到任务栏下面；启动时先把底边收回到工作区内。
-                        let area = monitor.work_area();
-                        let bottom = area.position.y + area.size.height as i32;
-                        Some(PhysicalPosition::new(
-                            saved.x,
-                            saved.y.min(pet_top_limit(bottom, height)),
-                        ))
-                    })
-                });
-                if let Some(position) = saved {
-                    let _ = window.set_position(PhysicalPosition::new(position.x, position.y));
-                } else if let Ok(Some(monitor)) = window.primary_monitor() {
-                    let screen = monitor.size();
-                    let origin = monitor.position();
-                    let width = window_size
-                        .as_ref()
-                        .map(|value| value.width as i32)
-                        .unwrap_or(60);
-                    let height = window_size
-                        .as_ref()
-                        .map(|value| value.height as i32)
-                        .unwrap_or(60);
-                    let x = origin.x + screen.width as i32 - width - 32;
-                    let y = origin.y + (screen.height as i32 - height) / 2;
-                    let _ = window.set_position(PhysicalPosition::new(x, y));
+                    }
                 }
             }
             // 用户收起过桌宠就保持收起；选任意形象（侧栏圆点）即恢复显示。
@@ -427,6 +395,7 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             launchpad::preload(app.handle().clone());
             pet_catalog::preload(app.handle().clone());
+            overlay::preload(app.handle().clone());
             #[cfg(target_os = "windows")]
             os::start_pet_visibility(app.handle().clone());
 
@@ -475,6 +444,14 @@ pub fn run() {
             } else {
                 None
             };
+            let unlock_pins = MenuItem::with_id(
+                app,
+                "unlock-pins",
+                ui_text("解锁全部贴图", "Unlock Pinned Images"),
+                false,
+                None::<&str>,
+            )?;
+            *state.unlock_pins_item.lock() = Some(unlock_pins.clone());
             let quit = MenuItem::with_id(
                 app,
                 "quit",
@@ -487,7 +464,7 @@ pub fn run() {
             // 若 WebView 在 setup 期间抢先调用了 set_app_language，补同步一次确保无中英混排。
             let _ = actions::sync_tray_texts(&state);
             let mut menu_items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
-                vec![&open_settings, &pause_shortcuts];
+                vec![&open_settings, &unlock_pins, &pause_shortcuts];
             if let Some(item) = launch_on_boot.as_ref() {
                 menu_items.push(item);
             }
@@ -497,6 +474,16 @@ pub fn run() {
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open-settings" => actions::show_main_window(app.clone()),
+                    "unlock-pins" => {
+                        if let Err(error) = overlay::toggle_pins(app, true) {
+                            use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                            app.dialog()
+                                .message(error)
+                                .title(ui_text("无法解锁贴图", "Couldn’t unlock pinned images"))
+                                .kind(MessageDialogKind::Error)
+                                .show(|_| {});
+                        }
+                    }
                     "pause-shortcuts" => shortcuts::toggle_from_tray(app),
                     "launch-on-boot" => actions::toggle_autostart_from_tray(app),
                     "quit" => {
@@ -569,12 +556,25 @@ pub fn run() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
+        .on_window_event(move |window, event| {
             // WebKit 可能重建内部滚动视图；聚焦时把弹性回弹再关一次。
             #[cfg(target_os = "macos")]
             if matches!(event, WindowEvent::Focused(true)) {
                 if let Some(webview) = window.app_handle().get_webview_window(window.label()) {
                     os::refresh_scroll_bounce(&webview);
+                }
+            }
+            if matches!(event, WindowEvent::Destroyed) {
+                if window.label() == overlay::REGION_LABEL {
+                    overlay::discard();
+                } else if window.label().starts_with("pin-") {
+                    overlay::emit_status(window.app_handle(), Some(window.label()));
+                }
+            }
+            if window.label() == overlay::REGION_LABEL {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    overlay::close_picker(window.app_handle());
                 }
             }
             if matches!(window.label(), "main" | "pet-catalog") {
@@ -591,10 +591,14 @@ pub fn run() {
             } else if window.label() == "annotate" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    capture::conceal_annotate_window(window.app_handle());
+                    let _ = window.emit("markup-request", ());
                 }
             } else if window.label() == "pet" {
                 if let WindowEvent::Moved(position) = event {
+                    #[cfg(target_os = "linux")]
+                    if !can_place_pet {
+                        return;
+                    }
                     // 边界由前端按可见内容/脚底锚点统一处理。这里若再按整个透明
                     // 方窗的高度限位，会把已落地的角色推离 Dock，并与拖动反复抢位置。
                     let app = window.app_handle().clone();
@@ -603,10 +607,10 @@ pub fn run() {
                             return;
                         };
                         let (shift_x, shift_y) = *state.pet_frame_shift.lock();
-                        let position = settings::PetPosition {
-                            x: position.x.saturating_sub(shift_x),
-                            y: position.y.saturating_sub(shift_y),
-                        };
+                        let position = settings::PetPosition::new(
+                            position.x.saturating_sub(shift_x),
+                            position.y.saturating_sub(shift_y),
+                        );
                         if !state
                             .pet_position_persistence
                             .record(position, std::time::Instant::now())
@@ -623,7 +627,17 @@ pub fn run() {
                             .next(std::time::Instant::now())
                         {
                             pet_position::NextSave::Wait(delay) => thread::sleep(delay),
-                            pet_position::NextSave::Save { position, revision } => {
+                            pet_position::NextSave::Save {
+                                mut position,
+                                revision,
+                            } => {
+                                // Query the actual display only after movement settles, outside both locks.
+                                if let Some(window) = app.get_webview_window("pet") {
+                                    position.remember_display(&window);
+                                }
+                                if !state.pet_position_persistence.is_current(revision) {
+                                    continue;
+                                }
                                 // 全部设置写入仍由同一把锁串行化，避免覆盖同时修改的偏好。
                                 // 原生 Moved 只碰内存队列，磁盘同步再慢也不会阻塞下一次移动。
                                 {
@@ -676,12 +690,19 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             os::permissions::authorize_screen_capture,
             recording::get_recording_status,
-            recording::toggle_recording,
+            recording::start_recording,
+            recording::stop_recording,
             polish::polish_text,
             snapshots::list_snapshots,
+            recognition::copy_image_text,
+            recognition::search_image_text,
+            library::set_media_flags,
+            library::history_storage,
+            library::clear_thumbnails,
             snapshots::open_snapshots_dir,
             snapshots::get_snapshot_dir,
             recording::open_recordings_dir,
+            recording::open_recording_location,
             recording::get_recording_dir,
             recording::list_recordings,
             recording::delete_recordings,
@@ -691,6 +712,7 @@ pub fn run() {
             trash::purge_trash,
             snapshots::copy_snapshot,
             prompt_history::list_prompt_history,
+            prompt_history::delete_prompt_history,
             clipboard_history::list_clipboard_history,
             clipboard_history::delete_clipboard_history,
             clipboard_history::copy_clipboard_history,
@@ -711,8 +733,15 @@ pub fn run() {
             launchpad::save_launchpad,
             #[cfg(not(target_os = "macos"))]
             launchpad::launch_app,
+            overlay::current_region,
+            overlay::cancel_region,
+            overlay::finish_region,
+            overlay::show_overlay,
+            overlay::pin_snapshot,
+            overlay::set_pin_locked,
+            overlay::overlay_status,
             capture::get_annotate_session,
-            capture::annotate_save_copy,
+            capture::commit_markup,
             snapshots::annotate_snapshot,
             capture::annotate_close,
         ])
@@ -797,6 +826,10 @@ mod pet_asset_tests {
                 "record",
                 "polish",
                 "scrolling",
+                "region",
+                "markup",
+                "pin",
+                "pins",
                 "fullscreen",
                 "prompts",
                 "palette"
@@ -809,6 +842,10 @@ mod pet_asset_tests {
                 "snapshot",
                 "record",
                 "polish",
+                "region",
+                "markup",
+                "pin",
+                "pins",
                 "fullscreen",
                 "prompts",
                 "palette"
@@ -873,105 +910,6 @@ mod pet_asset_tests {
             Some("CommandOrControl+Shift+P")
         );
         let _ = fs::remove_file(&path);
-    }
-
-    #[test]
-    fn pet_bottom_stops_at_work_area_edge() {
-        // 底部任务栏：工作区底边 1040，136px 高的桌宠最多把左上角放到 904。
-        assert_eq!(pet_top_limit(1040, 136), 904);
-        // 副屏在负坐标时同样按所在屏幕的工作区算。
-        assert_eq!(pet_top_limit(-80, 200), -280);
-        // 桌宠本身比工作区还高时，也优先守住底边，不让脚落到任务栏下面。
-        assert_eq!(pet_top_limit(600, 900), -300);
-    }
-
-    #[test]
-    fn restores_negative_pet_x_when_maximum_side_overlaps_monitor() {
-        let size = PhysicalSize::new(1920, 1080);
-        assert_eq!(max_pet_side(size, 100), 411);
-        // 初始 80px 方窗完全在屏幕左侧，最终方窗仍可让可见 body 贴住左边。
-        assert!(can_restore_pet_position(
-            &settings::PetPosition { x: -300, y: 400 },
-            PhysicalPosition::new(0, 0),
-            size,
-            80,
-            100,
-        ));
-    }
-
-    #[test]
-    fn restores_pet_x_when_transparent_right_edge_is_offscreen() {
-        // x 保持 1900，初始 80px 窗口的右侧超出屏幕也允许恢复。
-        assert!(can_restore_pet_position(
-            &settings::PetPosition { x: 1900, y: 400 },
-            PhysicalPosition::new(0, 0),
-            PhysicalSize::new(1920, 1080),
-            80,
-            100,
-        ));
-    }
-
-    #[test]
-    fn rejects_pet_positions_far_from_every_monitor() {
-        let monitors = [
-            (PhysicalPosition::new(0, 0), PhysicalSize::new(1920, 1080)),
-            (
-                PhysicalPosition::new(-2560, 0),
-                PhysicalSize::new(2560, 1440),
-            ),
-        ];
-        for (x, y) in [
-            (-10000, 400),
-            (10000, 400),
-            (400, -10000),
-            (400, 10000),
-            (i32::MIN, 400),
-            (i32::MAX, i32::MAX),
-        ] {
-            let saved = settings::PetPosition { x, y };
-            assert!(!monitors.iter().any(|(origin, size)| {
-                can_restore_pet_position(&saved, *origin, *size, 80, 100)
-            }));
-        }
-    }
-
-    #[test]
-    fn restores_pet_on_negative_origin_high_dpi_monitor_in_physical_pixels() {
-        // 200% DPI 的 4K 屏仍使用 3840×2160 物理尺寸，不除以或再乘 DPI。
-        let size = PhysicalSize::new(3840, 2160);
-        assert_eq!(max_pet_side(size, 100), 821);
-        assert_eq!(max_pet_side(size, 150), 1232);
-        assert!(can_restore_pet_position(
-            &settings::PetPosition { x: -4800, y: -2000 },
-            PhysicalPosition::new(-3840, -2160),
-            size,
-            160,
-            150,
-        ));
-    }
-
-    #[test]
-    fn pet_restore_requires_horizontal_overlap_and_keeps_vertical_safety() {
-        for (x, y, expected) in [
-            (-411, 400, false),
-            (-410, 400, true),
-            (1920, 400, false),
-            (400, -1, false),
-            (400, 1000, true),
-            (400, 1001, false),
-        ] {
-            assert_eq!(
-                can_restore_pet_position(
-                    &settings::PetPosition { x, y },
-                    PhysicalPosition::new(0, 0),
-                    PhysicalSize::new(1920, 1080),
-                    80,
-                    100,
-                ),
-                expected,
-                "position ({x}, {y})",
-            );
-        }
     }
 
     #[test]

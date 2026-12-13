@@ -3,7 +3,7 @@
 
 use crate::clipboard_history::{hash_bytes, RawClipboardImage, Sample};
 use arboard::Clipboard;
-use std::{cell::RefCell, process::Command};
+use std::{cell::RefCell, process::Command, sync::OnceLock};
 
 thread_local! {
     static THREAD_CLIPBOARD: RefCell<Option<Clipboard>> = const { RefCell::new(None) };
@@ -11,7 +11,13 @@ thread_local! {
 
 /// 当前构建未启用 wayland-data-control，仅在存在 X11 / XWayland DISPLAY 时可用。
 pub(crate) fn supported() -> bool {
+    static XCLIP: OnceLock<bool> = OnceLock::new();
     super::session::x11_display().is_some()
+        && *XCLIP.get_or_init(|| {
+            std::env::var_os("PATH").is_some_and(|paths| {
+                std::env::split_paths(&paths).any(|p| p.join("xclip").is_file())
+            })
+        })
 }
 
 /// Linux X11 无全局变更计数；写回剪贴板后依赖表头哈希跳过重复采集，无需额外读取剪贴板。
@@ -41,22 +47,20 @@ fn is_selection_concealed() -> bool {
             }
         }
     }
-    if let Ok(output) = Command::new("xclip")
+    // arboard reads the X11 selection. An unavailable TARGETS list is not proof of safety.
+    match Command::new("xclip")
         .args(["-selection", "clipboard", "-t", "TARGETS", "-o"])
         .output()
     {
-        if output.status.success() && contains_secret_mime(&String::from_utf8_lossy(&output.stdout))
-        {
-            return true;
+        Ok(output) if output.status.success() && !output.stdout.is_empty() => {
+            contains_secret_mime(&String::from_utf8_lossy(&output.stdout))
         }
+        _ => true,
     }
-    false
 }
 
 pub(crate) fn sample(last_marker: &str) -> Option<Sample> {
-    if !supported() {
-        return None;
-    }
+    super::session::x11_display()?;
     THREAD_CLIPBOARD.with(|slot| {
         let mut borrow = slot.borrow_mut();
         if borrow.is_none() {

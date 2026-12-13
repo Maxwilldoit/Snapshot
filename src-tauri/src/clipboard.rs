@@ -40,10 +40,10 @@ pub(crate) fn keep_alive() {
 pub(crate) fn keep_alive() {}
 
 /// 把图放进剪贴板。内容一直保留到用户复制别的东西。
-pub(crate) fn copy_image(image: RgbaImage) -> Result<(), String> {
+pub(crate) fn copy_image(image: &RgbaImage) -> Result<(), String> {
     let width = image.width() as usize;
     let height = image.height() as usize;
-    let bytes = image.into_raw();
+    let bytes = image.as_raw();
     // arboard 自身会短暂重试打开剪贴板；Windows 剪贴板历史或其它应用可能在
     // 一次完整的 16MB 图片写入后仍占着它。再给一次短退避，避免连续截图偶发失败。
     fn set_image(width: usize, height: usize, bytes: &[u8]) -> Result<(), arboard::Error> {
@@ -55,11 +55,11 @@ pub(crate) fn copy_image(image: RgbaImage) -> Result<(), String> {
             })
         })
     }
-    match set_image(width, height, &bytes) {
+    match set_image(width, height, bytes) {
         Ok(()) => {}
         Err(arboard::Error::ClipboardOccupied) => {
             thread::sleep(Duration::from_millis(40));
-            set_image(width, height, &bytes).map_err(|error| error.to_string())?;
+            set_image(width, height, bytes).map_err(|error| error.to_string())?;
         }
         Err(error) => return Err(error.to_string()),
     }

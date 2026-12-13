@@ -141,7 +141,7 @@ function makeMinimalFixture(mutate) {
   write(
     "src-tauri/src/capture.rs",
     [
-      "pub(crate) fn finalize_capture(app: &AppHandle, state: &AppState) -> Result<String, String> {",
+      "pub(crate) fn finalize_capture(app: &AppHandle, state: &AppState) -> Result<Captured, String> {",
       "    let _ = snapshots::store_snapshot_traced(state);",
       "    let _ = clipboard_history::copy_snapshot_to_clipboard();",
       "    let _ = clipboard::copy_image();",

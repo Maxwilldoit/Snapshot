@@ -130,7 +130,8 @@
           "libgtk-3-0",
           "libayatana-appindicator3-1",
           "librsvg2-2",
-          "libpipewire-0.3-0"
+          "libpipewire-0.3-0",
+          "xclip"
         ]
       },
       "appimage": {

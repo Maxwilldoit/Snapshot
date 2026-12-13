@@ -29,6 +29,18 @@ pub(crate) struct ShortcutBinding {
 pub(crate) struct PetPosition {
     pub(crate) x: i32,
     pub(crate) y: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) display: Option<PetDisplay>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PetDisplay {
+    pub(crate) name: Option<String>,
+    pub(crate) left: i32,
+    pub(crate) top: i32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
 }
 
 pub(crate) fn default_appearance_id() -> String {
@@ -38,6 +50,8 @@ pub(crate) fn default_appearance_id() -> String {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Settings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) index_text: bool,
     pub(crate) base_url: String,
     pub(crate) model: String,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -76,7 +90,7 @@ pub(crate) struct Settings {
     pub(crate) snapshot_format: String,
     #[serde(default)]
     pub(crate) save_dir: String,
-    /// 录制产物目录。留空则沿用 save_dir，再空则落到「下载」。
+    /// 录制产物目录。留空时使用截图目录下的 Recordings，默认下载/Snapshot/Recordings。
     #[serde(default)]
     pub(crate) recording_dir: String,
     #[serde(default = "default_shutter_sound")]
@@ -128,6 +142,7 @@ fn clamp_pet_scale(value: u32) -> u32 {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            index_text: false,
             base_url: String::new(),
             model: String::new(),
             has_api_key: false,
@@ -178,6 +193,7 @@ fn is_supported_action(action: &str) -> bool {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PreferencesPatch {
+    pub(crate) index_text: Option<bool>,
     pub(crate) snapshot_format: Option<String>,
     pub(crate) save_dir: Option<String>,
     pub(crate) recording_dir: Option<String>,
@@ -334,6 +350,12 @@ pub(crate) async fn save_shortcuts(
 }
 
 fn apply_patch_fields(target: &mut Settings, prefs: &PreferencesPatch) -> Result<(), String> {
+    if let Some(value) = prefs.index_text {
+        if value && !os::text_recognition_available() {
+            return Err("本机文字识别不可用".into());
+        }
+        target.index_text = value;
+    }
     if let Some(value) = prefs.snapshot_format.as_ref() {
         target.snapshot_format = value.clone();
     }
@@ -389,10 +411,25 @@ pub(crate) fn apply_preferences_patch(
     state: &AppState,
     prefs: PreferencesPatch,
 ) -> Result<Settings, String> {
+    if prefs.save_dir.is_some() || prefs.recording_dir.is_some() {
+        crate::recording::refresh_unexpected_exit(app, state);
+    }
+    // 两次都在设置锁内校验，避免用户选目录或系统写启动项期间恰好开始录制。
+    let patched = |current: &Settings| -> Result<Settings, String> {
+        let mut next = current.clone();
+        apply_patch_fields(&mut next, &prefs)?;
+        if prefs.save_dir.is_some() || prefs.recording_dir.is_some() {
+            state.recorder.lock().validate_directory_change(
+                current,
+                &next,
+                state.default_recording_dirs.as_ref(),
+            )?;
+        }
+        Ok(next)
+    };
     let (previous_autostart, next_autostart, autostart_changed) = {
         let current = state.settings.lock();
-        let mut preview = current.clone();
-        apply_patch_fields(&mut preview, &prefs)?;
+        let preview = patched(&current)?;
         let changed =
             prefs.launch_on_boot.is_some() && preview.launch_on_boot != current.launch_on_boot;
         (current.launch_on_boot, preview.launch_on_boot, changed)
@@ -405,18 +442,22 @@ pub(crate) fn apply_preferences_patch(
 
     let committed = {
         let mut settings = state.settings.lock();
-        let mut next = settings.clone();
-        if let Err(error) = apply_patch_fields(&mut next, &prefs)
-            .and_then(|()| persist_settings(&state.settings_path, &next))
-        {
-            drop(settings);
-            if autostart_changed {
-                let _ = os::apply_autostart(previous_autostart);
+        match patched(&settings).and_then(|next| {
+            persist_settings(&state.settings_path, &next)?;
+            Ok(next)
+        }) {
+            Ok(next) => {
+                *settings = next.clone();
+                next
             }
-            return Err(error);
+            Err(error) => {
+                drop(settings);
+                if autostart_changed {
+                    let _ = os::apply_autostart(previous_autostart);
+                }
+                return Err(error);
+            }
         }
-        *settings = next.clone();
-        next
     };
 
     if prefs.launch_on_boot.is_some() {
@@ -424,7 +465,18 @@ pub(crate) fn apply_preferences_patch(
             let _ = item.set_checked(committed.launch_on_boot);
         }
     }
+    if prefs.save_dir.is_some() {
+        let _ = app.emit("snapshots-changed", ());
+    }
+    if prefs.recording_dir.is_some()
+        || (prefs.save_dir.is_some() && committed.recording_dir.trim().is_empty())
+    {
+        let _ = app.emit("recordings-changed", ());
+    }
     emit_settings(app, &committed);
+    if prefs.index_text.is_some() || (prefs.save_dir.is_some() && committed.index_text) {
+        crate::recognition::reset(app, state)?;
+    }
     Ok(committed)
 }
 

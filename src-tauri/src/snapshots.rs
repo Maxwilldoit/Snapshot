@@ -17,6 +17,10 @@ const THUMB_SUFFIX: &str = ".v2.jpg";
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SnapshotRecord {
     pub(crate) id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) favorite: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) pinned: bool,
     pub(crate) file_name: String,
     pub(crate) app_name: String,
     pub(crate) width: u32,
@@ -141,6 +145,7 @@ pub(crate) fn write_snapshot_index(path: &Path, records: &[SnapshotRecord]) -> R
 /// 把截图落盘并登记进历史索引。
 /// 这里失败不该影响"已复制到剪贴板"这件事，所以调用方只记录不中断。
 pub(crate) fn store_snapshot_traced(
+    app: &AppHandle,
     state: &AppState,
     image: &RgbaImage,
     app_name: &str,
@@ -160,6 +165,7 @@ pub(crate) fn store_snapshot_traced(
             remove_thumbnail_files(state, &record.id);
             return Err(error);
         }
+        recognition::add(app, state, &dir, &record);
     }
     trace.mark("history_index");
     Ok(record)
@@ -194,6 +200,8 @@ fn write_snapshot_file(
     }
     let size_bytes = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
     Ok(SnapshotRecord {
+        favorite: false,
+        pinned: false,
         id,
         file_name,
         app_name: app_name.to_string(),
@@ -350,10 +358,15 @@ fn list_snapshots_now(state: &AppState) -> Vec<SnapshotRecord> {
     let _guard = state.snapshot_index_lock.lock();
     let records = read_snapshot_index(&index_path);
     // 文件被手动删掉的条目顺手从索引里剔除并清理孤立缩略图；同时自动纠偏早期版本误写成上一个前台应用的 appId
-    let (mut alive, dropped): (Vec<_>, Vec<_>) = records
-        .into_iter()
-        .partition(|item| dir.join(&item.file_name).is_file());
+    let (mut alive, dropped): (Vec<_>, Vec<_>) =
+        records
+            .into_iter()
+            .partition(|item| match fs::metadata(dir.join(&item.file_name)) {
+                Ok(meta) => meta.is_file(),
+                Err(err) => err.kind() != std::io::ErrorKind::NotFound,
+            });
     for item in &dropped {
+        recognition::forget(state, &dir, &item.id);
         remove_thumbnail_files(state, &item.id);
     }
     let mut repaired = false;
@@ -370,7 +383,7 @@ fn list_snapshots_now(state: &AppState) -> Vec<SnapshotRecord> {
     alive
 }
 
-fn find_record(state: &AppState, id: &str) -> Result<SnapshotRecord, String> {
+pub(crate) fn find_record(state: &AppState, id: &str) -> Result<SnapshotRecord, String> {
     let index_path = snapshot_index_path(state);
     let _guard = state.snapshot_index_lock.lock();
     find_snapshot_record(&index_path, id).ok_or_else(|| "找不到这条快照".to_string())
@@ -399,18 +412,11 @@ pub(crate) fn read_thumbnail(state: &AppState, id: &str) -> Result<Vec<u8>, Stri
 }
 
 #[tauri::command]
-pub(crate) async fn delete_snapshots(
-    app: AppHandle,
-    ids: Vec<String>,
-) -> Result<Vec<SnapshotRecord>, String> {
+pub(crate) async fn delete_snapshots(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
     on_worker(app, move |app, state| delete_snapshots_now(app, state, ids)).await
 }
 
-fn delete_snapshots_now(
-    app: &AppHandle,
-    state: &AppState,
-    ids: Vec<String>,
-) -> Result<Vec<SnapshotRecord>, String> {
+fn delete_snapshots_now(app: &AppHandle, state: &AppState, ids: Vec<String>) -> Result<(), String> {
     let dir = history_dir(state);
     let index_path = dir.join("index.json");
     let _trash_guard = state.trash_lock.lock();
@@ -420,10 +426,12 @@ fn delete_snapshots_now(
         .partition(|item| ids.contains(&item.id));
     update_snapshot_history(&state.trash_dir, &dir, &removed, &kept)?;
     for record in removed {
+        overlay::dismiss_pin(app, &record.id);
+        recognition::forget(state, &dir, &record.id);
         remove_thumbnail_files(state, &record.id);
     }
     let _ = app.emit("snapshots-changed", ());
-    Ok(kept)
+    Ok(())
 }
 
 fn update_snapshot_history(
@@ -441,22 +449,7 @@ fn update_snapshot_history(
         }
         write_snapshot_index(&directory.join("index.json"), kept)
     })();
-    result.map_err(|error| rollback_archive(trash_dir, archived, error))
-}
-
-fn rollback_archive(root: &Path, archived: Vec<(PathBuf, TrashEntry)>, error: String) -> String {
-    let mut recovery = None;
-    for (destination, entry) in archived {
-        if let Err(error) =
-            trash::copy_out(root, &entry, &destination).and_then(|()| trash::discard(root, &entry))
-        {
-            recovery = Some(error);
-        }
-    }
-    match recovery {
-        Some(recovery) => format!("原图仍可从回收站恢复：{error}；{recovery}"),
-        None => error,
-    }
+    result.map_err(|error| trash::rollback_archive(trash_dir, archived, error))
 }
 
 pub(crate) fn restore_snapshot(
@@ -525,6 +518,8 @@ pub(crate) fn replace_snapshot(
         None,
     )?;
     edited.created_at = original.created_at;
+    edited.favorite = original.favorite;
+    edited.pinned = original.pinned;
     records[position] = edited.clone();
     let result = update_snapshot_history(
         &state.trash_dir,
@@ -536,30 +531,41 @@ pub(crate) fn replace_snapshot(
         let _ = fs::remove_file(dir.join(&edited.file_name));
         return Err(error);
     }
+    recognition::forget(state, dir, &original.id);
     remove_thumbnail_files(state, &original.id);
     let _ = write_thumbnail(state, &edited.id, image, None);
     Ok(edited)
 }
 
+pub(crate) async fn latest(app: AppHandle) -> Result<String, String> {
+    on_worker(app, |_, state| {
+        let dir = history_dir(state);
+        let _guard = state.snapshot_index_lock.lock();
+        read_snapshot_index(&dir.join("index.json"))
+            .into_iter()
+            .find(|r| dir.join(&r.file_name).is_file())
+            .map(|r| r.id)
+            .ok_or_else(|| "找不到这条快照".to_string())
+    })
+    .await
+}
+
 #[tauri::command]
-pub(crate) async fn annotate_snapshot(app: AppHandle, id: String) -> Result<(), String> {
+pub(crate) async fn annotate_snapshot(
+    app: AppHandle,
+    id: String,
+    replacing: Option<u64>,
+) -> Result<(), String> {
     on_worker(app, move |app, state| {
         let directory = history_dir(state);
-        let (mut record, bytes) = {
+        let record = {
             let _guard = state.snapshot_index_lock.lock();
-            let record = read_snapshot_index(&directory.join("index.json"))
-                .into_iter()
-                .find(|item| item.id == id)
-                .ok_or("找不到这条快照")?;
-            let path = trash::checked_file(&directory, &record.file_name)?;
-            let bytes = fs::read(path).map_err(|_| "快照文件已被移动或删除")?;
-            (record, bytes)
+            find_snapshot_record(&directory.join("index.json"), &id).ok_or("找不到这条快照")?
         };
-        record.app_id = os::reconcile_app_id(&record.app_name, record.app_id.as_deref());
-        let image = image::load_from_memory(&bytes)
-            .map_err(|error| format!("无法读取快照图片：{error}"))?
-            .to_rgba8();
-        capture::open_annotate_window(app, state, &image, SnapshotSource { directory, record })
+        if !trash::checked_file(&directory, &record.file_name)?.is_file() {
+            return Err("快照文件已被移动或删除".into());
+        }
+        capture::open_annotate_window(app, state, SnapshotSource { directory, record }, replacing)
     })
     .await
 }
@@ -575,7 +581,7 @@ fn copy_snapshot_now(state: &AppState, id: String) -> Result<String, String> {
     let image = image::open(history_dir(state).join(&record.file_name))
         .map_err(|_| "快照文件已被移动或删除".to_string())?
         .to_rgba8();
-    clipboard_history::copy_snapshot_to_clipboard(image)?;
+    clipboard_history::copy_snapshot_to_clipboard(&image)?;
     if interface_is_english() {
         Ok(format!("Copied {}.", record.app_name))
     } else {
@@ -615,6 +621,8 @@ mod tests {
             height: 100,
             size_bytes: 8,
             created_at: 1,
+            favorite: false,
+            pinned: false,
             app_id: None,
         };
         let edited = SnapshotRecord {
@@ -779,6 +787,8 @@ mod tests {
             height: 10,
             size_bytes: 5,
             created_at,
+            favorite: false,
+            pinned: false,
             app_id: None,
         };
         write_snapshot_index(&path, &[record("first", 1)]).unwrap();

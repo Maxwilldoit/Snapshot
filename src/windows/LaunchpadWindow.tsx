@@ -1,3 +1,4 @@
+import "../styles/launchpad.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { hideLaunchpad, launchApp, launchpadState, onLaunchpadOpened, saveLaunchpad } from "../lib/backend";
 import {

@@ -30,16 +30,22 @@ pub(crate) fn checked_file(directory: &Path, name: &str) -> Result<PathBuf, Stri
     Ok(directory.join(name))
 }
 
-fn copy_new(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub(crate) fn copy_new(source: &Path, destination: &Path) -> std::io::Result<()> {
     let mut input = fs::File::open(source)?;
-    if !input.metadata()?.is_file() {
+    let metadata = input.metadata()?;
+    if !metadata.is_file() {
         return Err(std::io::Error::other("expected a regular file"));
     }
     let mut output = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(destination)?;
-    let result = std::io::copy(&mut input, &mut output).and_then(|_| output.sync_all());
+    let result = std::io::copy(&mut input, &mut output).and_then(|_| {
+        if let Ok(modified) = metadata.modified() {
+            let _ = output.set_modified(modified);
+        }
+        output.sync_all()
+    });
     drop(output);
     if result.is_err() {
         let _ = fs::remove_file(destination);
@@ -120,7 +126,7 @@ fn read_entry(root: &Path, id: &str) -> Option<TrashEntry> {
     (entry.id == id).then_some(entry)
 }
 
-fn list(root: &Path) -> Result<Vec<TrashEntry>, String> {
+pub(crate) fn list(root: &Path) -> Result<Vec<TrashEntry>, String> {
     let directories = match fs::read_dir(root) {
         Ok(directories) => directories,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -171,6 +177,25 @@ pub(crate) fn discard(root: &Path, entry: &TrashEntry) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn rollback_archive(
+    root: &Path,
+    archived: Vec<(PathBuf, TrashEntry)>,
+    error: String,
+) -> String {
+    let mut recovery = None;
+    for (destination, entry) in archived {
+        if let Err(error) =
+            copy_out(root, &entry, &destination).and_then(|()| discard(root, &entry))
+        {
+            recovery = Some(error);
+        }
+    }
+    match recovery {
+        Some(recovery) => format!("原图仍可从回收站恢复：{error}；{recovery}"),
+        None => error,
+    }
+}
+
 pub(crate) fn read_thumbnail(state: &AppState, id: &str) -> Result<Vec<u8>, String> {
     let (thumb_path, raw_bytes) = {
         let _guard = state.trash_lock.lock();
@@ -214,6 +239,7 @@ pub(crate) async fn restore_trash(app: AppHandle, id: String) -> Result<(), Stri
         match &entry.media {
             TrashMedia::Snapshot(record) => {
                 snapshots::restore_snapshot(state, &entry, record)?;
+                recognition::add(app, state, &snapshots::history_dir(state), record);
                 let _ = app.emit("snapshots-changed", ());
             }
             TrashMedia::Recording(record) => {
@@ -266,6 +292,8 @@ mod tests {
                 height: 1,
                 size_bytes: 8,
                 created_at: 1,
+                favorite: false,
+                pinned: false,
                 app_id: None,
             }),
         )

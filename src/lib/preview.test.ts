@@ -7,6 +7,42 @@ async function preview() {
   return import("./backend");
 }
 
+it("桌宠预览可读取虚拟屏幕并同步原生窗口的尺寸和位置", async () => {
+  const original = window.location.href;
+  try {
+    window.history.replaceState(null, "", "?demo&window=pet");
+    const backend = await preview();
+    const { currentMonitor, availableMonitors, getCurrentWindow } = await import("@tauri-apps/api/window");
+    const win = getCurrentWindow();
+    expect(await currentMonitor()).toEqual((await availableMonitors())[0]);
+    expect(await win.scaleFactor()).toBe(1);
+    await backend.setPetBounds({ x: 20, y: 30, width: 90, height: 75, shiftX: 0, shiftY: 0, canvas: null });
+    expect(await win.outerPosition()).toMatchObject({ x: 20, y: 30 });
+    expect(await win.outerSize()).toMatchObject({ width: 90, height: 75 });
+  } finally {
+    window.history.replaceState(null, "", original);
+  }
+});
+
+it("清空润色历史不会删除 Prompt 库的收藏", async () => {
+  const original = window.location.href;
+  try {
+    window.history.replaceState(null, "", "?demo");
+    const backend = await preview();
+    const saved = await backend.listSavedPrompts();
+    const history = await backend.listPromptHistory();
+    expect(saved.length).toBeGreaterThan(0);
+    expect(history.length).toBeGreaterThan(0);
+    await backend.deletePromptHistory([history[0].id]);
+    expect(await backend.listPromptHistory()).toEqual(history.slice(1));
+    await backend.deletePromptHistory(history.slice(1).map((entry) => entry.id));
+    expect(await backend.listPromptHistory()).toEqual([]);
+    expect(await backend.listSavedPrompts()).toEqual(saved);
+  } finally {
+    window.history.replaceState(null, "", original);
+  }
+});
+
 describe("素材库浏览器演示", () => {
   it("返回明确标注的本地演示图与完整目录信息，导入可选中且媒体地址可显示", async () => {
     vi.useFakeTimers();
@@ -93,9 +129,10 @@ describe("录屏浏览器演示", () => {
       const { recordingUrl } = await import("./media");
       expect(recordingUrl(list[0].id)).toMatch(/^data:video\/mp4;base64,/);
 
-      const kept = await backend.deleteRecordings([list[0].id]);
+      await backend.deleteRecordings([list[0].id]);
+      const kept = await backend.listRecordings();
       expect(kept.map((record) => record.id)).toEqual(list.slice(1).map((record) => record.id));
-      expect(await backend.listRecordings()).toHaveLength(2);
+      expect(kept).toHaveLength(2);
     } finally {
       window.history.replaceState(null, "", "/");
     }

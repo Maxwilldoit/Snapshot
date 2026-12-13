@@ -113,9 +113,26 @@ export const authorizeScreenCapture = () => invoke<boolean>("authorize_screen_ca
 export const runAction = (action: string, targetId?: number) =>
   invoke<string>("run_action", { action, targetId: targetId ?? null });
 
-/** `targetId` 指定录哪个窗口；不给就沿用「上一个应用」。停止录制时不需要它。 */
-export const toggleRecording = (targetId?: number) =>
-  invoke<RecordingStatus>("toggle_recording", { targetId: targetId ?? null });
+export const startRecording = (targetId?: number) =>
+  invoke<RecordingStatus>("start_recording", { targetId: targetId ?? null });
+export const stopCurrentRecording = (startedAt: number) =>
+  invoke<RecordingStatus>("stop_recording", { startedAt });
+export const openRecordingLocation = (id: string) => invoke<void>("open_recording_location", { id });
+
+export const setMediaFlags = (kind: "snapshot" | "recording", id: string, favorite: boolean, pinned: boolean) =>
+  invoke<void>("set_media_flags", { kind, id, favorite, pinned });
+export const copyImageText = (id: string) => invoke<void>("copy_image_text", { id });
+type ImageTextMatches = Record<string, string[]>;
+export const searchImageText = (query: string) => invoke<ImageTextMatches>("search_image_text", { query });
+export const onTextIndexChanged = (callback: () => void) => listen("text-index-changed", () => callback());
+export const historyStorage = () => invoke<{ trash: number; thumbnails: number; ocr: number }>("history_storage");
+export const clearThumbnails = () => invoke<void>("clear_thumbnails");
+export const pinSnapshot = (id: string) => invoke<void>("pin_snapshot", { id });
+export type OverlayStatus = { pinned: boolean; visible: boolean; locked: string[] };
+export const overlayStatus = () => invoke<OverlayStatus>("overlay_status");
+export const onOverlaysChanged = (callback: (status: OverlayStatus) => void) =>
+  listen<OverlayStatus>("overlays-changed", ({ payload }) => callback(payload));
+export const setPinLocked = (locked: boolean) => invoke<void>("set_pin_locked", { locked });
 
 export const getRecordingStatus = () => invoke<RecordingStatus>("get_recording_status");
 
@@ -179,13 +196,13 @@ export const openRecordingsDir = () => invoke<string>("open_recordings_dir");
 export const getRecordingDir = () => invoke<string>("get_recording_dir");
 
 /** 删掉选中的若干张；「全选再删」就是清空。返回删完后的列表 */
-export const deleteSnapshots = (ids: string[]) => invoke<SnapshotRecord[]>("delete_snapshots", { ids });
+export const deleteSnapshots = (ids: string[]) => invoke<void>("delete_snapshots", { ids });
 
 /** 历史页的录像：后端扫保存目录，新的在前；正在录的那段不在内 */
 export const listRecordings = () => invoke<RecordingRecord[]>("list_recordings");
 
 /** 删掉选中的几段录像，返回删完后的列表 */
-export const deleteRecordings = (ids: string[]) => invoke<RecordingRecord[]>("delete_recordings", { ids });
+export const deleteRecordings = (ids: string[]) => invoke<void>("delete_recordings", { ids });
 
 export const listTrash = () => invoke<TrashEntry[]>("list_trash");
 export const restoreTrash = (id: string) => invoke<void>("restore_trash", { id });
@@ -197,11 +214,12 @@ export const copySnapshot = (id: string) => invoke<string>("copy_snapshot", { id
 export const annotateSnapshot = (id: string) => invoke<void>("annotate_snapshot", { id });
 
 /** 截图入库或被删后，后端广播一次，列表据此刷新 */
-export const onSnapshotsChanged = (callback: () => void) => listen("snapshots-changed", () => callback());
+export const onSnapshotsChanged = (callback: (record?: SnapshotRecord) => void) => listen<SnapshotRecord | null>("snapshots-changed", ({ payload }) => callback(payload ?? undefined));
 
 /** 录完一段或删掉录像后，后端广播一次，历史页据此刷新 */
 export const onRecordingsChanged = (callback: () => void) => listen("recordings-changed", () => callback());
 
+export const deletePromptHistory = (ids: string[]) => invoke<void>("delete_prompt_history", { ids });
 export const listPromptHistory = () => invoke<PromptHistoryEntry[]>("list_prompt_history");
 
 export const showPromptLibrary = () => invoke<void>("show_prompt_library");
@@ -237,9 +255,8 @@ export const onClipboardHistoryChanged = (callback: () => void) =>
 export const onRecordingChanged = (callback: (status: RecordingStatus) => void) =>
   listen<RecordingStatus>("recording-changed", ({ payload }) => callback(payload));
 
-export const onPaletteOpened = (callback: (mode: "capture" | "record" | null) => void) =>
-  listen<"capture" | "record" | null>("palette-opened", ({ payload }) =>
-    callback(payload === "capture" || payload === "record" ? payload : null),
-  );
+export type PaletteMode = "capture" | "record" | "region" | "fullscreen";
+export const onPaletteOpened = (callback: (mode: PaletteMode | null) => void) =>
+  listen<PaletteMode | null>("palette-opened", ({ payload }) => callback(payload ?? null));
 
 export const platformCapabilities = () => invoke<PlatformCapabilities>("platform_capabilities");

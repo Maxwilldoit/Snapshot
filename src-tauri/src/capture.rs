@@ -1,7 +1,7 @@
 use super::*;
 use crate::capture_timing::CaptureTrace;
 
-/// 把 RGBA 位图编码成 PNG 字节（标注窗口、应用图标用）。
+/// 把 RGBA 位图编码成 PNG 字节（剪贴板、应用图标用）。
 pub(crate) fn encode_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     image
@@ -61,7 +61,8 @@ pub(crate) fn capture_window(
             app_id,
             cursor_degraded,
             trace,
-        );
+        )
+        .map(|capture| capture.message);
     }
     #[cfg(target_os = "macos")]
     {
@@ -87,6 +88,7 @@ pub(crate) fn capture_window(
             None,
             trace,
         )
+        .map(|capture| capture.message)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -135,6 +137,7 @@ pub(crate) fn capture_window(
             cursor_degraded,
             trace,
         )
+        .map(|capture| capture.message)
     }
 }
 
@@ -186,6 +189,11 @@ fn cursor_degrade_note(error: &str) -> String {
     format!("（未能包含鼠标光标：{short}{ellipsis}）")
 }
 
+pub(crate) struct Captured {
+    pub(crate) message: String,
+    pub(crate) snapshot_id: Option<String>,
+}
+
 /// 统一收尾：存入历史、放进剪贴板，并给出闪烁/音效提示。
 /// `cursor_degraded`：Linux 带光标静帧失败后回退时的说明，会拼进成功文案。
 pub(crate) fn finalize_capture(
@@ -196,7 +204,7 @@ pub(crate) fn finalize_capture(
     app_id: Option<String>,
     cursor_degraded: Option<String>,
     trace: CaptureTrace,
-) -> Result<String, String> {
+) -> Result<Captured, String> {
     if image.width() == 0 || image.height() == 0 {
         return Err("截取结果为空图像".into());
     }
@@ -217,98 +225,235 @@ pub(crate) fn finalize_capture(
     );
     trace.mark_capture_ready();
 
-    // 截图固定「复制 + 存历史」；存失败不阻断剪贴板。
-    let archived =
-        match snapshots::store_snapshot_traced(state, &image, app_name, app_id.clone(), &trace) {
-            Ok(_) => true,
+    // Borrow the original pixels. Even if copying fails, always attempt the archive.
+    let copied = if os::clipboard_history_supported() {
+        clipboard_history::copy_snapshot_to_clipboard(&image)
+    } else {
+        clipboard::copy_image(&image)
+    };
+    trace.mark("clipboard");
+    let snapshot_id =
+        match snapshots::store_snapshot_traced(app, state, &image, app_name, app_id, &trace) {
+            Ok(record) => {
+                let _ = app.emit("snapshots-changed", &record);
+                Some(record.id)
+            }
             Err(error) => {
                 eprintln!("snapshot: could not save snapshot for {app_name}: {error}");
-                false
+                if copied.is_ok() && os::clipboard_history_supported() {
+                    clipboard_history::record_unarchived(app, state, image);
+                }
+                None
             }
         };
-    if archived {
-        let _ = app.emit("snapshots-changed", ());
-    }
-
-    if archived {
-        clipboard_history::copy_snapshot_to_clipboard(image)?;
-    } else {
-        clipboard::copy_image(image)?;
-    }
-    trace.mark("clipboard");
-
+    copied?;
     let _ = app.emit("pet-event", "capture.success");
     let suffix = cursor_degraded.unwrap_or_default();
-    if interface_is_english() {
-        let head = if archived {
-            format!("Copied {app_name} and saved it to History.")
-        } else {
-            format!("Copied {app_name}, but couldn’t save it to History.")
-        };
-        return Ok(format!("{head}{suffix}"));
-    }
-    if archived {
-        Ok(format!("已复制 {app_name} 并存入历史{suffix}"))
-    } else {
-        Ok(format!("已复制 {app_name}（未能存入历史）{suffix}"))
-    }
+    let message = match (interface_is_english(), snapshot_id.is_some()) {
+        (true, true) => format!("Copied {app_name} and saved it to History.{suffix}"),
+        (true, false) => format!("Copied {app_name}, but couldn’t save it to History.{suffix}"),
+        (false, true) => format!("已复制 {app_name} 并存入历史{suffix}"),
+        (false, false) => format!("已复制 {app_name}（未能存入历史）{suffix}"),
+    };
+    Ok(Captured {
+        message,
+        snapshot_id,
+    })
 }
 
 pub(crate) struct AnnotateSession {
     id: u64,
-    png: Vec<u8>,
     source: snapshots::SnapshotSource,
+}
+
+fn next_annotate_session_id() -> u64 {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+    SEQUENCE.fetch_add(1, Ordering::Relaxed)
 }
 
 pub(crate) fn open_annotate_window(
     app: &AppHandle,
     state: &AppState,
-    image: &RgbaImage,
     source: snapshots::SnapshotSource,
+    replacing: Option<u64>,
 ) -> Result<(), String> {
-    let png = encode_png(image)?;
-    static SEQUENCE: AtomicU64 = AtomicU64::new(1);
-    let title = source.record.app_name.clone();
-    *state.annotate_session.lock() = Some(AnnotateSession {
-        id: SEQUENCE.fetch_add(1, Ordering::Relaxed),
-        png,
-        source,
-    });
-    let window = app
-        .get_webview_window("annotate")
-        .ok_or_else(|| "标注窗口不存在".to_string())?;
-    let monitor = window
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| window.primary_monitor().ok().flatten());
+    let window = app.get_webview_window("annotate").ok_or("标注窗口不存在")?;
+    let (width_px, height_px) = (source.record.width, source.record.height);
+    let (session_id, previous) = {
+        let mut current = state.annotate_session.lock();
+        if let Some(existing) = current.as_ref() {
+            if replacing.is_none() {
+                let changed = existing.source.record.id != source.record.id;
+                drop(current);
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+                if changed {
+                    window
+                        .emit("markup-request", &source.record.id)
+                        .map_err(|e| e.to_string())?;
+                }
+                return Ok(());
+            }
+        }
+        if current.as_ref().map(|s| s.id) != replacing {
+            return Err("待标注的截图已更换，请重新打开标注".into());
+        }
+        let id = next_annotate_session_id();
+        (id, current.replace(AnnotateSession { id, source }))
+    };
+    let monitor = annotate_target_monitor(app, &window, replacing.is_some());
     let scale = monitor
         .as_ref()
         .map(|monitor| monitor.scale_factor())
-        .unwrap_or_else(|| window.scale_factor().unwrap_or(1.0));
+        .unwrap_or_else(|| window.scale_factor().unwrap_or(1.0))
+        .max(0.1);
     let work_area = monitor.as_ref().map(|monitor| monitor.work_area().size);
     let (width, height) = annotate_window_logical_size(
-        image.width(),
-        image.height(),
+        width_px,
+        height_px,
         scale,
         work_area.map_or(1200, |size| size.width),
         work_area.map_or(800, |size| size.height),
     );
     let _ = window.unminimize();
     let _ = window.unmaximize();
-    let _ = window.set_size(LogicalSize::new(width, height));
     if let Some(monitor) = monitor {
         let area = monitor.work_area();
-        let x = area.position.x as f64 + (area.size.width as f64 - width * scale) / 2.0;
-        let y = area.position.y as f64 + (area.size.height as f64 - height * scale) / 2.0;
-        let _ = window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+        #[cfg(target_os = "windows")]
+        {
+            let _ = os::place_decorated_window(
+                &window,
+                (
+                    area.position.x,
+                    area.position.y,
+                    area.size.width,
+                    area.size.height,
+                ),
+                width,
+                height,
+                scale,
+            );
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let (x, y) = centered_work_area_origin(
+                (
+                    area.position.x,
+                    area.position.y,
+                    area.size.width,
+                    area.size.height,
+                ),
+                (
+                    (width * scale).round().max(1.0) as u32,
+                    (height * scale).round().max(1.0) as u32,
+                ),
+            );
+            // AppKit NSWindow 以左下角为 frame 原点：先定逻辑尺寸再设定顶左逻辑坐标，
+            // 否则后调 set_size 会保持底边不动而导致顶边竖直偏移。
+            let _ = window.set_size(LogicalSize::new(width, height));
+            let _ = window.set_position(tauri::LogicalPosition::new(
+                (f64::from(x) / scale).round(),
+                (f64::from(y) / scale).round(),
+            ));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let (x, y) = centered_work_area_origin(
+                (
+                    area.position.x,
+                    area.position.y,
+                    area.size.width,
+                    area.size.height,
+                ),
+                (
+                    (width * scale).round().max(1.0) as u32,
+                    (height * scale).round().max(1.0) as u32,
+                ),
+            );
+            if os::global_coordinates_available() {
+                let _ = window.set_position(tauri::LogicalPosition::new(
+                    (f64::from(x) / scale).round(),
+                    (f64::from(y) / scale).round(),
+                ));
+            }
+            let _ = window.set_size(LogicalSize::new(width, height));
+        }
     } else {
+        let _ = window.set_size(LogicalSize::new(width, height));
         let _ = window.center();
     }
-    window.show().map_err(|error| error.to_string())?;
-    window.set_focus().map_err(|error| error.to_string())?;
-    let _ = app.emit("annotate-ready", json!({ "title": title }));
+    if let Err(error) = window.show().and_then(|()| window.set_focus()) {
+        let mut current = state.annotate_session.lock();
+        if current.as_ref().map(|s| s.id) == Some(session_id) {
+            *current = previous;
+        }
+        return Err(error.to_string());
+    }
+    // The editor reads its replacement session on command completion. Only
+    // an externally opened document needs to wake the window with an event.
+    if replacing.is_none() {
+        let _ = window.emit("annotate-ready", ());
+    }
     Ok(())
+}
+
+pub(crate) fn centered_work_area_origin(
+    (work_x, work_y, work_width, work_height): (i32, i32, u32, u32),
+    (outer_width, outer_height): (u32, u32),
+) -> (i32, i32) {
+    let dx = (i64::from(work_width) - i64::from(outer_width)).max(0) / 2;
+    let dy = (i64::from(work_height) - i64::from(outer_height)).max(0) / 2;
+    (
+        (i64::from(work_x) + dx).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+        (i64::from(work_y) + dy).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+    )
+}
+
+fn cursor_monitor(app: &AppHandle, window: &tauri::WebviewWindow) -> Option<tauri::Monitor> {
+    #[cfg(target_os = "macos")]
+    let point = os::cursor_position()?;
+    #[cfg(not(target_os = "macos"))]
+    let point = actions::native_cursor_position(app)?;
+
+    let monitors = window.available_monitors().unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    let rects: Vec<(f64, f64, f64, f64)> = monitors
+        .iter()
+        .map(|m| {
+            let scale = m.scale_factor().max(0.1);
+            let pos = m.position().to_logical::<f64>(scale);
+            let size = m.size().to_logical::<f64>(scale);
+            (pos.x, pos.y, size.width, size.height)
+        })
+        .collect();
+    #[cfg(not(target_os = "macos"))]
+    let rects: Vec<(f64, f64, f64, f64)> = monitors
+        .iter()
+        .map(actions::physical_monitor_rect)
+        .collect();
+    actions::nearest_monitor_index(&rects, point.0, point.1)
+        .and_then(|index| monitors.into_iter().nth(index))
+        .or_else(|| app.monitor_from_point(point.0, point.1).ok().flatten())
+}
+
+fn annotate_target_monitor(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    keep_current: bool,
+) -> Option<tauri::Monitor> {
+    if keep_current {
+        window
+            .current_monitor()
+            .ok()
+            .flatten()
+            .or_else(|| cursor_monitor(app, window))
+            .or_else(|| window.primary_monitor().ok().flatten())
+    } else {
+        cursor_monitor(app, window)
+            .or_else(|| window.current_monitor().ok().flatten())
+            .or_else(|| window.primary_monitor().ok().flatten())
+    }
 }
 
 /// 截图尺寸是物理像素，窗口尺寸是逻辑像素。按 DPI 换算后再限制到工作区，
@@ -351,8 +496,16 @@ fn annotate_window_logical_size(
     )
 }
 
-fn annotate_data_url(session: &AnnotateSession) -> String {
-    format!("data:image/png;base64,{}", BASE64.encode(&session.png))
+pub(crate) fn markup_source(state: &AppState, id: &str) -> Result<(&'static str, Vec<u8>), String> {
+    let path = {
+        let current = state.annotate_session.lock();
+        let source = &active_session(&current, id.parse().map_err(|_| "找不到这条快照")?)?.source;
+        trash::checked_file(&source.directory, &source.record.file_name)?
+    };
+    let mime = snapshots::mime_for_snapshot_file(
+        path.file_name().and_then(OsStr::to_str).unwrap_or_default(),
+    );
+    Ok((mime, fs::read(path).map_err(|_| "快照文件已被移动或删除")?))
 }
 
 #[tauri::command]
@@ -361,92 +514,97 @@ pub(crate) fn get_annotate_session(state: State<'_, AppState>) -> Option<Value> 
         json!({
             "id": session.id,
             "title": session.source.record.app_name,
-            "imageData": annotate_data_url(session),
+
         })
     })
 }
 
-fn active_session(
-    session: &Option<AnnotateSession>,
-    session_id: Option<u64>,
-) -> Result<&AnnotateSession, String> {
+fn active_session(session: &Option<AnnotateSession>, id: u64) -> Result<&AnnotateSession, String> {
     session
         .as_ref()
-        .filter(|session| session_id.is_none_or(|id| id == session.id))
-        .ok_or_else(|| "待标注的截图已更换，请重新打开标注".into())
+        .filter(|s| s.id == id)
+        .ok_or_else(|| "待标注的截图已更换，请重新打开标注".to_string())
 }
 
-fn decode_png_base64(data: &str) -> Result<RgbaImage, String> {
-    let trimmed = data
-        .strip_prefix("data:image/png;base64,")
-        .or_else(|| data.strip_prefix("data:image/jpeg;base64,"))
-        .unwrap_or(data);
-    let bytes = BASE64
-        .decode(trimmed.trim())
-        .map_err(|error| format!("标注图解码失败：{error}"))?;
-    image::load_from_memory(&bytes)
-        .map(|img| img.to_rgba8())
-        .map_err(|error| format!("标注图解析失败：{error}"))
-}
-
-fn keep_markup(
-    app: &AppHandle,
-    state: &AppState,
-    session: &AnnotateSession,
-    image: &RgbaImage,
-    changed: Option<bool>,
-) -> Result<String, String> {
-    if changed == Some(false) {
-        return Ok(session.source.record.id.clone());
-    }
-    let edited = snapshots::replace_snapshot(state, &session.source, image)?;
-    let _ = app.emit("snapshots-changed", ());
-    Ok(edited.id)
-}
-
-/// 标注窗口唯一的出口：编辑版存入历史并替换原图（原图移入回收站）。
+/// Receive a binary PNG only if the image actually changed. Never encode the
+/// source a second time just to display it in a WebView.
 #[tauri::command]
-pub(crate) async fn annotate_save_copy(
+pub(crate) async fn commit_markup(
     app: AppHandle,
-    image_data: String,
-    session_id: Option<u64>,
-    changed: Option<bool>,
-) -> Result<String, String> {
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<String>, String> {
+    let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok());
+    let id = header("x-session")
+        .and_then(|v| v.parse().ok())
+        .ok_or("待标注的截图已更换，请重新打开标注")?;
+    let (save, copy) = match header("x-action") {
+        Some("save") => (true, false),
+        Some("copy") => (false, true),
+        Some("both") => (true, true),
+        _ => return Err("未知快捷键动作".into()),
+    };
+    let data = match request.body() {
+        tauri::ipc::InvokeBody::Raw(data) => data.clone(),
+        _ => return Err("截图尚未加载完成".into()),
+    };
     on_worker(app, move |app, state| {
-        let image = decode_png_base64(&image_data)?;
-        let current = state.annotate_session.lock();
-        keep_markup(
-            app,
-            state,
-            active_session(&current, session_id)?,
-            &image,
-            changed,
-        )?;
-        Ok(ui_text("已存入历史记录", "Saved to History").into())
+        let mut current = state.annotate_session.lock();
+        active_session(&current, id)?;
+        let session = current.as_mut().unwrap();
+        let changed = !data.is_empty();
+        if !changed && !copy {
+            return Ok(None);
+        }
+        let image = if changed {
+            image::load_from_memory(&data)
+        } else {
+            image::open(trash::checked_file(
+                &session.source.directory,
+                &session.source.record.file_name,
+            )?)
+        }
+        .map_err(|e| format!("标注图解析失败：{e}"))?
+        .into_rgba8();
+        if save && changed {
+            let edited = snapshots::replace_snapshot(state, &session.source, &image)?;
+            overlay::dismiss_pin(app, &session.source.record.id);
+            recognition::add(app, state, &session.source.directory, &edited);
+            session.source.record = edited;
+            let _ = app.emit("snapshots-changed", ());
+        }
+        if copy {
+            let result = if save || !changed {
+                clipboard_history::copy_snapshot_to_clipboard(&image)
+            } else {
+                clipboard::copy_image(&image)
+            };
+            if save && changed {
+                if result.is_err() {
+                    // Advance session ID so reopening the committed image uses a fresh
+                    // media://markup/<id> URL instead of hitting the document image cache.
+                    session.id = next_annotate_session_id();
+                }
+                // A retry must operate on the edited record, not archive it a second time.
+                return Ok(result.err());
+            }
+            result?;
+        }
+        Ok(None)
     })
     .await
 }
 
 #[tauri::command]
 pub(crate) fn annotate_close(app: AppHandle, state: State<'_, AppState>, session_id: Option<u64>) {
-    hide_annotate_window(&app, &state, session_id);
-}
-
-fn hide_annotate_window(app: &AppHandle, state: &AppState, session_id: Option<u64>) {
     let mut current = state.annotate_session.lock();
-    if session_id.is_some() && active_session(&current, session_id).is_err() {
-        return;
+    match (&*current, session_id) {
+        (Some(active), Some(id)) if active.id == id => *current = None,
+        (None, _) => {}
+        _ => return,
     }
-    *current = None;
+    drop(current);
     if let Some(window) = app.get_webview_window("annotate") {
         let _ = window.hide();
-    }
-}
-
-/// 标题栏的关闭键只隐藏标注窗；窗口本身留给下一次截图或历史预览复用。
-pub(crate) fn conceal_annotate_window(app: &AppHandle) {
-    if let Some(state) = app.try_state::<AppState>() {
-        hide_annotate_window(app, &state, None);
     }
 }
 
@@ -469,7 +627,14 @@ pub(crate) fn capture_fullscreen_image(
 ) -> Result<(RgbaImage, String, Option<String>), String> {
     #[cfg(target_os = "macos")]
     os::require_screen_capture_access()?;
-    let monitor = primary_monitor()?;
+    capture_monitor_image(primary_monitor()?, include_cursor, trace)
+}
+
+pub(crate) fn capture_monitor_image(
+    monitor: Monitor,
+    include_cursor: bool,
+    trace: &CaptureTrace,
+) -> Result<(RgbaImage, String, Option<String>), String> {
     let name = monitor
         .name()
         .unwrap_or_else(|_| ui_text("全屏", "Full Screen").into());
@@ -561,7 +726,7 @@ mod blend_tests {
 
 #[cfg(test)]
 mod annotate_window_tests {
-    use super::annotate_window_logical_size;
+    use super::{annotate_window_logical_size, centered_work_area_origin};
 
     #[test]
     fn high_dpi_large_capture_stays_inside_the_work_area() {
@@ -610,6 +775,23 @@ mod annotate_window_tests {
         assert_eq!(
             annotate_window_logical_size(800, 2400, 1.0, 2560, 1440),
             (720.0, 900.0)
+        );
+    }
+
+    #[test]
+    fn centered_work_area_origin_accounts_for_decorated_outer_frame_without_taskbar_overlap() {
+        // Tall capture on 1920x920 work area (1.0x): client height is 872, Win32 decorated outer height is 872 + 39 = 911.
+        // Centering by outer size keeps bottom at 4 + 911 = 915 <= 920 (above taskbar), instead of 24 + 911 = 935.
+        let (client_w, client_h) = annotate_window_logical_size(1600, 1200, 1.0, 1920, 920);
+        let outer = (client_w as u32 + 16, client_h as u32 + 39);
+        let (x, y) = centered_work_area_origin((-1920, 0, 1920, 920), outer);
+        assert!(x >= -1920 && x + outer.0 as i32 <= 0);
+        assert!(y >= 0 && y + outer.1 as i32 <= 920);
+
+        // Even if custom OS chrome makes outer height exceed a tiny work area, top y never slips above work_y.
+        assert_eq!(
+            centered_work_area_origin((3840, 40, 1366, 700), (1400, 760)),
+            (3840, 40)
         );
     }
 }

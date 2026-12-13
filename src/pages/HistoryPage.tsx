@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CheckCheck, FolderOpen, Trash2, X } from "lucide-react";
 import {
   annotateSnapshot,
@@ -9,7 +9,7 @@ import {
   listSnapshots,
   onRecordingsChanged,
   onSnapshotsChanged,
-  openSnapshotsDir,
+  copyImageText, setMediaFlags, pinSnapshot, openSnapshotsDir, openRecordingLocation,
 } from "../lib/backend";
 import { formatBytes, groupByDay } from "../lib/format";
 import { appIdSearchName, matchesSearchEntry } from "../lib/dateSearch";
@@ -27,7 +27,9 @@ import { PhotoViewer } from "../components/PhotoViewer";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { LoadingState } from "../components/LoadingState";
 import { SearchField } from "../components/SearchField";
-import { Menu, MenuItem } from "../components/Menu";
+import { Menu, MenuItem, MenuSeparator } from "../components/Menu";
+import { useImageText } from "../hooks/useImageText";
+import { defaultFilter, HistoryFilters } from "../components/HistoryFilters";
 import { Keys } from "../components/ui/Keys";
 import { Toolbar } from "../app/Shell";
 import { acceleratorOf } from "../lib/shortcuts";
@@ -55,6 +57,7 @@ function sameSnapshots(a: SnapshotRecord[] | null, b: SnapshotRecord[]): boolean
       || x.width !== y.width
       || x.height !== y.height
       || x.fileName !== y.fileName
+      || x.favorite !== y.favorite || x.pinned !== y.pinned
       || x.appName !== y.appName
       || x.appId !== y.appId
     ) {
@@ -70,10 +73,11 @@ function sameRecordings(a: RecordingRecord[], b: RecordingRecord[]): boolean {
     const x = a[i];
     const y = b[i];
     if (
-      x.id !== y.id
+      x.id !== y.id || x.managed !== y.managed
       || x.createdAt !== y.createdAt
       || x.sizeBytes !== y.sizeBytes
       || x.fileName !== y.fileName
+      || x.favorite !== y.favorite || x.pinned !== y.pinned
       || x.appName !== y.appName
       || x.appId !== y.appId
     ) {
@@ -83,9 +87,12 @@ function sameRecordings(a: RecordingRecord[], b: RecordingRecord[]): boolean {
   return true;
 }
 
+type HistoryChange = <T extends SnapshotRecord | RecordingRecord>(items: T[]) => T[];
+type HistoryRead = { pending: HistoryChange[] | null; applied?: boolean };
+
 /** 历史：日期自然随列表滚动 + 同行等高拼图 + 右侧极简时间尺；悬停左右浮出无损原图与元信息预览，点击快照直达标注。 */
 export function HistoryPage({ active = true }: { active?: boolean } = {}) {
-  const { settings, notify, conflicts, pendingPreviewId, consumePreviewId, navigate, pageCache } = useApp();
+  const { settings, caps, notify, conflicts, pendingPreviewId, consumePreviewId, navigate, pageCache } = useApp();
   const { t, language } = useI18n();
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -95,11 +102,10 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   const [snapshots, setSnapshots] = useState<SnapshotRecord[] | null>(() => cachedHistory?.snapshots ?? null);
   const [recordings, setRecordings] = useState<RecordingRecord[]>(() => cachedHistory?.recordings ?? []);
   const snapshotsRef = useRef<SnapshotRecord[] | null>(snapshots);
-  snapshotsRef.current = snapshots;
   const recordingsRef = useRef<RecordingRecord[]>(recordings);
-  recordingsRef.current = recordings;
   const [recordingMeta, setRecordingMeta] = useState<Record<string, RecordingMeta>>(() => cachedMeta);
   const metaRef = useRef<Record<string, RecordingMeta>>(cachedMeta);
+  const [filter, setFilter] = useState(defaultFilter);
   const [query, setQuery] = useState("");
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -128,11 +134,10 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     }
     return 0;
   });
-  const known = useRef<Set<string> | null>(
-    cachedHistory
-      ? new Set(mergeTimeline(cachedHistory.snapshots, cachedHistory.recordings, cachedMeta).map((item) => item.id))
-      : null,
-  );
+  const known = useRef<Set<string> | null>(null);
+  const reads = useRef<Record<MediaItem["kind"], HistoryRead>>({
+    snapshot: { pending: null }, recording: { pending: null },
+  });
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const flip = useFlip(listRef);
@@ -182,7 +187,8 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   }, [notify]);
 
   const reportMeta = useCallback((id: string, meta: RecordingMeta) => {
-    if (metaRef.current[id]?.durationMs === meta.durationMs && metaRef.current[id]?.width === meta.width) return;
+    const previous = metaRef.current[id];
+    if (previous?.durationMs === meta.durationMs && previous.width === meta.width && previous.height === meta.height) return;
     metaRef.current = { ...metaRef.current, [id]: meta };
     setRecordingMeta(metaRef.current);
     setHoverAnchor((current) => (
@@ -192,33 +198,44 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     ));
   }, []);
 
-  const refresh = useCallback(async () => {
-    try {
-      const snapList = await listSnapshots();
-      const snaps = Array.isArray(snapList) ? snapList : [];
-      const recList = await listRecordings().catch(() => [] as RecordingRecord[]);
-      const recs = Array.isArray(recList) ? recList : [];
-      if (
-        snapshotsRef.current !== null
-        && sameSnapshots(snapshotsRef.current, snaps)
-        && sameRecordings(recordingsRef.current, recs)
-      ) {
-        return;
+  const refresh = useCallback(async (kind?: MediaItem["kind"]) => {
+    const request = async (type: MediaItem["kind"]) => {
+      const changes: HistoryChange[] = [];
+      const read: HistoryRead = { pending: changes };
+      reads.current[type] = read;
+      try {
+        if (type === "snapshot") {
+          let next = await listSnapshots();
+          if (read !== reads.current.snapshot || !Array.isArray(next)) return;
+          for (const change of changes) next = change(next);
+          read.applied = true;
+          if (snapshotsRef.current && sameSnapshots(snapshotsRef.current, next)) return;
+          if (snapshotsRef.current && activeRef.current) flip.capture();
+          snapshotsRef.current = next;
+          setSnapshots(next);
+        } else {
+          let next = await listRecordings();
+          if (read !== reads.current.recording || !Array.isArray(next)) return;
+          for (const change of changes) next = change(next);
+          read.applied = true;
+          if (sameRecordings(recordingsRef.current, next)) return;
+          if (activeRef.current) flip.capture();
+          recordingsRef.current = next;
+          setRecordings(next);
+        }
+      } catch (error) {
+        if (read !== reads.current[type]) return;
+        if (type === "snapshot" && !snapshotsRef.current) {
+          snapshotsRef.current = [];
+          setSnapshots(snapshotsRef.current);
+        }
+        notify(errorText(error), "error");
+      } finally {
+        read.pending = null;
       }
-      const next = mergeTimeline(snaps, recs, metaRef.current);
-      if (known.current && activeRef.current) {
-        const added = next.filter((item) => !known.current!.has(item.id)).map((item) => item.id);
-        if (added.length) setFresh(new Set(added));
-      }
-      known.current = new Set(next.map((item) => item.id));
-      if (snapshotsRef.current !== null && activeRef.current) flip.capture();
-      setSnapshots(snaps);
-      setRecordings(recs);
-    } catch (error) {
-      setSnapshots([]);
-      notify(errorText(error), "error");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    };
+    if (kind) await request(kind);
+    else await Promise.all([request("snapshot"), request("recording")]);
   }, []);
 
   useEffect(() => {
@@ -232,8 +249,17 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
 
   useEffect(() => {
     void refresh();
-    const pendingSnapshots = onSnapshotsChanged(() => void refresh());
-    const pendingRecordings = onRecordingsChanged(() => void refresh());
+    const pendingSnapshots = onSnapshotsChanged((record) => {
+      // A capture event carries the saved record. Other changes (edits, restores,
+      // directory changes) invalidate the snapshot list only.
+      if (reads.current.snapshot.pending || !record?.id || !snapshotsRef.current) return void refresh("snapshot");
+      if (snapshotsRef.current.some((item) => item.id === record.id)) return;
+      if (activeRef.current) flip.capture();
+      const next = [record, ...snapshotsRef.current];
+      snapshotsRef.current = next;
+      setSnapshots(next);
+    });
+    const pendingRecordings = onRecordingsChanged(() => void refresh("recording"));
     return () => {
       void pendingSnapshots.then((unlisten) => unlisten()).catch(() => {});
       void pendingRecordings.then((unlisten) => unlisten()).catch(() => {});
@@ -256,21 +282,25 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     }
   }, [active, dismissHoverCold, refresh]);
 
+  const items = useMemo(
+    () => (snapshots === null ? null : mergeTimeline(snapshots, recordings, recordingMeta)),
+    [snapshots, recordings, recordingMeta],
+  );
+
   useEffect(() => {
     if (!pendingPreviewId) {
       pendingHandled.current = null;
       return;
     }
-    if (!active || snapshots === null || pendingHandled.current === pendingPreviewId) return;
+    if (!active || items === null || pendingHandled.current === pendingPreviewId) return;
     pendingHandled.current = pendingPreviewId;
-    const items = mergeTimeline(snapshots, recordings, metaRef.current);
     const item = items.find((item) => item.id === pendingPreviewId);
     if (item) {
       if (item.kind === "snapshot") annotateItem(item);
       else setPreviewId(item.id);
     }
     consumePreviewId();
-  }, [active, pendingPreviewId, snapshots, recordings, consumePreviewId, annotateItem]);
+  }, [active, pendingPreviewId, items, consumePreviewId, annotateItem]);
 
   useEffect(() => {
     if (!fresh.size) return;
@@ -278,19 +308,50 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     return () => window.clearTimeout(timer);
   }, [fresh]);
 
-  const items = useMemo(
-    () => (snapshots === null ? null : mergeTimeline(snapshots, recordings, recordingMeta)),
-    [snapshots, recordings, recordingMeta],
-  );
-  const filtered = useMemo(() => {
-    const all = items ?? [];
-    if (!query.trim()) return all;
-    return all.filter((item) => matchesSearchEntry(item.createdAt, [item.appName, appIdSearchName(item.appId)], query));
-  }, [items, query]);
-  const groups = useMemo(() => {
+  useEffect(() => {
+    if (!items) return;
+    const previous = known.current;
+    if (previous && activeRef.current) {
+      const added = items.filter((item) => !previous.has(item.id)).map((item) => item.id);
+      if (added.length) setFresh(new Set(added));
+    }
+    known.current = new Set(items.map((item) => item.id));
+  }, [items]);
+  const textMatches = useImageText(query, active && !!settings.indexText);
+  const { filtered, groups, visibleIds } = useMemo(() => {
     void language;
-    return groupByDay(filtered, (item) => item.createdAt);
-  }, [filtered, language]);
+    const pinned: MediaItem[] = [];
+    const regular: MediaItem[] = [];
+    const visibleIds: string[] = [];
+    const search = query.trim();
+    for (const item of items ?? []) {
+      if ((filter.kind !== "all" && item.kind !== filter.kind)
+        || (filter.favorites && !item.favorite) || (filter.pinned && !item.pinned)
+        || (filter.source && item.appName !== filter.source)) continue;
+      if (search && !matchesSearchEntry(
+        item.createdAt,
+        [item.appName, item.fileName, appIdSearchName(item.appId)],
+        search,
+        undefined,
+        textMatches ? (token) => textMatches.get(token)?.has(item.id) ?? false : undefined,
+      )) continue;
+      if (item.managed !== false) visibleIds.push(item.id);
+      (item.pinned && !filter.largest ? pinned : regular).push(item);
+    }
+    if (filter.largest) {
+      regular.sort((a, b) => b.sizeBytes - a.sizeBytes);
+      const groups = regular.length ? [{ key: "largest", label: t("大文件优先"), items: regular }] : [];
+      return { filtered: regular, groups, visibleIds };
+    }
+    const groups = groupByDay(regular, (item) => item.createdAt);
+    if (pinned.length) groups.unshift({ key: "pinned", label: t("已置顶"), items: pinned });
+    return { filtered: pinned.length ? pinned.concat(regular) : regular, groups, visibleIds };
+  }, [items, query, filter, textMatches, language, t]);
+
+  useLayoutEffect(() => {
+    const target = hoveredTargetRef.current;
+    if (target && !target.node.isConnected) dismissHoverCold();
+  }, [filtered, dismissHoverCold]);
 
   const hasGroups = items !== null && groups.length > 0;
   useEffect(() => {
@@ -380,6 +441,26 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   }, []);
 
   useEffect(() => {
+    if (!items) return;
+    const selectable = new Set(items.filter((item) => item.managed !== false).map((item) => item.id));
+    setSelected((current) => {
+      if (current.size === 0) return current;
+      let pruned = false;
+      for (const id of current) {
+        if (!selectable.has(id)) {
+          pruned = true;
+          break;
+        }
+      }
+      return pruned ? new Set([...current].filter((id) => selectable.has(id))) : current;
+    });
+    setAnchor((current) => (current && !selectable.has(current) ? null : current));
+    if (selecting && selectable.size === 0) {
+      exitSelecting();
+    }
+  }, [items, selecting, exitSelecting]);
+
+  useEffect(() => {
     if (selecting || previewId || confirming || contextMenu) {
       dismissHoverCold();
     }
@@ -405,7 +486,8 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
 
   const toggle = useCallback((id: string, range: boolean) => {
     const currentAnchor = anchorRef.current;
-    const list = filteredRef.current;
+    const list = filteredRef.current.filter((item) => item.managed !== false);
+    if (!list.some((item) => item.id === id)) return;
     let usedRange = false;
     setSelected((current) => {
       const next = new Set(current);
@@ -462,8 +544,9 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   const open = useCallback((item: MediaItem, event: React.MouseEvent) => {
     dismissHoverCold();
     if (selectingRef.current) {
+      if (item.managed === false) return;
       toggle(item.id, event.shiftKey);
-    } else if (event.shiftKey) {
+    } else if (event.shiftKey && item.managed !== false) {
       setSelecting(true);
       toggle(item.id, false);
     } else if (item.kind === "snapshot") {
@@ -490,6 +573,24 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     action(contextMenu.item);
   }
 
+  // Patch only the affected IDs. A read already in progress needs the same
+  // change when it resolves. A newer list from the backend takes precedence.
+  async function changeHistory(kind: MediaItem["kind"], write: () => Promise<void>, change: HistoryChange) {
+    const read = reads.current[kind];
+    await write();
+    if (read !== reads.current[kind] && reads.current[kind].applied) return;
+    if (read === reads.current[kind]) read.pending?.push(change);
+    if (kind === "snapshot") {
+      const next = change(snapshotsRef.current ?? []);
+      snapshotsRef.current = next;
+      setSnapshots(next);
+    } else {
+      const next = change(recordingsRef.current);
+      recordingsRef.current = next;
+      setRecordings(next);
+    }
+  }
+
   async function remove(ids: string[]) {
     if (!ids.length) return false;
     setDeleting(true);
@@ -503,21 +604,24 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
       for (const item of all) {
         if (!idSet.has(item.id)) continue;
         if (item.kind === "snapshot") snapIds.push(item.id);
-        else recIds.push(item.id);
+        else if (item.managed !== false) recIds.push(item.id);
       }
-      const [nextSnaps, nextRecs] = await Promise.all([
-        snapIds.length ? deleteSnapshots(snapIds) : Promise.resolve(snapshots ?? []),
-        recIds.length ? deleteRecordings(recIds) : Promise.resolve(recordings),
-      ]);
-      const next = mergeTimeline(nextSnaps, nextRecs, metaRef.current);
-      known.current = new Set(next.map((item) => item.id));
       flip.capture();
-      setSnapshots(nextSnaps);
-      setRecordings(nextRecs);
-      if (pageCache) pageCache.trash = null;
+      const deleteGroup = async (kind: MediaItem["kind"], group: string[]) => {
+        if (!group.length) return;
+        const removeGroup = kind === "snapshot" ? deleteSnapshots : deleteRecordings;
+        const removed = new Set(group);
+        await changeHistory(kind, () => removeGroup(group), (records) => records.filter((r) => !removed.has(r.id)));
+        if (pageCache) pageCache.trash = null;
+      };
+      const results = await Promise.allSettled([deleteGroup("snapshot", snapIds), deleteGroup("recording", recIds)]);
+      for (const result of results) if (result.status === "rejected") throw result.reason;
       setLeaving(new Set());
       setSelected((current) => new Set([...current].filter((id) => !idSet.has(id))));
-      notify(t(ids.length === 1 ? "已将 1 项移入回收站" : "已将 {count} 项移入回收站", { count: ids.length }));
+      const removedCount = snapIds.length + recIds.length;
+      if (removedCount > 0) {
+        notify(t(removedCount === 1 ? "已将 1 项移入回收站" : "已将 {count} 项移入回收站", { count: removedCount }));
+      }
       return true;
     } catch (error) {
       setLeaving(new Set());
@@ -537,15 +641,70 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     }
   }
 
+  async function copyRecognized(item: MediaItem) {
+    try {
+      await copyImageText(item.id);
+      notify(t("识别文字已复制"));
+    } catch (error) { notify(errorText(error), "error"); }
+  }
+
   function copyItem(item: MediaItem) {
     void copySnapshot(item.id)
       .then((message) => notify(message))
       .catch((error) => notify(errorText(error), "error"));
   }
 
+  async function flagItem(item: MediaItem, flag: "pinned" | "favorite") {
+    const next = { favorite: !!item.favorite, pinned: !!item.pinned, [flag]: !item[flag] };
+    try {
+      await changeHistory(
+        item.kind,
+        () => setMediaFlags(item.kind, item.id, next.favorite, next.pinned),
+        (records) => records.map((record) => record.id === item.id ? { ...record, ...next } : record),
+      );
+      setHoverAnchor((current) => current?.item.id === item.id
+        ? { ...current, item: { ...current.item, ...next } } : current);
+    } catch (error) { notify(errorText(error), "error"); }
+  }
+
   function deleteItem(item: MediaItem) {
     setDeleteIds(selecting && selected.has(item.id) ? [...selected] : [item.id]);
   }
+
+  function pinItem(item: MediaItem) {
+    void pinSnapshot(item.id).catch((error) => notify(errorText(error), "error"));
+  }
+
+  const tileShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!active || selecting || previewId || confirming || contextMenu || event.defaultPrevented
+      || event.repeat || event.isComposing || event.altKey || event.shiftKey) return;
+    const key = event.key.toLowerCase();
+    const copy = event.ctrlKey || event.metaKey;
+    if (copy ? key !== "c" : !["f", "p", "delete", "backspace"].includes(key)) return;
+    const focused = document.activeElement;
+    const editable = "input, textarea, select, [contenteditable], [role=textbox]";
+    if (focused?.closest(editable) || (event.target instanceof HTMLElement && event.target.closest(editable))
+      || window.getSelection()?.toString() || document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
+
+    // Pointer enter and keyboard focus both update the preview. Prefer its current target
+    // over the button that retained focus after a previous mouse click.
+    const hover = hoveredTargetRef.current;
+    const id = hover?.node.isConnected ? hover.id : focused?.closest<HTMLElement>(".tile-main[data-thumb-id]")?.dataset.thumbId;
+    if (!id) return;
+    const item = filtered.find((record) => record.id === id);
+    if (!item || item.managed === false || ((copy || key === "p") && item.kind !== "snapshot")) return;
+    event.preventDefault();
+    if (copy) copyItem(item);
+    else if (key === "p") pinItem(item);
+    else if (key === "f") void flagItem(item, "favorite");
+    else deleteItem(item);
+  });
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (event: KeyboardEvent) => tileShortcut(event);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active]);
 
   const selectedBytes = useMemo(
     () => (items ?? []).filter((item) => selected.has(item.id)).reduce((sum, item) => sum + item.sizeBytes, 0),
@@ -553,15 +712,15 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   );
 
   const total = items?.length ?? 0;
-  const visibleIds = useMemo(() => filtered.map((item) => item.id), [filtered]);
+  const selectableTotal = useMemo(() => (items ?? []).filter((item) => item.managed !== false).length, [items]);
   const previewRecords = filtered.length ? filtered : (items ?? []);
-  const allDeleting = total > 0 && deleteIds?.length === total;
+  const allDeleting = selectableTotal > 0 && deleteIds?.length === selectableTotal;
   const allVisibleSelected = visibleIds.length > 0 && selected.size >= visibleIds.length && visibleIds.every((id) => selected.has(id));
   const confirmDialog = usePresence(
     confirming
       ? {
           title: allDeleting
-            ? t(total === 1 ? "删除全部 1 项？" : "删除全部 {count} 项？", { count: total })
+            ? t(selectableTotal === 1 ? "删除全部 1 项？" : "删除全部 {count} 项？", { count: selectableTotal })
             : t(deleteIds.length === 1 ? "删除选中的 1 项？" : "删除选中的 {count} 项？", { count: deleteIds.length }),
           label: t("删除 {count} 项", { count: deleteIds.length }),
         }
@@ -584,9 +743,10 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
         >
           <MediaTile
             item={item}
+            recordingDir={settings.recordingDir || settings.saveDir}
             boxWidth={box.width}
             boxHeight={box.height}
-            selecting={selecting}
+            selecting={selecting && item.managed !== false}
             selected={selected.has(item.id)}
             onOpen={open}
             onMenu={openContextMenu}
@@ -610,6 +770,8 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
       handleHoverMove,
       handleHoverEnd,
       reportMeta,
+      settings.recordingDir,
+      settings.saveDir,
     ],
   );
 
@@ -638,8 +800,8 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     if (filtered.length === 0) {
       return (
         <p className="empty-line mw-empty-line">
-          {t("没有含「{query}」的历史记录。", { query: query.trim() })}
-          <button type="button" className="link" onClick={() => updateQuery("")}>{t("清除筛选")}</button>
+          {query.trim() ? t("没有含「{query}」的历史记录。", { query: query.trim() }) : t("没有符合筛选条件的记录。")}
+          {query.trim() && <button type="button" className="link" onClick={() => { setFilter(defaultFilter); updateQuery(""); }}>{t("清除筛选")}</button>}
         </p>
       );
     }
@@ -719,6 +881,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
         className="tb-btn"
         aria-label={selectAllLabel}
         title={selectAllLabel}
+        disabled={visibleIds.length === 0}
         onClick={() => {
           if (allVisibleSelected) {
             const vis = new Set(visibleIds);
@@ -739,7 +902,11 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     </Toolbar>
   ) : (
     <Toolbar title={t("历史")}>
-      <SearchField active={active} value={query} onChange={updateQuery} label={t("搜索截图")} placeholder={t("搜索应用名或日期")} />
+      <SearchField active={active} value={query} onChange={updateQuery} label={t("搜索截图")} placeholder={settings.indexText ? t("搜索应用、日期或图中文字") : t("搜索应用名或日期")} />
+      {active && items.length > 0 && <HistoryFilters value={filter} items={items} onChange={(next) => {
+        setFilter(next);
+        updateQuery(query);
+      }} />}
       <button type="button" className="tb-btn" aria-label={t("打开快照文件夹")} title={t("打开快照文件夹")} onClick={() => void revealFolder()}>
         <FolderOpen aria-hidden="true" />
       </button>
@@ -768,12 +935,22 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
 
       {active && contextMenu && (
         <Menu className="history-actions-menu" anchor={contextMenu.anchor} point={contextMenu.point} onClose={closeMenu} label={t("历史操作")}>
-          <MenuItem onSelect={() => menuAction(selectItem)}>
+          {contextMenu.item.managed !== false && <MenuItem onSelect={() => menuAction(selectItem)}>
             {selecting ? t(selected.has(contextMenu.item.id) ? "取消选择" : "选择") : t("多选")}
-          </MenuItem>
+          </MenuItem>}
           {contextMenu.item.kind === "snapshot" && <MenuItem onSelect={() => menuAction(copyItem)}>{t("复制")}</MenuItem>}
-          {contextMenu.item.kind === "snapshot" && <MenuItem onSelect={() => menuAction(annotateItem)}>{t("标注")}</MenuItem>}
-          <MenuItem danger onSelect={() => menuAction(deleteItem)}>{t("删除")}</MenuItem>
+          {contextMenu.item.kind === "snapshot" && caps?.textRecognition?.available && (
+            <MenuItem onSelect={() => menuAction(copyRecognized)}>{t("提取并复制文字")}</MenuItem>
+          )}
+          {contextMenu.item.kind === "snapshot" && <MenuItem onSelect={() => menuAction(pinItem)}>{t("贴到桌面")}</MenuItem>}
+          {contextMenu.item.managed !== false && <>
+            <MenuSeparator />
+            <MenuItem onSelect={() => menuAction((item) => void flagItem(item, "favorite"))}>{contextMenu.item.favorite ? t("取消收藏") : t("收藏")}</MenuItem>
+            <MenuItem onSelect={() => menuAction((item) => void flagItem(item, "pinned"))}>{contextMenu.item.pinned ? t("取消置顶") : t("置顶")}</MenuItem>
+          </>}
+          {contextMenu.item.kind === "recording" && <MenuItem onSelect={() => menuAction((item) => void openRecordingLocation(item.id).catch((e) => notify(errorText(e), "error")))}>{t("打开所在文件夹")}</MenuItem>}
+          {contextMenu.item.managed !== false && <MenuSeparator />}
+          {contextMenu.item.managed !== false && <MenuItem danger onSelect={() => menuAction(deleteItem)}>{t("删除")}</MenuItem>}
         </Menu>
       )}
 

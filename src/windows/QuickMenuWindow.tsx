@@ -1,13 +1,16 @@
+import "../styles.css";
+import "../styles/quick-menu.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   authorizeScreenCapture,
   copyText,
-  getRecordingStatus,
+  getRecordingStatus, overlayStatus, onOverlaysChanged, type OverlayStatus,
   getShortcutConflicts,
   hideQuickMenu,
   loadSettings,
   onPaletteOpened,
+  type PaletteMode,
   onSettingsChanged,
   polishText,
   platformCapabilities,
@@ -15,7 +18,7 @@ import {
   resizeQuickMenu,
   runAction,
   showPromptLibrary,
-  toggleRecording,
+  startRecording, stopCurrentRecording, onRecordingChanged,
 } from "../lib/backend";
 import { cachedWindows, confirmWindow, ensureFreshWindows, isScreenCapturePermissionError, prefetchWindows, refreshWindows } from "../lib/windowList";
 import { formatDuration } from "../lib/format";
@@ -28,7 +31,7 @@ import { actionAvailable } from "../lib/capabilities";
 
 type View = "menu" | "windows" | "polish";
 type Status = { kind: "busy" | "ok" | "error"; text: string };
-type Item = { id: "capture" | "fullscreen" | "scrolling" | "record" | "prompts" | "polish"; label: ReactNode; hint?: ReactNode; run: () => void };
+type Item = { id: "capture" | "region" | "markup" | "pins" | "unlock-pins" | "fullscreen" | "scrolling" | "record" | "prompts" | "polish"; label: ReactNode; hint?: ReactNode; run: () => void };
 
 /** 成功类提示停留多久后自动收起 */
 const OK_HIDE_DELAY_MS = 900;
@@ -54,14 +57,21 @@ export function QuickMenuWindow() {
   const [view, setView] = useState<View>("menu");
   const [directPicker, setDirectPicker] = useState(false);
   const [cursor, setCursor] = useState(0);
-  const [pickerMode, setPickerMode] = useState<"capture" | "record">("capture");
+  const [pickerMode, setPickerMode] = useState<PaletteMode>("capture");
   const [windows, setWindows] = useState<CapturableWindow[] | null>(null);
   const [capturePermissionRequired, setCapturePermissionRequired] = useState(false);
   const [pickerLoading, setPickerLoading] = useState(false);
-  const [recording, setRecording] = useState<RecordingStatus>({ active: false, target: null, startedAt: null });
+  const [overlays, setOverlays] = useState<OverlayStatus>();
+  const [recording, setRecording] = useState<RecordingStatus>({ phase: "idle", target: null, startedAt: null });
   const [conflicts, setConflicts] = useState<string[]>([]);
-  const [status, setStatus] = useState<Status | null>(null);
+  const [notice, setStatus] = useState<Status | null>(null);
+  const transitionLabel = recording.phase === "starting" ? t("正在启动录屏…")
+    : recording.phase === "saving" ? t("正在停止并保存录像…") : null;
+  const status: Status | null = view === "windows" && pickerMode === "record" && transitionLabel
+    ? { kind: "busy", text: transitionLabel }
+    : notice;
   const [opening, setOpening] = useState(0);
+  const [visible, setVisible] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   // 润色
@@ -82,14 +92,26 @@ export function QuickMenuWindow() {
   const openPickerRef = useRef<(mode: "capture" | "record", force?: boolean) => Promise<void>>(async () => {});
   const lastQuickMenuSize = useRef<{ width: number; height: number } | null>(null);
 
+  const recordingRevision = useRef(0);
+  const latestRecording = useRef(recording);
+  const recordingRequest = useRef(false);
+  const applyRecording = useCallback((next: RecordingStatus) => {
+    ++recordingRevision.current;
+    latestRecording.current = next;
+    setRecording(next);
+  }, []);
+  const overlayRevision = useRef(0);
   const refresh = useCallback(() => {
+    const pinRev = ++overlayRevision.current;
+    overlayStatus().then((value) => value && pinRev === overlayRevision.current && setOverlays(value)).catch(() => {});
     loadSettings().then(setSettings).catch(() => {});
     platformCapabilities().then((value) => setCaps(value ?? null)).catch(() => {});
-    getRecordingStatus().then((value) => value && setRecording(value)).catch(() => {});
+    const revision = ++recordingRevision.current;
+    getRecordingStatus().then((value) => value && revision === recordingRevision.current && applyRecording(value)).catch(() => {});
     getShortcutConflicts()
       .then((list) => setConflicts(Array.isArray(list) ? list : []))
       .catch(() => {});
-  }, []);
+  }, [applyRecording]);
 
   const reset = useCallback((initialView: View = "menu", direct = false) => {
     if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
@@ -114,6 +136,15 @@ export function QuickMenuWindow() {
   useEffect(() => {
     refresh();
     const opened = onPaletteOpened((mode) => {
+      setNow(Date.now());
+      setVisible(true);
+      if (mode === "region" || mode === "fullscreen") {
+        reset("windows", true);
+        setPickerMode(mode);
+        setWindows([]);
+        setCapturePermissionRequired(true);
+        return;
+      }
       if (mode === "capture" || mode === "record") {
         reset("windows", true);
         refresh();
@@ -125,12 +156,17 @@ export function QuickMenuWindow() {
       // 菜单一出来就提前读窗口列表，选「快照」「录制」时多半已经读好了
       prefetchWindows();
     });
+    const recordingListener = onRecordingChanged(applyRecording);
+    const overlaysListener = onOverlaysChanged((next) => { ++overlayRevision.current; setOverlays(next); });
     const settingsListener = onSettingsChanged(setSettings);
     const focus = getCurrentWindow().onFocusChanged(({ payload }) => {
+      setVisible(payload);
       if (!payload) void hideQuickMenu();
     });
     return () => {
       void opened.then((unlisten) => unlisten()).catch(() => {});
+      void recordingListener.then((off) => off()).catch(() => {});
+      void overlaysListener.then((off) => off()).catch(() => {});
       void settingsListener.then((unlisten) => unlisten()).catch(() => {});
       void focus.then((unlisten) => unlisten()).catch(() => {});
       // 自动收起那次 hideQuickMenu 还挂在计时器上。不撤掉的话，窗口已经关了它才触发，
@@ -140,13 +176,13 @@ export function QuickMenuWindow() {
         hideTimer.current = null;
       }
     };
-  }, [refresh, reset]);
+  }, [refresh, reset, applyRecording]);
 
   useEffect(() => {
-    if (!recording.active && !running) return;
+    if (!visible || (recording.phase !== "recording" && !running)) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [recording.active, running]);
+  }, [recording.phase, running, visible]);
 
   // 窗口大小跟着面板走：换视图时变宽变窄，进润色、展开窗口列表时变高。
   // 每次打开都会重新挂一个面板（key={opening}），要改量新的那个；旧面板移出页面时量到的是 0，不能拿来缩窗口。
@@ -173,7 +209,7 @@ export function QuickMenuWindow() {
     observer.observe(panel);
     return () => observer.disconnect();
     // 视图或能力变化会改变行数，当场重量一次，不等 ResizeObserver。
-  }, [opening, view, caps, recording.active]);
+  }, [opening, view, caps, recording.phase, overlays?.pinned, overlays?.locked?.length]);
 
   function showStatus(next: Status | null, hideAfter = false) {
     if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
@@ -230,6 +266,18 @@ export function QuickMenuWindow() {
   }
   openPickerRef.current = openPicker;
 
+  const pickerTitle = pickerMode === "region" ? t("区域截图")
+    : pickerMode === "fullscreen" ? t("全屏截图")
+    : t(pickerMode === "capture" ? "选择要截取的窗口" : "选择要录制的窗口");
+
+  async function retryCapture() {
+    if (pickerMode === "region" || pickerMode === "fullscreen") {
+      await runAction(pickerMode).catch((error) => showStatus({ kind: "error", text: errorText(error) }));
+    } else {
+      await openPicker(pickerMode, true);
+    }
+  }
+
   async function authorizeCapture() {
     const token = ++pickerToken.current;
     setPickerLoading(true);
@@ -238,7 +286,7 @@ export function QuickMenuWindow() {
     try {
       const granted = await authorizeScreenCapture();
       if (token !== pickerToken.current) return;
-      if (granted) await openPicker(pickerMode, true);
+      if (granted) await retryCapture();
     } catch (error) {
       if (token === pickerToken.current) showStatus({ kind: "error", text: t(errorText(error)) });
     } finally {
@@ -284,49 +332,41 @@ export function QuickMenuWindow() {
       void runAction("capture", item.id).catch(() => {});
       return;
     }
-    showStatus({ kind: "busy", text: t("正在开始录 {app}…", { app: item.appName }) });
+    await changeRecording("start", item);
+  }
+
+  async function changeRecording(action: "start" | "stop", item?: CapturableWindow) {
+    const current = latestRecording.current;
+    const stop = action === "stop";
+    if (recordingRequest.current || current.phase !== (stop ? "recording" : "idle")) return;
+    if (stop && (current.startedAt == null || current.startedAt !== recording.startedAt)) return;
+    const revision = ++recordingRevision.current;
+    const token = runToken.current;
+    recordingRequest.current = true;
+    showStatus(null);
     try {
-      const next = await toggleRecording(item.id);
-      setRecording(next);
+      const next = stop && current.startedAt != null
+        ? await stopCurrentRecording(current.startedAt)
+        : await startRecording(item?.id);
+      if (revision === recordingRevision.current) applyRecording(next);
+      const latest = latestRecording.current;
+      if (token !== runToken.current || latest.phase !== next.phase || latest.startedAt !== next.startedAt) return;
+      if (stop) {
+        if (next.phase === "idle") void hideQuickMenu();
+        else if (next.phase === "recording") showStatus({ kind: "ok", text: t("录制还在继续") });
+        return;
+      }
+      if (next.phase !== "recording") return;
       if (!directPicker) setView("menu");
       const message = next.message?.trim();
       showStatus({
         kind: "ok",
-        text: message ? localizeMessage(message) : t("开始录制 {target}", { target: next.target ?? item.appName }),
+        text: message ? localizeMessage(message) : t("开始录制 {target}", { target: next.target ?? item?.appName ?? t("录制") }),
       }, true);
     } catch (error) {
-      showStatus({ kind: "error", text: t(errorText(error)) });
-    }
-  }
-
-  async function startSystemRecording() {
-    showStatus({ kind: "busy", text: t("正在开始录 {app}…", { app: t("录制") }) });
-    try {
-      const next = await toggleRecording();
-      setRecording(next);
-      const message = next.message?.trim();
-      showStatus({
-        kind: "ok",
-        text: message ? localizeMessage(message) : t("开始录制 {target}", { target: next.target ?? t("录制") }),
-      }, true);
-    } catch (error) {
-      showStatus({ kind: "error", text: t(errorText(error)) });
-    }
-  }
-
-  async function stopRecording() {
-    showStatus({ kind: "busy", text: t("正在停止并保存录像…") });
-    try {
-      const next = await toggleRecording();
-      setRecording(next);
-      if (next.active) {
-        showStatus({ kind: "ok", text: t("录制还在继续") });
-      } else {
-        // 录屏成品已经进了历史，不再弹「已保存」，直接收起快捷菜单
-        void hideQuickMenu();
-      }
-    } catch (error) {
-      showStatus({ kind: "error", text: t(errorText(error)) });
+      if (token === runToken.current) showStatus({ kind: "error", text: t(errorText(error)) });
+    } finally {
+      recordingRequest.current = false;
     }
   }
 
@@ -407,9 +447,15 @@ export function QuickMenuWindow() {
     const list: Item[] = [
       {
         id: "capture",
-        label: t("截图"),
+        label: t("窗口截图"),
         hint: shortcutHint("snapshot"),
         run: () => void openPicker("capture"),
+      },
+      {
+        id: "region",
+        label: t("区域截图"),
+        hint: shortcutHint("region"),
+        run: () => void runAction("region").catch((e) => showStatus({ kind: "error", text: errorText(e) })),
       },
       {
         id: "fullscreen",
@@ -423,7 +469,7 @@ export function QuickMenuWindow() {
         hint: shortcutHint("scrolling"),
         run: () => void runAction("scrolling").catch((error) => showStatus({ kind: "error", text: errorText(error) })),
       },
-      recording.active
+      recording.phase === "recording"
         ? {
             id: "record",
             label: t("停止录制 · {target}", { target: recording.target ?? t("窗口") }),
@@ -434,14 +480,34 @@ export function QuickMenuWindow() {
                 {shortcutHint("record")}
               </>
             ),
-            run: () => void stopRecording(),
+            run: () => void changeRecording("stop"),
           }
         : {
             id: "record",
-            label: t("录屏"),
-            hint: shortcutHint("record"),
-            run: () => void (usesWaylandPortal ? startSystemRecording() : openPicker("record")),
+            label: transitionLabel ?? t("录屏"),
+            hint: transitionLabel ? null : shortcutHint("record"),
+            run: () => {
+              if (latestRecording.current.phase !== "idle" || recordingRequest.current) return;
+              void (usesWaylandPortal ? changeRecording("start") : openPicker("record"));
+            },
           },
+      {
+        id: "markup",
+        label: t("标注最近截图"),
+        hint: shortcutHint("markup"),
+        run: () => void runAction("markup").catch((e) => showStatus({ kind: "error", text: errorText(e) })),
+      },
+      {
+        id: "unlock-pins",
+        label: t("解锁全部贴图"),
+        run: () => void runAction("unlock-pins").catch((e) => showStatus({ kind: "error", text: errorText(e) })),
+      },
+      {
+        id: "pins",
+        label: t(overlays?.visible ? "隐藏全部贴图" : "显示全部贴图"),
+        hint: shortcutHint("pins"),
+        run: () => void runAction("pins").catch((e) => showStatus({kind:"error",text:errorText(e)})),
+      },
       {
         id: "prompts",
         label: t("Prompt 库"),
@@ -457,10 +523,12 @@ export function QuickMenuWindow() {
     ];
     // An active session always keeps its Stop entry, even if a capability
     // probe fails after recording has already started.
-    return list.filter((item) => item.id === "capture" ||
-      (item.id === "record" && recording.active) || actionAvailable(item.id, caps));
+    return list.filter((item) => item.id === "unlock-pins" ? overlays?.locked?.length :
+      item.id === "pins" ? overlays?.pinned :
+      item.id === "capture" ||
+      (item.id === "record" && recording.phase !== "idle") || actionAvailable(item.id, caps));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings, caps, recording, conflicts, now, t]);
+  }, [settings, caps, recording, conflicts, now, t, overlays]);
 
   const visibleWindows = windows ?? [];
 
@@ -601,7 +669,7 @@ export function QuickMenuWindow() {
                     </button>
                   )}
                   <span className="palette-window-heading">
-                    {t(pickerMode === "capture" ? "选择要截取的窗口" : "选择要录制的窗口")}
+                    {pickerTitle}
                   </span>
                   <span className="mono small quiet">Esc</span>
                 </div>
@@ -615,6 +683,7 @@ export function QuickMenuWindow() {
                       type="button"
                       role="option"
                       aria-selected={index === cursor}
+                      aria-disabled={item.id === "record" && transitionLabel ? true : undefined}
                       className={`palette-item ${index === cursor ? "is-on" : ""}`}
                       onMouseMove={() => setCursor(index)}
                       onClick={item.run}
@@ -625,7 +694,7 @@ export function QuickMenuWindow() {
                   ))}
                 </div>
               ) : (
-                <div ref={windowListRef} className={`palette-list palette-windows${capturePermissionRequired ? " is-permission" : ""}`} role={capturePermissionRequired ? "group" : "listbox"} aria-label={t(pickerMode === "capture" ? "选择要截取的窗口" : "选择要录制的窗口")}>
+                <div ref={windowListRef} className={`palette-list palette-windows${capturePermissionRequired ? " is-permission" : ""}`} role={capturePermissionRequired ? "group" : "listbox"} aria-label={pickerTitle}>
                   {windows === null && <p className="palette-empty small quiet">{t("正在读取窗口…")}</p>}
                   {capturePermissionRequired && (
                     <div className="palette-permission">
@@ -637,7 +706,7 @@ export function QuickMenuWindow() {
                       </details>
                       <div className="palette-permission-actions">
                         <button type="button" className="btn btn-small" disabled={pickerLoading} onClick={() => void authorizeCapture()}>{t("打开系统设置")}</button>
-                        <button type="button" className="text-btn small" disabled={pickerLoading} onClick={() => void openPicker(pickerMode, true)}>{t("重新读取")}</button>
+                        <button type="button" className="text-btn small" disabled={pickerLoading} onClick={() => void retryCapture()}>{t("重新读取")}</button>
                       </div>
                     </div>
                   )}
@@ -650,6 +719,7 @@ export function QuickMenuWindow() {
                       type="button"
                       role="option"
                       aria-selected={index === cursor}
+                      aria-disabled={pickerMode === "record" && recording.phase !== "idle" ? true : undefined}
                       className={`palette-item ${index === cursor ? "is-on" : ""}`}
                       onMouseMove={() => setCursor(index)}
                       onClick={() => void pickWindow(item)}
