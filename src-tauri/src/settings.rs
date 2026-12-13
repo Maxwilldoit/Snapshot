@@ -29,6 +29,18 @@ pub(crate) struct ShortcutBinding {
 pub(crate) struct PetPosition {
     pub(crate) x: i32,
     pub(crate) y: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) display: Option<PetDisplay>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PetDisplay {
+    pub(crate) name: Option<String>,
+    pub(crate) left: i32,
+    pub(crate) top: i32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
 }
 
 pub(crate) fn default_appearance_id() -> String {
