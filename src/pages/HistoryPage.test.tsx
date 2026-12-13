@@ -1,6 +1,7 @@
 import { emit } from "@tauri-apps/api/event";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createPageCache } from "../app/pageCache";
 import userEvent from "@testing-library/user-event";
 import { AppContext, type AppContextValue } from "../app/context";
 import { setupTauriMock, invokeArgs } from "../test/tauri";
@@ -30,6 +31,7 @@ const settings: Settings = {
 };
 
 const context: AppContextValue = {
+  pageCache: createPageCache(),
   settings,
   onSaved: () => {},
   notify: () => {},
@@ -57,6 +59,8 @@ const recording: RecordingRecord = {
   sizeBytes: 5000,
   createdAt: 3,
 };
+
+beforeEach(() => { context.pageCache = createPageCache(); });
 
 function renderHistory(handler: (command: string, args?: Parameters<typeof invokeArgs>[0]) => unknown = () => undefined, overrides: Partial<AppContextValue> = {}) {
   setupTauriMock((command, args) => {

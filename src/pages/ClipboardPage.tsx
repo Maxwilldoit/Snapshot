@@ -1,13 +1,15 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Trash2 } from "lucide-react";
-import { copyClipboardHistory, deleteClipboardHistory, listClipboardHistory, onClipboardHistoryChanged } from "../lib/backend";
+import { copyClipboardHistory, deleteClipboardHistory } from "../lib/backend";
 import { clipboardThumbUrl } from "../lib/media";
 import { formatClock, groupByDay } from "../lib/format";
 import { matchesSearchEntry } from "../lib/dateSearch";
-import { stagger } from "../lib/motion";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { HoverPreview } from "../components/HoverPreview";
 import { useImagePreview } from "../hooks/useImagePreview";
+import { useInitialThumbnails } from "../hooks/useInitialThumbnails";
+import { useListViewport } from "../hooks/useListViewport";
+import { CLIPBOARD_TEXT_HEIGHT } from "../lib/listViewport";
 import { LoadingState } from "../components/LoadingState";
 import { SearchField } from "../components/SearchField";
 import { Toolbar } from "../app/Shell";
@@ -19,35 +21,12 @@ const MAX_PREVIEW_CHARS = 320;
 const MAX_TITLE_CHARS = 600;
 const THUMB_MAX_WIDTH = 200;
 const THUMB_MAX_HEIGHT = 64;
-const CLIP_SCROLL_BAND_STEP = 360;
-const CLIP_SCROLL_OVERSCAN = 800;
-const CLIP_VIRTUALIZE_THRESHOLD = 60;
-
-function sameClipboardRecords(a: ClipboardHistoryEntry[] | null, b: ClipboardHistoryEntry[]): boolean {
-  if (!a || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i];
-    const y = b[i];
-    if (
-      x.id !== y.id
-      || x.createdAt !== y.createdAt
-      || x.kind !== y.kind
-      || x.hash !== y.hash
-      || x.width !== y.width
-      || x.height !== y.height
-      || x.text !== y.text
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
 
 function clipboardRowHeight(record: ClipboardHistoryEntry): number {
   if (record.kind === "image") {
     return thumbDimensions(record.width, record.height).height + 20;
   }
-  return 40;
+  return CLIPBOARD_TEXT_HEIGHT;
 }
 
 function previewText(text: string): string {
@@ -77,79 +56,28 @@ function thumbDimensions(width: number, height: number): { width: number; height
 export function ClipboardPage() {
   const { notify, pageCache } = useApp();
   const { t } = useI18n();
-  const cachedClipboard = pageCache?.clipboard ?? null;
-  const [staggerDone, setStaggerDone] = useState(() => cachedClipboard !== null);
-  const [records, setRecords] = useState<ClipboardHistoryEntry[] | null>(() => cachedClipboard?.records ?? null);
-  const recordsRef = useRef<ClipboardHistoryEntry[] | null>(records);
-  recordsRef.current = records;
+  const { clipboard, clipboardChanged } = pageCache;
+  const { items, error } = useSyncExternalStore(clipboard.subscribe, clipboard.getSnapshot);
   const [query, setQuery] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
   const [busy, setBusy] = useState(false);
   const { hoverAnchor, handleHoverStart, handleHoverEnd, dismissHover, onPreviewScroll } = useImagePreview("clipboard-image");
-  const [scrollBand, setScrollBand] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(() =>
-    typeof window !== "undefined" && window.innerHeight ? window.innerHeight : 760,
-  );
   const [dayMetrics, setDayMetrics] = useState({ firstListTop: 34, dayStepOverhead: 52 });
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  useInitialThumbnails(scrollRef, !!items?.length && !error);
   // 本页内点击「放回剪贴板」生成的新条目暂不在当前视图插入，等离开本页再回来时自然显示。
   const deferredIdsRef = useRef<Set<string>>(new Set());
 
-  const updateQuery = useCallback((next: string) => {
-    dismissHover();
-    setQuery(next);
-    setScrollBand(0);
-    if (scrollRef.current && scrollRef.current.scrollTop !== 0) {
-      scrollRef.current.scrollTop = 0;
-    }
-  }, [dismissHover]);
+  useLayoutEffect(dismissHover, [items, dismissHover]);
+  useEffect(() => {
+    if (error) notify(errorText(error), "error");
+  }, [error, notify]);
 
-  const handleScroll = useCallback(() => {
-    onPreviewScroll();
-    const scrollEl = scrollRef.current;
-    if (scrollEl) {
-      const nextBand = Math.max(0, Math.floor(scrollEl.scrollTop / CLIP_SCROLL_BAND_STEP));
-      if (nextBand > 0) setStaggerDone(true);
-      setScrollBand((prev) => (prev === nextBand ? prev : nextBand));
-    }
-  }, [onPreviewScroll]);
-
-  const applyRecords = useCallback((list: ClipboardHistoryEntry[]) => {
+  const records = useMemo(() => {
     const deferred = deferredIdsRef.current;
-    const next = deferred.size === 0 ? list : list.filter((item) => !deferred.has(item.id));
-    if (recordsRef.current !== null && sameClipboardRecords(recordsRef.current, next)) {
-      return;
-    }
-    dismissHover();
-    setRecords(next);
-  }, [dismissHover]);
-
-  const refresh = useCallback(async () => {
-    try {
-      const list = await listClipboardHistory();
-      applyRecords(Array.isArray(list) ? list : []);
-    } catch (error) {
-      applyRecords([]);
-      notify(errorText(error), "error");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [applyRecords]);
-
-  useEffect(() => {
-    if (pageCache && records !== null) {
-      pageCache.clipboard = { records };
-    }
-  }, [pageCache, records]);
-
-  useEffect(() => {
-    void refresh();
-    const pending = onClipboardHistoryChanged(() => void refresh());
-    return () => {
-      void pending.then((unlisten) => unlisten()).catch(() => {});
-    };
-  }, [refresh]);
-
+    return items && deferred.size ? items.filter((item) => !deferred.has(item.id)) : items;
+  }, [items]);
   const filtered = useMemo(() => {
     const sorted = [...(records ?? [])].sort((a, b) => b.createdAt - a.createdAt);
     if (!query.trim()) return sorted;
@@ -157,63 +85,39 @@ export function ClipboardPage() {
   }, [records, query]);
   const groups = useMemo(() => groupByDay(filtered, (item) => item.createdAt), [filtered]);
   const hasGroups = records !== null && groups.length > 0;
-
-  useEffect(() => {
-    if (staggerDone || !hasGroups) return;
-    const timer = window.setTimeout(() => setStaggerDone(true), 650);
-    return () => window.clearTimeout(timer);
-  }, [staggerDone, hasGroups]);
+  const { top: winTop, bottom: winBottom, virtualized, syncScroll } = useListViewport(scrollRef, filtered.length);
+  const updateQuery = useCallback((next: string) => {
+    dismissHover();
+    setQuery(next);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    syncScroll();
+  }, [dismissHover, syncScroll]);
 
   useLayoutEffect(() => {
-    if (!hasGroups) return;
+    if (!virtualized || !hasGroups) return;
     const scrollEl = scrollRef.current;
     const node = listRef.current;
-    if (!scrollEl) return;
+    if (!scrollEl || !node) return;
     const measure = () => {
-      const nextViewH = Math.ceil(scrollEl.clientHeight);
-      if (nextViewH > 0) {
-        setViewportHeight((prev) => (prev === nextViewH ? prev : nextViewH));
-      }
-      const nextBand = Math.max(0, Math.floor(scrollEl.scrollTop / CLIP_SCROLL_BAND_STEP));
-      setScrollBand((prev) => (prev === nextBand ? prev : nextBand));
-      if (node && nextViewH > 0) {
-        const lists = node.querySelectorAll<HTMLElement>(".prompt-list");
-        const firstList = lists[0];
-        if (firstList) {
-          const scrollRect = scrollEl.getBoundingClientRect();
-          const firstRect = firstList.getBoundingClientRect();
-          const measuredFirst = Math.round(firstRect.top - scrollRect.top + scrollEl.scrollTop);
-          const measuredStep =
-            lists.length >= 2
-              ? Math.round(lists[1].getBoundingClientRect().top - firstRect.bottom)
-              : 52;
-          if (measuredFirst > 0 && measuredStep > 0) {
-            setDayMetrics((prev) =>
-              prev.firstListTop === measuredFirst && prev.dayStepOverhead === measuredStep
-                ? prev
-                : { firstListTop: measuredFirst, dayStepOverhead: measuredStep },
-            );
-          }
-        }
-      }
+      if (!scrollEl.clientHeight) return;
+      const lists = node.querySelectorAll<HTMLElement>(".prompt-list");
+      const firstList = lists[0];
+      if (!firstList) return;
+      const firstRect = firstList.getBoundingClientRect();
+      const firstListTop = Math.round(firstRect.top - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop);
+      const dayStepOverhead = lists.length >= 2 ? Math.round(lists[1].getBoundingClientRect().top - firstRect.bottom) : 52;
+      if (firstListTop <= 0 || dayStepOverhead <= 0) return;
+      setDayMetrics((prev) => prev.firstListTop === firstListTop && prev.dayStepOverhead === dayStepOverhead
+        ? prev : { firstListTop, dayStepOverhead });
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
-    observer.observe(scrollEl);
-    if (node) observer.observe(node);
+    observer.observe(node);
     return () => observer.disconnect();
-  }, [hasGroups, groups.length]);
-
-  useLayoutEffect(() => {
-    const scrollEl = scrollRef.current;
-    if (!scrollEl) return;
-    const nextBand = Math.max(0, Math.floor(scrollEl.scrollTop / CLIP_SCROLL_BAND_STEP));
-    setScrollBand((prev) => (prev === nextBand ? prev : nextBand));
-  }, [filtered.length, query, viewportHeight]);
+  }, [virtualized, hasGroups, groups.length]);
 
   const groupLayouts = useMemo(() => {
-    let startOrder = 0;
     let y = dayMetrics.firstListTop;
     return groups.map((group) => {
       const rowTops: number[] = [];
@@ -225,9 +129,7 @@ export function ClipboardPage() {
       const listTop = y;
       const totalHeight = top;
       y += totalHeight + dayMetrics.dayStepOverhead;
-      const entry = { group, rowTops, totalHeight, listTop, startIndex: startOrder };
-      startOrder += group.items.length;
-      return entry;
+      return { group, rowTops, totalHeight, listTop };
     });
   }, [groups, dayMetrics]);
 
@@ -235,30 +137,32 @@ export function ClipboardPage() {
     dismissHover();
     try {
       const created = await copyClipboardHistory(id);
-      if (created?.id) {
-        deferredIdsRef.current.add(created.id);
-        if (pageCache) pageCache.clipboard = null;
-      }
+      deferredIdsRef.current.add(created.entry.id);
+      clipboardChanged(created);
       notify(t("已放回剪贴板"));
     } catch (error) {
       notify(errorText(error), "error");
     }
-  }, [dismissHover, notify, pageCache, t]);
+  }, [dismissHover, notify, clipboardChanged, t]);
 
   const remove = useCallback(async (ids: string[]) => {
     dismissHover();
     setBusy(true);
     try {
-      const next = await deleteClipboardHistory(ids);
+      await deleteClipboardHistory(ids);
       for (const id of ids) deferredIdsRef.current.delete(id);
-      applyRecords(next);
+      // 删除期间可能收到新的复制事件，只从最新列表里移除已提交的 ID。
+      const { items: current } = clipboard.getSnapshot();
+      const deleted = new Set(ids);
+      if (current) clipboard.replace(current.filter((item) => !deleted.has(item.id)));
+      else clipboard.invalidate();
     } catch (error) {
       notify(errorText(error), "error");
     } finally {
       setBusy(false);
       setConfirmClear(false);
     }
-  }, [applyRecords, dismissHover, notify]);
+  }, [clipboard, dismissHover, notify]);
 
   const deleteById = useCallback((id: string) => {
     void remove([id]);
@@ -267,7 +171,7 @@ export function ClipboardPage() {
   const toolbar = (
     <Toolbar title={t("剪贴板")}>
       <SearchField value={query} onChange={updateQuery} label={t("搜索剪贴板历史")} placeholder={t("搜索内容或日期")} />
-      {(records?.length ?? 0) > 0 && (
+      {!error && (records?.length ?? 0) > 0 && (
         <button
           type="button"
           className="tb-btn"
@@ -282,6 +186,14 @@ export function ClipboardPage() {
   );
 
   const body = useMemo(() => {
+    if (error) {
+      return (
+        <div className="empty mw-empty">
+          <h2 className="empty-title">{t("无法读取剪贴板历史")}</h2>
+          <button type="button" className="btn" onClick={() => void clipboard.read()}>{t("重试")}</button>
+        </div>
+      );
+    }
     if (records === null) {
       return <LoadingState text={t("正在读取剪贴板历史…")} />;
     }
@@ -301,35 +213,29 @@ export function ClipboardPage() {
         </p>
       );
     }
-    const virtualized =
-      filtered.length > CLIP_VIRTUALIZE_THRESHOLD
-      && typeof document !== "undefined"
-      && document.documentElement.clientWidth > 0;
-    const winTop = scrollBand * CLIP_SCROLL_BAND_STEP - CLIP_SCROLL_OVERSCAN;
-    const winBottom = (scrollBand + 1) * CLIP_SCROLL_BAND_STEP + viewportHeight + CLIP_SCROLL_OVERSCAN;
+    const row = (item: ClipboardHistoryEntry) => (
+      <ClipboardRow
+        key={item.id}
+        record={item}
+        rowHeight={virtualized ? clipboardRowHeight(item) : undefined}
+        thumbnailLoading={clipboard.thumbnailLoading}
+        onCopy={copyById}
+        onDelete={deleteById}
+        onHoverStart={handleHoverStart}
+        onHoverEnd={handleHoverEnd}
+      />
+    );
 
     return (
       <div className="prompt-groups" ref={listRef}>
-        {groupLayouts.map(({ group, rowTops, totalHeight, listTop, startIndex }) => {
+        {groupLayouts.map(({ group, rowTops, totalHeight, listTop }) => {
           if (!virtualized) {
             return (
               <section className="day" key={group.key} aria-label={group.label}>
                 <div className="day-label">
                   <h2 className="day-title">{group.label}</h2>
                 </div>
-                <div className="prompt-list">
-                  {group.items.map((item, idx) => (
-                    <ClipboardRow
-                      key={item.id}
-                      record={item}
-                      index={staggerDone ? 12 + startIndex + idx : startIndex + idx}
-                      onCopy={copyById}
-                      onDelete={deleteById}
-                      onHoverStart={handleHoverStart}
-                      onHoverEnd={handleHoverEnd}
-                    />
-                  ))}
-                </div>
+                <div className="prompt-list">{group.items.map(row)}</div>
               </section>
             );
           }
@@ -369,21 +275,7 @@ export function ClipboardPage() {
                 className="prompt-list"
                 style={{ height: totalHeight, paddingTop: topPad, boxSizing: "border-box" }}
               >
-                {group.items.slice(startRow, endRow).map((item, offset) => {
-                  const idx = startRow + offset;
-                  return (
-                    <ClipboardRow
-                      key={item.id}
-                      record={item}
-                      index={staggerDone ? 12 + startIndex + idx : startIndex + idx}
-                      rowHeight={clipboardRowHeight(item)}
-                      onCopy={copyById}
-                      onDelete={deleteById}
-                      onHoverStart={handleHoverStart}
-                      onHoverEnd={handleHoverEnd}
-                    />
-                  );
-                })}
+                {group.items.slice(startRow, endRow).map(row)}
               </div>
             </section>
           );
@@ -391,15 +283,17 @@ export function ClipboardPage() {
       </div>
     );
   }, [
+    clipboard,
+    error,
     records,
     t,
     filtered.length,
     query,
     updateQuery,
-    scrollBand,
-    viewportHeight,
+    virtualized,
+    winTop,
+    winBottom,
     groupLayouts,
-    staggerDone,
     copyById,
     deleteById,
     handleHoverStart,
@@ -410,7 +304,7 @@ export function ClipboardPage() {
     <div className="mw-page clipboard-page">
       {toolbar}
       <div className="clipboard-body">
-        <div className="mw-scroll clipboard-scroll" ref={scrollRef} onScroll={handleScroll}>
+        <div className="mw-scroll clipboard-scroll" ref={scrollRef} onScroll={() => { onPreviewScroll(); syncScroll(); }}>
           {body}
         </div>
       </div>
@@ -421,10 +315,7 @@ export function ClipboardPage() {
           body={t("所有记录和图片会被删除，无法恢复。")}
           confirmLabel={t("清空")}
           busy={busy}
-          onConfirm={() => {
-            const allIds = [...(records ?? []).map((item) => item.id), ...deferredIdsRef.current];
-            void remove(allIds);
-          }}
+          onConfirm={() => void remove((items ?? []).map((item) => item.id))}
           onCancel={() => setConfirmClear(false)}
         />
       )}
@@ -432,10 +323,10 @@ export function ClipboardPage() {
   );
 }
 
-const ClipboardRow = memo(function ClipboardRow({ record, index, rowHeight, onCopy, onDelete, onHoverStart, onHoverEnd }: {
+const ClipboardRow = memo(function ClipboardRow({ record, rowHeight, thumbnailLoading, onCopy, onDelete, onHoverStart, onHoverEnd }: {
   record: ClipboardHistoryEntry;
-  index: number;
   rowHeight?: number;
+  thumbnailLoading: (url: string) => "eager" | "lazy";
   onCopy: (id: string) => void;
   onDelete: (id: string) => void;
   onHoverStart: (record: ClipboardHistoryEntry, node: HTMLElement, pointerX?: number) => void;
@@ -443,16 +334,13 @@ const ClipboardRow = memo(function ClipboardRow({ record, index, rowHeight, onCo
 }) {
   const { t } = useI18n();
   const isImage = record.kind === "image";
-  const isStatic = index >= 12;
   const summary = isImage
     ? t("图片 {width} × {height}", { width: record.width, height: record.height })
     : previewText(record.text);
   const box = isImage ? thumbDimensions(record.width, record.height) : null;
-  const rowStyle = rowHeight !== undefined
-    ? (isStatic ? { height: rowHeight, boxSizing: "border-box" as const, flexShrink: 0 } : { ...stagger(index), height: rowHeight, boxSizing: "border-box" as const, flexShrink: 0 })
-    : (isStatic ? undefined : stagger(index));
+  const src = isImage ? clipboardThumbUrl(record.id) : "";
   return (
-    <div className={`clip-entry${isStatic ? " is-static" : ""}`} style={rowStyle}>
+    <div className="clip-entry" style={rowHeight === undefined ? undefined : { height: rowHeight }}>
       <button
         type="button"
         className="clip-main"
@@ -467,11 +355,11 @@ const ClipboardRow = memo(function ClipboardRow({ record, index, rowHeight, onCo
         {isImage && box ? (
           <img
             className="clip-thumb"
-            src={clipboardThumbUrl(record.id)}
+            loading={thumbnailLoading(src)}
+            src={src}
             alt={summary}
             width={box.width}
             height={box.height}
-            loading="lazy"
             decoding="async"
             onPointerEnter={(event) => {
               if (event.pointerType !== "touch") onHoverStart(record, event.currentTarget, event.clientX);

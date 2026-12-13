@@ -567,6 +567,7 @@ pub(crate) async fn commit_markup(
         .into_rgba8();
         if save && changed {
             let edited = snapshots::replace_snapshot(state, &session.source, &image)?;
+            let _ = app.emit("trash-added", ());
             overlay::dismiss_pin(app, &session.source.record.id);
             recognition::add(app, state, &session.source.directory, &edited);
             session.source.record = edited;

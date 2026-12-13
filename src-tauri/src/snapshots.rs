@@ -213,8 +213,8 @@ fn write_snapshot_file(
     })
 }
 
-fn thumbnail_path(state: &AppState, id: &str) -> PathBuf {
-    state.thumbs_dir.join(format!("{id}{THUMB_SUFFIX}"))
+fn thumbnail_path(thumbs_dir: &Path, id: &str) -> PathBuf {
+    thumbs_dir.join(format!("{id}{THUMB_SUFFIX}"))
 }
 
 fn legacy_thumbnail_path(state: &AppState, id: &str) -> PathBuf {
@@ -222,7 +222,7 @@ fn legacy_thumbnail_path(state: &AppState, id: &str) -> PathBuf {
 }
 
 fn remove_thumbnail_files(state: &AppState, id: &str) {
-    let _ = fs::remove_file(thumbnail_path(state, id));
+    let _ = fs::remove_file(thumbnail_path(&state.thumbs_dir, id));
     let _ = fs::remove_file(legacy_thumbnail_path(state, id));
 }
 
@@ -246,7 +246,7 @@ fn write_thumbnail(
 ) -> Result<Vec<u8>, String> {
     let rgb = make_thumbnail(image);
     let bytes = encode_thumbnail_jpeg(&rgb)?;
-    write_cache_atomic(&thumbnail_path(state, id), &bytes)?;
+    write_cache_atomic(&thumbnail_path(&state.thumbs_dir, id), &bytes)?;
     let _ = fs::remove_file(legacy_thumbnail_path(state, id));
     if let Some(trace) = trace {
         trace.mark("thumbnail");
@@ -401,7 +401,7 @@ pub(crate) fn read_snapshot(state: &AppState, id: &str) -> Result<(&'static str,
 pub(crate) fn read_thumbnail(state: &AppState, id: &str) -> Result<Vec<u8>, String> {
     // 先在索引里找到这条再拼路径：地址里的 id 是外来的，不能拿它去碰任意文件
     let record = find_record(state, id)?;
-    let path = thumbnail_path(state, &record.id);
+    let path = thumbnail_path(&state.thumbs_dir, &record.id);
     if let Ok(bytes) = fs::read(&path) {
         return Ok(bytes);
     }
@@ -424,7 +424,10 @@ fn delete_snapshots_now(app: &AppHandle, state: &AppState, ids: Vec<String>) -> 
     let (removed, kept): (Vec<_>, Vec<_>) = read_snapshot_index(&index_path)
         .into_iter()
         .partition(|item| ids.contains(&item.id));
-    update_snapshot_history(&state.trash_dir, &dir, &removed, &kept)?;
+    update_snapshot_history(&state.trash_dir, &state.thumbs_dir, &dir, &removed, &kept)?;
+    if !removed.is_empty() {
+        let _ = app.emit("trash-added", ());
+    }
     for record in removed {
         overlay::dismiss_pin(app, &record.id);
         recognition::forget(state, &dir, &record.id);
@@ -436,6 +439,7 @@ fn delete_snapshots_now(app: &AppHandle, state: &AppState, ids: Vec<String>) -> 
 
 fn update_snapshot_history(
     trash_dir: &Path,
+    thumbs_dir: &Path,
     directory: &Path,
     removed: &[SnapshotRecord],
     kept: &[SnapshotRecord],
@@ -449,7 +453,17 @@ fn update_snapshot_history(
         }
         write_snapshot_index(&directory.join("index.json"), kept)
     })();
-    result.map_err(|error| trash::rollback_archive(trash_dir, archived, error))
+    if let Err(error) = result {
+        return Err(trash::rollback_archive(trash_dir, archived, error));
+    }
+    // 索引提交成功后再移动缓存，回滚时原图和缩略图仍在同一侧。
+    for (record, (_, entry)) in removed.iter().zip(archived) {
+        let source = thumbnail_path(thumbs_dir, &record.id);
+        if source.parent() == Some(thumbs_dir) {
+            trash::reuse_thumbnail(trash_dir, &entry, &source);
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn restore_snapshot(
@@ -523,6 +537,7 @@ pub(crate) fn replace_snapshot(
     records[position] = edited.clone();
     let result = update_snapshot_history(
         &state.trash_dir,
+        &state.thumbs_dir,
         dir,
         std::slice::from_ref(&original),
         &records,
@@ -611,6 +626,10 @@ mod tests {
         ));
         let history = root.join("history");
         let trash_dir = root.join("trash");
+        let thumbs = root.join("thumbs");
+        fs::create_dir_all(&thumbs).unwrap();
+        let thumb = thumbnail_path(&thumbs, "original");
+        fs::write(&thumb, b"cached thumbnail").unwrap();
         fs::create_dir_all(&history).unwrap();
         let index = history.join("index.json");
         let original = SnapshotRecord {
@@ -642,10 +661,11 @@ mod tests {
             write_snapshot_index(&index, std::slice::from_ref(&original)).unwrap();
         }
 
-        let result = update_snapshot_history(&trash_dir, &history, &[original], &[edited]);
+        let result = update_snapshot_history(&trash_dir, &thumbs, &history, &[original], &[edited]);
         if fail_index_write {
             assert!(result.is_err());
             assert_eq!(fs::read(&original_path).unwrap(), b"original");
+            assert_eq!(fs::read(&thumb).unwrap(), b"cached thumbnail");
             assert_eq!(fs::read_dir(&trash_dir).unwrap().count(), 0);
         } else {
             result.unwrap();
@@ -656,6 +676,11 @@ mod tests {
                 .unwrap()
                 .path();
             assert_eq!(fs::read(archived.join("file")).unwrap(), b"original");
+            assert_eq!(
+                fs::read(archived.join("thumb.jpg")).unwrap(),
+                b"cached thumbnail"
+            );
+            assert!(!thumb.exists());
             assert!(!original_path.exists());
             let active = read_snapshot_index(&index);
             assert_eq!(active.len(), 1);

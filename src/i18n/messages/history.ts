@@ -66,6 +66,7 @@ export const historyEnglish: Record<string, string> = {
   "还没有剪贴板记录": "No Clipboard Entries Yet",
   "复制一段文字或一张图片，稍等片刻就会出现在这里。密码管理器标记的敏感内容不会被记录。": "Copy some text or an image and it will show up here in a moment. Content marked sensitive by password managers is never recorded.",
   "正在读取剪贴板历史…": "Loading clipboard history…",
+  "无法读取剪贴板历史": "Couldn’t Load Clipboard History",
   "搜索剪贴板历史": "Search clipboard history",
   "搜索应用名或日期": "Search app or date",
   "搜索内容或日期": "Search content or date",
