@@ -1,19 +1,19 @@
 <p align="center">
-  <img src="src-tauri/icons/128x128@2x.png" alt="应用快照 Snapshot" width="112" />
+  <img src="src-tauri/icons/128x128@2x.png" alt="应用快照 Snapshot" width="108" />
 </p>
 
 <h1 align="center">应用快照 · Snapshot</h1>
 
 <p align="center">
   跨平台桌面截图、窗口录屏与图文工作台，支持 Windows、macOS 与 Linux。<br />
-  每次截图即刻写入剪贴板并归档本地历史，串联隐私打码标注、桌面悬浮贴图、本机文字检索、剪贴板历史与 Prompt 库。
+  每次截图即刻写入剪贴板并原子归档至本地历史，串联十秒隐私打码、桌面穿透贴图、离线图中文字搜索、防刷屏剪贴板与常用 Prompt 库。
 </p>
 
 <p align="center">
   <a href="#下载安装">下载安装</a> ·
   <a href="#真实工作流">真实工作流</a> ·
   <a href="#操作速查">操作速查</a> ·
-  <a href="#桌面伴侣与开放素材">桌面伴侣</a> ·
+  <a href="#桌面伴侣">桌面伴侣</a> ·
   <a href="#平台能力对照">平台支持</a> ·
   <a href="#从源码构建">源码构建</a>
 </p>
@@ -21,44 +21,37 @@
 <p align="center">简体中文 · <a href="README.md">English</a></p>
 
 <p align="center">
-  <a href="https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml"><img src="https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml/badge.svg" alt="CI Check" /></a>
-  <a href="https://github.com/Maxwilldoit/Snapshot/releases"><img src="https://img.shields.io/github/v/release/Maxwilldoit/Snapshot?label=release&logo=github" alt="Latest Release" /></a>
+  <a href="https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml"><img src="https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml/badge.svg?branch=main" alt="CI Check" /></a>
+  <a href="https://github.com/Maxwilldoit/Snapshot/releases"><img src="https://img.shields.io/github/v/release/Maxwilldoit/Snapshot?include_prereleases&label=release&logo=github" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-007aff" alt="Windows | macOS | Linux" />
   <img src="https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust-dea584?logo=rust" alt="Tauri 2 + Rust" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-2ea44f" alt="GPL-3.0-or-later" /></a>
 </p>
 
-<table>
-  <tr>
-    <th align="center" width="50%">浅色模式</th>
-    <th align="center" width="50%">深色模式</th>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/zh-CN/history.png" alt="应用快照历史记录页（浅色主题）" />
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/zh-CN/history-dark.png" alt="应用快照历史记录页（深色主题）" />
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/zh-CN/history-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/zh-CN/history.png" />
+    <img src="docs/screenshots/zh-CN/history.png" alt="应用快照历史记录页：按天混排的截图与单窗口录屏时间线" width="920" />
+  </picture>
+</p>
 
 <p align="center">
-  <sub>界面语言与浅色 / 深色外观自动跟随系统设置。所有截图、录像、缩略图与文字索引均保存在本机磁盘，不上传云端。</sub>
+  <sub>界面语言与浅色 / 深色外观自动跟随系统设置（上方主图亦随 GitHub 页面明暗主题自动切换）。所有截图、录像、缩略图与文字索引均保存在本机磁盘，零云端上传。</sub>
 </p>
 
 ---
 
 ## 为什么做应用快照
 
-日常开发、排障、写文档或做设计走查时，系统自带截图往往卡在两个极端：**只进剪贴板不落盘**（再复制一段命令就把刚截的现场覆盖丢了），或者**满桌面乱堆 `Screenshot-*.png`**（事后想找某张报错图无从翻起）。
+日常开发、排障、写复盘或做设计走查时，系统自带截图往往卡在两个极端：**只进剪贴板不落盘**（再复制一条命令就把刚截的报错现场覆盖丢了），或者 **满桌面堆满未命名的 `Screenshot-*.png` 文件**（事后写 Issue 想找某张图无从翻起）。
 
-**应用快照（Snapshot）** 把高频桌面图文操作收拢成一条零打断的本机链路：
+**应用快照（Snapshot）** 把高频桌面图文操作收拢成一条零打断的本机闭环：
 
-- **截完即用，永不丢现场**：无论是窗口截图、区域框选还是全屏截图，松手瞬间**同时写入系统剪贴板并原子归档至本地「历史」**，无需弹窗点“另存为”。
-- **发图前十秒完成脱敏**：内置轻量标注器，马赛克涂掉 `Bearer` 密钥、荧光笔标出超时报错、画笔圈出根因，保存后原图自动归入回收站并清除旧文字索引。
-- **对照资料不必来回切窗**：把接口指标、验收清单或设计稿贴在桌面最上层，按 `L` 一键开启半透明鼠标穿透，视线对照的同时鼠标直接操作底层编辑器。
-- **跨会话找图、找命令、找提示词**：本地离线 OCR 让你直接搜图片里的文字；防重复剪贴板与独立 Prompt 库让高频终端命令和审查模板随取随用。
+- **截完即用，永不丢现场**：无论是窗口截图、区域框选还是全屏截图，松手瞬间 **同时写入系统剪贴板并原子归档至本地「历史」**，无需弹窗点“另存为”。
+- **发图前十秒完成脱敏**：内置轻量标注器，马赛克涂掉 `Bearer` 密钥、荧光笔标出超时报错、画笔圈出根因；保存后未打码原图自动移入回收站并清除旧文字索引。
+- **对照资料不必来回切窗**：把监控指标、验收清单或设计规范贴在桌面最上层，按 `L` 一键开启半透明鼠标穿透，视线对照的同时鼠标直接点击底层代码编辑器。
+- **跨会话找图、找命令、找提示词**：本机离线 OCR 支持直接按图片里的文字搜出旧图；防重复剪贴板与独立 Prompt 库让高频终端命令和审查模板随取随用。
 
 ---
 
@@ -66,56 +59,60 @@
 
 ### 1. 呼之即来、对照不切窗：快捷菜单与桌面穿透贴图
 
-写代码对照设计令牌、核对监控曲线或按验收清单逐项排查时，频繁 `Cmd/Alt + Tab` 最容易打断思路。右键桌面伴侣（或按 `⌥Space` / `Alt+Space`）即可在鼠标旁呼出快捷菜单；将任意截图「贴到桌面」后，滚轮平滑缩放（跨混合 DPI 显示器不跳变）、`Option/Alt + 滚轮` 调透明度、按 `L` 切入**半透明点击穿透**，让参考图悬在手边而不挡鼠标点击。
+写代码核对监控曲线、按清单逐项验收或比对视觉令牌时，频繁 `Cmd/Alt + Tab` 最容易打断思路。右键桌面伴侣（或按 `⌥Space` / `Alt+Space`）即可在手边呼出快捷菜单；将任意截图「贴到桌面」后，滚轮平滑缩放（跨混合 DPI 显示器不跳变）、`Option/Alt + 滚轮` 调不透明度、按 `L` 锁定为 **半透明鼠标穿透图层**，让参考图浮在编辑器上方却不挡任何鼠标操作：
 
 <p align="center">
-  <img src="docs/screenshots/zh-CN/desktop-workflow.png" alt="桌面工作流：悬浮穿透贴图、桌面伴侣与右键快捷菜单" width="960" />
+  <img src="docs/screenshots/zh-CN/desktop-workflow.png" alt="桌面工作流：编辑器上方悬浮半透明穿透监控贴图，右下角为快捷菜单与桌面伴侣" width="920" />
 </p>
 
-- **框选即分流**：区域框选或微调选区时，直接按 `P` 贴到桌面、按 `M` 进入标注，或在支持离线识别的设备上按 `T` 提取图中文字到剪贴板（原图依然稳妥归档在历史中）。
-- **像素级复位与随时解锁**：在贴图上双击或按 `1` / `0` 立即恢复 1:1 原始物理像素尺寸；穿透锁定的贴图可在快捷菜单或系统托盘一键「解锁全部贴图」。
+- **框选即分流**：区域框选或微调选区时，直接按 `P` 贴到桌面、按 `M` 进入标注，或在支持离线识别的设备上按 `T` 提取图中文字到剪贴板（原图依然自动归档在历史中）。
+- **像素级复位与随时解锁**：在贴图上双击或按 `1` / `0` 立即还原 1:1 物理像素尺寸；穿透锁定的贴图可在快捷菜单或系统托盘一键「解锁全部贴图」。
 
 ---
 
-### 2. 发图前先脱敏：密钥打码、重点高亮与安全归档
+### 2. 发图前先脱敏：密钥打码、重点高亮与防泄漏归档
 
-向 Issue、工单或群聊粘贴接口报错、日志堆栈和后台截图前，用「标注」直接完成敏感信息脱敏与重点标注：
+向 GitHub Issue、工单或群聊粘贴接口报错、日志堆栈和后台截图前，打开「标注」十秒内完成敏感信息脱敏与重点勾画：
 
 <p align="center">
-  <img src="docs/screenshots/zh-CN/annotate.png" alt="标注窗口：马赛克打码 Bearer 密钥、荧光笔高亮报错行、红笔圈注配置项" width="960" />
+  <img src="docs/screenshots/zh-CN/annotate.png" alt="标注窗口：马赛克打码 Bearer 密钥、荧光笔高亮超时报错行、红笔圈注 retry_policy 配置项" width="900" />
 </p>
 
 - **五项高频工具直达**：选择（`V` / `1`）、画笔（`P` / `2`）、荧光笔（`H` / `3`）、马赛克（`M` / `4`）与非破坏式裁剪（`C` / `5`，始终基于原图坐标收紧取景框，裁完仍可撤销或二次重裁）。
-- **防泄漏归档闭环**：`Cmd/Ctrl + C` 复制当前画面并继续编辑，`Cmd/Ctrl + Enter` 保存并复制。保存修改后，**未打码原图自动移入回收站、旧 OCR 文字索引同步失效、桌面上的旧原图贴图自动关闭**，收藏与置顶标记无缝继承到脱敏后的新图。
+- **防泄漏归档闭环**：`Cmd/Ctrl + C` 复制当前画面并继续编辑，`Cmd/Ctrl + S` 保存，`Cmd/Ctrl + Enter` 保存并复制。保存修改后，**未打码原图自动移入回收站、旧 OCR 文字索引同步失效、桌面上的旧原图贴图自动关闭**，收藏与置顶标记无缝继承到脱敏后的新图。
 
 ---
 
-### 3. 单窗口录屏与离线搜图：复现过程与历史资料一处沉淀
+### 3. 离线按图中文字找旧图，单窗口纯净录制 MP4
 
-复现偶发交互 Bug 或记录终端验收结果时，无需录制整块屏幕暴露无关通知——直接选择单个目标窗口录制标准 **MP4**，并跟当日截图一起按天混排在等高时间线中：
+只记得昨天某张报错图里出现过「网关超时」四个字，文件名和窗口名早忘了？开启「搜索截图中的文字」（默认关闭）后，应用通过 macOS 原生 **Apple Vision** 或 Windows / Linux 本机 **Tesseract** 100% 离线建立本地索引——在历史搜索框输入图中关键词即可秒级定位，悬停即浮出无损大图预览：
+
+<p align="center">
+  <img src="docs/screenshots/zh-CN/ocr-search.png" alt="历史搜索输入网关超时，通过本机离线 OCR 命中图片内部报错文字并展开悬停无损预览" width="900" />
+</p>
+
+- **按需单张提取或后台全文索引**：不开启全局索引时，也可右键任意截图选「提取并复制文字」即时识别；关闭索引开关即刻清空本地文字索引。
+- **单窗口纯净 MP4 录屏**：复现交互 Bug 或记录终端验收时，只录选定的单个目标窗口，不把无关桌面通知录进画面；可选同时采集系统声音与麦克风，默认保存至 `Downloads/Snapshot/Recordings`（自定义截图目录时归入其下 `Recordings` 子目录，显式指定的录像目录优先）。
+- **多维组合筛选与十项全局快捷键**：支持按媒体类型、来源应用、收藏、置顶与大文件优先叠加筛选；十项高频动作统一绑定快捷键，支持占用冲突提示与托盘一键暂停：
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/zh-CN/capture.png" alt="截图与录制设置：图像格式、离线文字索引与音频开关" /><br />
-      <sub><b>截图与录制</b> — PNG / JPEG / WebP、本机 OCR 索引开关、系统声音与麦克风</sub>
+      <img src="docs/screenshots/zh-CN/capture.png" alt="截图与录制设置：图像格式、离线文字搜索开关、快门声与音频录制选项" /><br />
+      <sub><b>截图与录制</b> — PNG / JPEG / WebP、本机 OCR 索引开关、快门声与音频采集</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/zh-CN/shortcuts.png" alt="全局快捷键设置：十项常用动作绑定与冲突提示" /><br />
-      <sub><b>全局快捷键</b> — 覆盖截图、录屏、贴图与 Prompt，支持冲突检测与托盘临时暂停</sub>
+      <img src="docs/screenshots/zh-CN/shortcuts.png" alt="全局快捷键设置：十项常用动作绑定与冲突检测" /><br />
+      <sub><b>全局快捷键</b> — 覆盖截图、录屏、标注、贴图与 Prompt，支持冲突检测</sub>
     </td>
   </tr>
 </table>
 
-- **窗口级纯净录屏**：可选同时录制系统声音与麦克风；默认保存至 `下载/Snapshot/Recordings`（自定义截图目录时自动归入其下 `Recordings` 子目录，显式指定的录像目录始终优先），重名文件自动追加序号。
-- **本机离线文字识别与检索**：右键任意截图选「提取并复制文字」即可单张识别；开启「搜索截图中的文字」（默认关闭）后，应用在后台通过 macOS 原生 **Vision** 或 Windows / Linux 本机 **Tesseract** 逐张建立本地索引，关闭开关即刻清空索引。
-- **组合筛选与空间治理**：在「历史」中按类型、来源应用、收藏、置顶或文件大小连续组合筛选，支持悬停预览、一键查看缩略图 / 索引 / 回收站空间占用及清理缩略图缓存。
-
 ---
 
-### 4. 命令片段与提示词复用：防干扰剪贴板与 Prompt 工作台
+### 4. 命令片段与提示词复用：防干扰剪贴板与 Prompt 库
 
-把每天反复复制的构建命令、排查 SQL 以及打磨好的 AI 提示词留在顺手的位置，同时避开截图刷屏与密码泄漏风险：
+把每天反复复制的构建命令、监控配图、诊断 SQL 以及打磨好的 AI 提示词留在顺手的位置，同时避开截图刷屏与密码泄漏风险：
 
 <table>
   <tr>
@@ -124,14 +121,14 @@
       <sub><b>剪贴板历史</b> — 自动忽略密码管理器隐私标记，应用自身截图不重复刷屏</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/zh-CN/prompts.png" alt="Prompt 库：高频代码审查、报错排查与 PR 整理模板" /><br />
+      <img src="docs/screenshots/zh-CN/prompts.png" alt="Prompt 库：代码审查、报错堆栈定位与 PR 变更说明模板" /><br />
       <sub><b>Prompt 库与润色</b> — 独立保存常用模板（<code>⇧⌘P</code> / <code>Ctrl+Shift+P</code>），支持接入 OpenAI 兼容接口润色草稿</sub>
     </td>
   </tr>
 </table>
 
-- **干净的剪贴板流**：记录日常文本与外部图片，自动跳过应用快照自己刚截下的图片，避免历史页与剪贴板双份冗余。
-- **系统凭据库保护密钥**：在 Prompt 页接入任意 OpenAI 兼容接口（或本机 Ollama 等免密服务）对口语草稿进行指令化润色；API Key 仅保存在系统级凭据库（macOS 钥匙串 / Windows 凭据管理器 / Linux Secret Service），更换接口地址时强制重新校验或清除旧密钥，防止密钥发往错误域名。
+- **干净的剪贴板流**：跨 Windows、macOS 与 Linux X11/XWayland（`xclip`）记录日常文本与外部图片，自动跳过应用快照自己刚截下的图片，避免历史页与剪贴板双份冗余。
+- **系统级凭据库保护密钥**：接入任意 OpenAI 兼容接口（或本机 Ollama 等免密服务）将口语草稿改写为结构化指令；API Key 严格存储在系统凭据库（macOS 钥匙串 / Windows 凭据管理器 / Linux Secret Service），更换接口地址时强制重新输入或清除旧密钥，杜绝密钥误发往新域名。
 
 ---
 
@@ -142,16 +139,16 @@
 | **区域框选与微调** | 拖动时按住 `Space` 平移选框；按住 `Shift` 松手进入微调：方向键调右下终点，`Option/Alt + 方向键` 调左上起点，叠加 `Shift` 按 10px 步进；框选或微调中按 `P` 直接贴图、`M` 标注、`T` 提取文字，`Enter` 完成，`Esc` 取消 |
 | **历史时间线浏览** | 悬停或键盘聚焦条目后：按 `F` 切换收藏，截图按 `Cmd/Ctrl + C` 复制、按 `P` 贴到桌面，按 `Delete` / `Backspace` 移入回收站；筛选菜单内按 `←` / `Backspace` 返回上级 |
 | **标注窗口** | `1`–`5` 或 `V` / `P` / `H` / `M` / `C` 切换工具；`Cmd/Ctrl + Z` 撤销；`Cmd/Ctrl + C` 复制并继续编辑，`Cmd/Ctrl + S` 保存，`Cmd/Ctrl + Enter` 保存并复制 |
-| **桌面悬浮贴图** | 拖拽移动，滚轮缩放，`Option/Alt + 滚轮` 调不透明度，双击或按 `1` / `0` 还原 1:1 物理像素，按 `L` 切换半透明鼠标穿透，`Esc` 关闭，右键调出完整操作菜单 |
+| **桌面悬浮贴图** | 拖拽移动，滚轮缩放，`Option/Alt + 滚轮` 调不透明度，双击或按 `1` / `0` 还原 1:1 物理像素，按 `L` 切换半透明鼠标穿透，`Esc` 关闭，右键调出贴图操作菜单 |
 
 ---
 
-## 桌面伴侣与开放素材
+## 桌面伴侣
 
-桌面伴侣默认采用极简的**当前活跃应用图标**模式，安静停靠在桌边充当右键快捷菜单锚点（Windows 与 Linux 下双击还可呼出应用启动台）。如果你喜欢更有活力的桌面氛围，可以从内置 [Pets 素材库](https://github.com/Maxwilldoit/Pets/blob/main/catalog/README.md) 一键安装角色包，或直接将手头的 GIF、透明 VP9 WebM、ZIP 素材包拖进主窗口：
+桌面伴侣默认采用极简的 **当前活跃应用图标** 模式，安静停靠在桌边充当右键快捷菜单锚点（Windows 与 Linux 下双击还可呼出应用启动台）。需要角色动画与录制状态反馈时，可从内置 [Pets 素材库](https://github.com/Maxwilldoit/Pets/blob/main/catalog/README.md) 一键安装角色包，或直接将 GIF、透明 VP9 WebM、ZIP 素材包拖进窗口：
 
 <p align="center">
-  <img src="docs/screenshots/zh-CN/companion.png" alt="桌面伴侣设置页：动作预览、全局尺寸与单素材基准缩放、自由走动与重力开关" width="960" />
+  <img src="docs/screenshots/zh-CN/companion.png" alt="桌面伴侣设置页：玛奇玛舞台预览、全局大小与单素材基准缩放、自由走动与重力开关及完整动作列表" width="900" />
 </p>
 
 - **零门槛自制素材**：单个动画即一个动作；文件名含 `idle`/`待机` 自动设为默认姿态，含 `walk`/`run`/`move`/`走`/`跑` 自动识别为行走动作（单侧方向自动镜像另一侧）。GIF 导入时自动抠除连通画布边缘的纯色背景并保留人物内部色彩；导入时按可见像素自动归一化基准尺寸，多画布动作可通过 `pet.json` 统一脚底锚点（单文件上限 50 MB，ZIP 上限 100 MB，详见 [Pets 素材作者指南](https://github.com/Maxwilldoit/Pets/blob/main/catalog/README.md#给素材作者按事件设计动作)）。
@@ -248,8 +245,8 @@
 
 当前开源构建包暂未附带商业代码签名与公证：
 
-- **macOS**：首次启动请按住 `Control` 点击应用图标并选择**「打开」**。列举窗口、截图与录屏需授予**「屏幕录制」**权限，还原最小化窗口需**「辅助功能」**权限，录制人声需**「麦克风」**权限。缺少权限时窗口选择器内会提供直达系统设置的跳转按钮，授权后点击**「重新读取」**（或退出重开应用）即可生效。
-- **Windows**：若弹出 SmartScreen 提示，点击**「更多信息 → 仍要运行」**即可完成安装。
+- **macOS**：首次启动请按住 `Control` 点击应用图标并选择 **「打开」**。列举窗口、截图与录屏需授予 **「屏幕录制」** 权限，还原最小化窗口需 **「辅助功能」** 权限，录制人声需 **「麦克风」** 权限。缺少权限时窗口选择器内会提供直达系统设置的跳转按钮，授权后点击 **「重新读取」**（或退出重开应用）即可生效。
+- **Windows**：若弹出 SmartScreen 提示，点击 **「更多信息 → 仍要运行」** 即可完成安装。
 
 <details>
 <summary><strong>macOS 覆盖更新后仍反复提示需要「屏幕录制」权限？</strong></summary>
