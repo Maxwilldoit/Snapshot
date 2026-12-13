@@ -173,7 +173,6 @@ export function AnnotateWindow() {
   const cropDrag = useRef<{ anchor: Point; bounds: Rect } | null>(null);
   const sessionId = useRef<number | null>(null);
   const loadingSession = useRef(false);
-  const switchingSession = useRef(false);
   const busyRef = useRef(false);
   const doneTimer = useRef(0);
   const queuedRequest = useRef<{ next: string | null } | null>(null);
@@ -278,7 +277,6 @@ export function AnnotateWindow() {
     view.current = null;
     sessionId.current = null;
     loadingSession.current = true;
-    switchingSession.current = false;
     const takeQueuedRequest = (): { next: string | null } | null => {
       const pending = queuedRequest.current;
       queuedRequest.current = null;
@@ -932,7 +930,6 @@ export function AnnotateWindow() {
     if (sessionId.current !== id) return;
     ++loadVersion.current;
     loadingSession.current = false;
-    switchingSession.current = false;
     busyRef.current = false;
     queuedRequest.current = null;
     sessionId.current = null;
@@ -952,31 +949,38 @@ export function AnnotateWindow() {
 
   const [discard, setDiscard] = useState<{ next: string | null } | null>(null);
   async function changeImage(next: string | null) {
-    if (busyRef.current) {
+    if (busyRef.current || loadingSession.current) {
       queuedRequest.current = { next };
       return;
     }
-    if (next && (sessionId.current == null || loadingSession.current || switchingSession.current)) {
-      if (loadingSession.current || switchingSession.current) queuedRequest.current = { next };
-      return;
-    }
+    if (next && sessionId.current == null) return;
+    const version = loadVersion.current;
+    setDiscard(null);
     try {
-      if (next) {
-        switchingSession.current = true;
-        await invoke("annotate_snapshot", { id: next, replacing: sessionId.current });
-      } else {
+      if (!next) {
         await close();
+        return;
       }
+      busyRef.current = true;
+      setBusy(true);
+      await invoke("annotate_snapshot", { id: next, replacing: sessionId.current });
+      // Read the committed session ID before taking the next queued request.
+      if (version === loadVersion.current) await loadImage();
     } catch (error) {
-      setStatus(localizeMessage(String(error)), 4000);
-    } finally {
-      switchingSession.current = false;
-      setDiscard(null);
-      if (!loadingSession.current && !busyRef.current && queuedRequest.current) {
-        const pending = queuedRequest.current;
-        queuedRequest.current = null;
-        void changeImage(pending.next);
+      if (version !== loadVersion.current) return;
+      const message = localizeMessage(error instanceof Error ? error.message : String(error));
+      // A queued replacement can run before the current bitmap was decoded.
+      // Otherwise keep the current canvas, including any unsaved edits.
+      if (next && !original.current) {
+        await loadImage(message);
+        return;
       }
+      busyRef.current = false;
+      setBusy(false);
+      setStatus(message, 4000);
+      const pending = queuedRequest.current;
+      queuedRequest.current = null;
+      if (pending) request.current(pending.next);
     }
   }
   const request = useRef<(next: string | null) => void>(() => {});
@@ -990,7 +994,7 @@ export function AnnotateWindow() {
       void changeImage(next);
       return;
     }
-    if (busyRef.current || loadingSession.current || switchingSession.current) {
+    if (busyRef.current || loadingSession.current) {
       queuedRequest.current = { next };
       return;
     }
@@ -1003,6 +1007,10 @@ export function AnnotateWindow() {
   }, []);
 
   function onEscape() {
+    if (loadingSession.current) {
+      queuedRequest.current = { next: null };
+      return;
+    }
     if (busy) return;
     if (cancelDrag()) return;
     if (styleOpen) {
