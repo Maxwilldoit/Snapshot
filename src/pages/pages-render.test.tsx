@@ -303,6 +303,54 @@ describe("B2 拆页后逐页渲染", () => {
     expect(await screen.findAllByText(marker, { exact: false })).not.toHaveLength(0);
   });
 
+  it("回收站只在图片缩略图上预览归档原图，滚动和键盘操作可收起", async () => {
+    const entries: TrashEntry[] = [
+      { id: "101-1-0", trashedAt: 100, kind: "snapshot", record: {
+        id: "source", fileName: "original.webp", appName: "Codex", width: 800, height: 600, createdAt: 1, sizeBytes: 1000,
+      } },
+      { id: "101-1-1", trashedAt: 101, kind: "recording", record: {
+        id: "video", fileName: "video.mp4", appName: "Terminal", createdAt: 2, sizeBytes: 2400,
+      } },
+    ];
+    const user = userEvent.setup();
+    await renderApp((command) => command === "list_trash" ? structuredClone(entries) : handler(command));
+    await user.click(screen.getByRole("button", { name: "回收站" }));
+    const thumb = await screen.findByRole("img", { name: "放大查看：Codex" });
+    const list = screen.getByRole("region", { name: "回收站内容" });
+    fireEvent.pointerEnter(screen.getByText("Codex"));
+    fireEvent.pointerEnter(list.querySelectorAll(".trash-thumb")[1]);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(document.querySelector(".hover-preview-full")).toBeNull();
+
+    fireEvent.pointerEnter(thumb, { clientX: 220 });
+    const tip = screen.getByRole("tooltip");
+    expect(tip.textContent).toBe("");
+    expect(tip.querySelector(".hover-preview-foot, time")).toBeNull();
+    const original = tip.querySelector<HTMLImageElement>(".hover-preview-full")!;
+    expect(decodeURIComponent(original.src)).toContain("trash-image/101-1-0");
+    expect(decodeURIComponent(tip.querySelector<HTMLImageElement>(".hover-preview-thumb")!.src)).toContain("trash-thumb/101-1-0");
+    fireEvent.error(original);
+    expect(original.classList.contains("is-loaded")).toBe(false);
+    fireEvent.pointerLeave(thumb);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    fireEvent.pointerEnter(thumb, { clientX: 220 });
+    fireEvent.scroll(list);
+    fireEvent.pointerEnter(thumb, { clientX: 220 });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    const restore = screen.getByRole("button", { name: "恢复 original.webp" });
+    act(() => restore.focus());
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(thumb);
+    expect(screen.getByRole("tooltip")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(document.activeElement).toBe(thumb);
+    await user.tab();
+    expect(document.activeElement).toBe(restore);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
   it("资料库回收站可恢复原图，永久删除前会确认", async () => {
     const original = {
       id: "original", fileName: "original.png", appName: "Codex",
@@ -336,7 +384,17 @@ describe("B2 拆页后逐页渲染", () => {
     const user = userEvent.setup();
     const library = screen.getByRole("heading", { name: "资料库" }).parentElement!;
     await user.click(within(library).getByRole("button", { name: "回收站" }));
-    await user.click(await screen.findByRole("button", { name: "恢复 original.png" }));
+    const thumb = await screen.findByRole("img", { name: "放大查看：Codex" });
+    fireEvent.pointerEnter(thumb);
+    expect(screen.getByRole("tooltip")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "永久删除 original.png" }));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await user.keyboard("{Escape}");
+    expect(purged).not.toHaveBeenCalled();
+    fireEvent.pointerEnter(thumb);
+    expect(screen.getByRole("tooltip")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "恢复 original.png" }));
+    expect(screen.queryByRole("tooltip")).toBeNull();
     await waitFor(() => expect(screen.queryByText("Codex")).toBeNull());
     await user.click(screen.getByRole("button", { name: "清空回收站" }));
     await user.keyboard("{Escape}");

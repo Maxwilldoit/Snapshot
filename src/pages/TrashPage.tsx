@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Film, ImageIcon, RotateCcw, Trash2 } from "lucide-react";
 import { Toolbar } from "../app/Shell";
 import { errorText, useApp } from "../app/context";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { HoverPreview } from "../components/HoverPreview";
+import { useImagePreview } from "../hooks/useImagePreview";
 import { LoadingState } from "../components/LoadingState";
 import { listTrash, onRecordingsChanged, onSnapshotsChanged, purgeTrash, restoreTrash } from "../lib/backend";
 import { formatBytes, formatCalendarDate, formatClock } from "../lib/format";
@@ -38,6 +40,7 @@ export function TrashPage() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [pending, setPending] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const { hoverAnchor, handleHoverStart, handleHoverEnd, dismissHover, onPreviewScroll } = useImagePreview("trash-image");
   const request = useRef(0);
   const focusTarget = useRef<HTMLDivElement>(null);
   const dialogTrigger = useRef<HTMLButtonElement>(null);
@@ -51,13 +54,15 @@ export function TrashPage() {
       if (entriesRef.current !== null && sameTrashEntries(entriesRef.current, next)) {
         return;
       }
+      dismissHover();
       setEntries(next);
     } catch (error) {
       if (revision !== request.current) return;
+      dismissHover();
       setLoadFailed(true);
       notify(errorText(error), "error");
     }
-  }, [notify]);
+  }, [notify, dismissHover]);
 
   useEffect(() => {
     if (pageCache && entries !== null) {
@@ -74,7 +79,8 @@ export function TrashPage() {
     };
   }, [refresh]);
 
-  async function perform(operation: () => Promise<void>, message?: string) {
+  const perform = useCallback(async (operation: () => Promise<void>, message?: string) => {
+    dismissHover();
     setBusy(true);
     try {
       await operation();
@@ -88,18 +94,70 @@ export function TrashPage() {
       setPending(null);
       focusTarget.current?.focus();
     }
-  }
+  }, [dismissHover, notify, pageCache, refresh]);
 
-  function confirm(ids: string[], trigger: HTMLButtonElement) {
+  const confirm = useCallback((ids: string[], trigger: HTMLButtonElement) => {
+    dismissHover();
     dialogTrigger.current = trigger;
     setPending(ids);
-  }
+  }, [dismissHover]);
 
   function cancel() {
     if (busy) return;
     setPending(null);
     dialogTrigger.current?.focus();
   }
+
+  // 切换预览时复用现有列表，避免逐行重建缩略图地址。
+  const rows = useMemo(() => entries?.map((entry) => {
+    const { record } = entry;
+    const thumb = entry.kind === "snapshot"
+      ? { id: entry.id, width: entry.record.width, height: entry.record.height }
+      : null;
+    function preview(node: HTMLElement, pointerX?: number) {
+      if (!thumb || busy) return;
+      handleHoverStart(thumb, node, pointerX, node.parentElement?.querySelector(".tb-btn"));
+    }
+    return (
+      <li className="trash-row" key={entry.id}>
+        {thumb ? (
+          <div
+            className="trash-thumb"
+            role="img"
+            aria-label={t("放大查看：{appName}", { appName: record.appName || record.fileName })}
+            tabIndex={busy ? -1 : 0}
+            onPointerEnter={(event) => {
+              if (event.pointerType !== "touch") preview(event.currentTarget, event.clientX);
+            }}
+            onPointerLeave={() => handleHoverEnd(entry.id)}
+            onFocus={(event) => {
+              if (event.currentTarget.matches(":focus-visible")) preview(event.currentTarget);
+            }}
+            onBlur={() => handleHoverEnd(entry.id)}
+          >
+            <img alt="" loading="lazy" decoding="async" src={trashThumbUrl(entry.id)} onError={(event) => { event.currentTarget.hidden = true; }} />
+            <ImageIcon aria-hidden="true" />
+          </div>
+        ) : (
+          <div className="trash-thumb" aria-hidden="true"><Film /></div>
+        )}
+        <div className="trash-details">
+          <div className="trash-name" title={record.fileName}>{record.appName || record.fileName}</div>
+          <div className="trash-meta">
+            {t(thumb ? "截图" : "录制")} · {formatBytes(record.sizeBytes)} · {formatCalendarDate(entry.trashedAt, Date.now(), language)} {formatClock(entry.trashedAt)}
+          </div>
+        </div>
+        <button type="button" className="tb-btn" aria-label={t("恢复 {name}", { name: record.fileName })} title={t("恢复")} disabled={busy}
+          onClick={() => void perform(() => restoreTrash(entry.id), t("已恢复到历史记录"))}>
+          <RotateCcw aria-hidden="true" />
+        </button>
+        <button type="button" className="tb-btn is-danger" aria-label={t("永久删除 {name}", { name: record.fileName })} title={t("永久删除")} disabled={busy}
+          onClick={(event) => confirm([entry.id], event.currentTarget)}>
+          <Trash2 aria-hidden="true" />
+        </button>
+      </li>
+    );
+  }), [entries, busy, t, language, handleHoverStart, handleHoverEnd, perform, confirm]);
 
   return (
     <div className="mw-page trash-page">
@@ -111,7 +169,7 @@ export function TrashPage() {
           </button>
         )}
       </Toolbar>
-      <div className="mw-scroll" role="region" aria-label={t("回收站内容")} tabIndex={-1} ref={focusTarget}>
+      <div className="mw-scroll" role="region" aria-label={t("回收站内容")} tabIndex={-1} ref={focusTarget} onScroll={onPreviewScroll}>
         {loadFailed ? (
           <div className="empty mw-empty">
             <h2 className="empty-title">{t("无法读取回收站")}</h2>
@@ -123,35 +181,11 @@ export function TrashPage() {
           <div className="empty mw-empty"><h2 className="empty-title">{t("回收站为空")}</h2></div>
         ) : (
           <ul className="trash-list">
-            {entries.map((entry) => {
-              const { record } = entry;
-              const thumb = entry.kind === "snapshot";
-              return (
-                <li className="trash-row" key={entry.id}>
-                  <div className="trash-thumb" aria-hidden="true">
-                    {thumb ? <ImageIcon /> : <Film />}
-                    {thumb && <img alt="" loading="lazy" decoding="async" src={trashThumbUrl(entry.id)} onError={(event) => { event.currentTarget.hidden = true; }} />}
-                  </div>
-                  <div className="trash-details">
-                    <div className="trash-name" title={record.fileName}>{record.appName || record.fileName}</div>
-                    <div className="trash-meta">
-                      {t(thumb ? "截图" : "录制")} · {formatBytes(record.sizeBytes)} · {formatCalendarDate(entry.trashedAt, Date.now(), language)} {formatClock(entry.trashedAt)}
-                    </div>
-                  </div>
-                  <button type="button" className="tb-btn" aria-label={t("恢复 {name}", { name: record.fileName })} title={t("恢复")} disabled={busy}
-                    onClick={() => void perform(() => restoreTrash(entry.id), t("已恢复到历史记录"))}>
-                    <RotateCcw aria-hidden="true" />
-                  </button>
-                  <button type="button" className="tb-btn is-danger" aria-label={t("永久删除 {name}", { name: record.fileName })} title={t("永久删除")} disabled={busy}
-                    onClick={(event) => confirm([entry.id], event.currentTarget)}>
-                    <Trash2 aria-hidden="true" />
-                  </button>
-                </li>
-              );
-            })}
+            {rows}
           </ul>
         )}
       </div>
+      {hoverAnchor && !pending && !busy && !loadFailed && <HoverPreview anchor={hoverAnchor} />}
       {pending && (
         <ConfirmDialog
           title={t(pending.length === 1 ? "永久删除这项？" : "永久删除 {count} 项？", { count: pending.length })}
