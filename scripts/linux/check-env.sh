@@ -53,6 +53,17 @@ echo "Optional runtime"
 command -v ffmpeg >/dev/null && ok "ffmpeg (recording)" || miss "ffmpeg (recording disabled until installed)"
 command -v pactl >/dev/null && ok "pactl (system audio / microphone recording)" || miss "pactl (optional: recording audio; package pulseaudio-utils)"
 command -v xdotool >/dev/null && ok "xdotool (restore minimized windows, scrolling capture)" || miss "xdotool (optional)"
+command -v xclip >/dev/null && ok "xclip (X11 clipboard history privacy markers)" || miss "xclip (clipboard history disabled on X11 until installed)"
+if command -v tesseract >/dev/null; then
+  ocr_langs="$(OMP_THREAD_LIMIT=1 tesseract --list-langs 2>/dev/null | grep -E '^(chi_sim|chi_tra|eng)$' | paste -sd+ - || true)"
+  if [[ -n "$ocr_langs" ]]; then
+    ok "tesseract ($ocr_langs — local image OCR)"
+  else
+    miss "tesseract found, but missing eng / chi_sim / chi_tra language packs (OCR disabled until installed)"
+  fi
+else
+  info "tesseract optional (local image OCR; install tesseract-ocr + eng/chi_sim/chi_tra language packs)"
+fi
 command -v rsvg-convert >/dev/null && ok "rsvg-convert (SVG app icons)" || info "rsvg-convert optional"
 
 echo "Session services"
