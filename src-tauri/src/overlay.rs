@@ -252,7 +252,7 @@ pub(crate) fn begin_region(app: &AppHandle, state: &AppState) -> Result<String, 
     let monitor =
         Monitor::from_point(x.floor() as i32, y.floor() as i32).map_err(|e| e.to_string())?;
     let cursor = state.settings.lock().include_cursor;
-    let (pixels, _, cursor_note) = capture::capture_monitor_image(monitor, cursor, &trace)?;
+    let (pixels, cursor_note) = capture::capture_monitor_image(monitor, cursor, &trace)?;
     trace.mark("region_pixels");
     let window = picker(app)?;
     place(&window, &display, *display.position(), *display.size()).map_err(|e| e.to_string())?;

@@ -16,7 +16,6 @@ const ACTION_LABELS: Record<ShortcutAction, { name: string }> = {
   markup: { name: "标注最近截图" },
   pin: { name: "贴出最近截图" },
   pins: { name: "隐藏或显示贴图" },
-  fullscreen: { name: "全屏截图" },
   scrolling: { name: "长截图" },
   record: { name: "录屏" },
   polish: { name: "润色 Prompt" },
@@ -24,9 +23,8 @@ const ACTION_LABELS: Record<ShortcutAction, { name: string }> = {
   palette: { name: "呼出快捷菜单" },
 };
 
-/** 两组：截图录制一组，Prompt 一组。没列进来的动作（老设置里多出来的）放到第一组末尾 */
 const GROUPS: Array<{ title: string; actions: ShortcutAction[] }> = [
-  { title: "截图与录制", actions: ["snapshot", "region", "fullscreen", "scrolling", "record", "markup", "pin", "pins"] },
+  { title: "截图与录制", actions: ["snapshot", "region", "scrolling", "record", "markup", "pin", "pins"] },
   { title: "Prompt", actions: ["polish", "prompts", "palette"] },
 ];
 
@@ -217,8 +215,7 @@ function ShortcutsPanel() {
   }
 
   const renderRow = (binding: ShortcutBinding) => {
-    const label = ACTION_LABELS[binding.action] ?? { name: binding.action };
-    const labelName = t(label.name);
+    const labelName = t(ACTION_LABELS[binding.action].name);
     const isRecording = recording === binding.action;
     const clearing = pendingClear === binding.action;
     const saved = settings.shortcuts.find((item) => item.action === binding.action)?.accelerator ?? null;
@@ -279,13 +276,10 @@ function ShortcutsPanel() {
     );
   };
 
-  const listed = new Set(GROUPS.flatMap((group) => group.actions));
-  const groups = GROUPS.map((group, index) => ({
+  const groups = GROUPS.map((group) => ({
     title: group.title,
-    rows: [
-      ...group.actions.flatMap((action) => shortcuts.filter((item) => item.action === action)),
-      ...(index === 0 ? shortcuts.filter((item) => !listed.has(item.action)) : []),
-    ].filter((binding) => actionAvailable(binding.action, caps)),
+    rows: group.actions.filter((action) => actionAvailable(action, caps))
+      .flatMap((action) => shortcuts.filter((item) => item.action === action)),
   })).filter((group) => group.rows.length > 0);
 
   return (
