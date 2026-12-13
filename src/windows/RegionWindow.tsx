@@ -42,6 +42,14 @@ export function RegionWindow() {
   return frame && <Picker key={frame.id} frame={frame} clear={clear} />;
 }
 
+function readViewport(surface: HTMLElement | null, fallback: Extent): Extent {
+  const rect = surface?.getBoundingClientRect();
+  if (rect && rect.width > 0 && rect.height > 0) {
+    return { width: rect.width, height: rect.height };
+  }
+  return innerWidth > 0 && innerHeight > 0 ? { width: innerWidth, height: innerHeight } : fallback;
+}
+
 function Picker({ frame, clear }: { frame: Frame; clear: (id: number) => void }) {
   const { t } = useI18n();
   const { id, width, height } = frame;
@@ -50,10 +58,18 @@ function Picker({ frame, clear }: { frame: Frame; clear: (id: number) => void })
   const busy = useRef(false);
   const space = useRef(false);
   const drag = useRef<Drag | null>(null);
+  const [viewport, setViewport] = useState<Extent>(() => readViewport(null, frame));
   const [selection, select] = useState<Region | null>(null);
   const [adjusting, adjust] = useState(false);
-  const scale = { x: width / innerWidth, y: height / innerHeight };
+  const scale = { x: width / viewport.width, y: height / viewport.height };
   const box = selection && regionBox(selection, scale);
+
+  const syncViewport = useCallback(() => {
+    setViewport((prev) => {
+      const next = readViewport(canvas.current, prev);
+      return next.width === prev.width && next.height === prev.height ? prev : next;
+    });
+  }, []);
 
   const cancel = useCallback(() => {
     if (busy.current) return;
@@ -79,6 +95,7 @@ function Picker({ frame, clear }: { frame: Frame; clear: (id: number) => void })
       node.height = height;
       context.putImageData(new ImageData(new Uint8ClampedArray(bytes), width, height), 0, 0);
       await invoke("show_overlay", { id });
+      if (!abort.signal.aborted) syncViewport();
       ready.current = !abort.signal.aborted;
     }
     queueMicrotask(() => {
@@ -89,7 +106,7 @@ function Picker({ frame, clear }: { frame: Frame; clear: (id: number) => void })
       ready.current = false;
       node.width = node.height = 0;
     };
-  }, [id, width, height]);
+  }, [id, width, height, syncViewport]);
 
   function commit({ start, end }: Region, action: Action = "capture") {
     if (busy.current || !ready.current) return;
@@ -143,15 +160,25 @@ function Picker({ frame, clear }: { frame: Frame; clear: (id: number) => void })
     window.addEventListener("keydown", keyboard);
     window.addEventListener("keyup", keyUp);
     window.addEventListener("blur", blur);
+    window.addEventListener("resize", syncViewport);
     return () => {
       window.removeEventListener("keydown", keyboard);
       window.removeEventListener("keyup", keyUp);
       window.removeEventListener("blur", blur);
+      window.removeEventListener("resize", syncViewport);
     };
-  }, [cancel]);
+  }, [cancel, syncViewport]);
 
-  const position = (event: React.PointerEvent) =>
-    pixelPoint({ x: event.clientX * scale.x, y: event.clientY * scale.y }, frame);
+  const position = (event: React.PointerEvent) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const view = rect.width > 0 && rect.height > 0 ? rect : readViewport(canvas.current, viewport);
+    const originX = rect.width > 0 ? rect.left : 0;
+    const originY = rect.height > 0 ? rect.top : 0;
+    return pixelPoint(
+      { x: ((event.clientX - originX) * width) / view.width, y: ((event.clientY - originY) * height) / view.height },
+      frame,
+    );
+  };
   function update(event: React.PointerEvent, current: Drag, region: Region) {
     const point = position(event);
     const delta = { x: point.x - current.last.x, y: point.y - current.last.y };
@@ -161,14 +188,15 @@ function Picker({ frame, clear }: { frame: Frame; clear: (id: number) => void })
     return { start: region.start, end: point };
   }
 
-  const guideAtTop = box && box.top > innerHeight - box.top - box.height;
-  const room = !box || (guideAtTop ? box.top : innerHeight - box.top - box.height) > 126;
+  const guideAtTop = box && box.top > viewport.height - box.top - box.height;
+  const room = !box || (guideAtTop ? box.top : viewport.height - box.top - box.height) > 126;
   return (
     <main className="region-view"
       onContextMenu={(event) => { event.preventDefault(); cancel(); }}
       onPointerDown={(event) => {
         if (event.button !== 0 || busy.current || !ready.current || drag.current) return;
         event.currentTarget.setPointerCapture(event.pointerId);
+        syncViewport();
         const point = position(event);
         const handle = (event.target as HTMLElement).dataset.corner;
         const moving = adjusting && (event.target as HTMLElement).classList.contains("region-outline");
@@ -205,7 +233,7 @@ function Picker({ frame, clear }: { frame: Frame; clear: (id: number) => void })
           <div className={adjusting ? "region-outline is-adjusting" : "region-outline"} style={box}>
             {adjusting && ["nw", "ne", "sw", "se"].map((corner) => <i key={corner} data-corner={corner} />)}
           </div>
-          <div className="region-size" style={sizePosition(box, { width: innerWidth, height: innerHeight })}>
+          <div className="region-size" style={sizePosition(box, viewport)}>
             {Math.abs(selection.end.x - selection.start.x)} × {Math.abs(selection.end.y - selection.start.y)}
           </div>
         </>

@@ -160,6 +160,7 @@ Linux 的部分功能需要安装下列工具。
 | `ffmpeg` | 窗口录屏，以及带鼠标指针的静态截图 |
 | `pactl` | 通过 PulseAudio / PipeWire-Pulse 录系统声音和麦克风 |
 | `xdotool` | 还原最小化窗口、滚动长截图 |
+| `tesseract` | 本机图片文字识别（需安装 `eng`、`chi_sim` 或 `chi_tra` 语言包） |
 | StatusNotifierHost | 系统托盘图标（GNOME 需要装 AppIndicator 扩展） |
 
 构建依赖清单见 [scripts/linux/install-deps.sh](scripts/linux/install-deps.sh)。

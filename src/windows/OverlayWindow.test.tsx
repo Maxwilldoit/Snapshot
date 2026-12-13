@@ -325,4 +325,41 @@ describe("区域截图和桌面贴图", () => {
     expect(container.querySelector(".region-outline")).toBeNull();
     expect(commands("finish_region")).toHaveLength(0);
   });
+
+  it("隐藏预加载窗口在 innerWidth=0 时挂载，显示映射后首次拖拽起点与选框不偏移", async () => {
+    vi.stubGlobal("innerWidth", 0);
+    vi.stubGlobal("innerHeight", 0);
+    const frame = { id: 31, width: 1440, height: 900, text: true };
+    const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+    setupTauriMock((command, args) => {
+      calls.push({ command, args: invokeArgs(args) });
+      if (command === "current_region") return frame;
+    }, { currentWindow: "region-picker", shouldMockEvents: true });
+    vi.resetModules();
+    vi.stubGlobal("PointerEvent", MouseEvent);
+    vi.stubGlobal("ImageData", class {});
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) })));
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ putImageData: vi.fn() } as unknown as CanvasRenderingContext2D);
+    const { default: OverlayWindow } = await import("./OverlayWindow");
+    const { container } = render(<OverlayWindow />);
+    const surface = await screen.findByRole("main");
+    surface.setPointerCapture = vi.fn();
+    await waitFor(() => expect(calls.some((c) => c.command === "show_overlay")).toBe(true));
+
+    // WebKitGTK maps asynchronously after XMapWindow; even before resize fires, first pointerDown reads live 1440×900
+    vi.stubGlobal("innerWidth", 1440);
+    vi.stubGlobal("innerHeight", 900);
+    fireEvent.pointerDown(surface, { button: 0, clientX: 140, clientY: 140, pointerId: 1 });
+    fireEvent.pointerMove(surface, { clientX: 340, clientY: 260, pointerId: 1 });
+    fireEvent.pointerUp(surface, { button: 0, clientX: 340, clientY: 260, shiftKey: true, pointerId: 1 });
+
+    expect(screen.getByText("200 × 120")).toBeTruthy();
+    const outline = container.querySelector(".region-outline") as HTMLElement;
+    expect({
+      left: outline.style.left,
+      top: outline.style.top,
+      width: outline.style.width,
+      height: outline.style.height,
+    }).toEqual({ left: "140px", top: "140px", width: "200px", height: "120px" });
+  });
 });

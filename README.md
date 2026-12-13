@@ -160,6 +160,7 @@ Install the tools for the Linux features you use.
 | `ffmpeg` | Window recording and cursor-inclusive screenshots |
 | `pactl` | System audio & microphone capture via PulseAudio / PipeWire-Pulse |
 | `xdotool` | Restoring minimized windows and scrolling capture |
+| `tesseract` | Local image OCR (with `eng`, `chi_sim`, or `chi_tra` language packs) |
 | StatusNotifierHost | System tray (GNOME needs the AppIndicator extension) |
 
 See [scripts/linux/install-deps.sh](scripts/linux/install-deps.sh) for Debian/Ubuntu build packages.
