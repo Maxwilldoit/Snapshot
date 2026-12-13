@@ -53,10 +53,38 @@ describe("HoverPreview geometry and rendering", () => {
     );
     expect(box.mediaWidth).toBe(160);
     expect(box.mediaHeight).toBe(90);
-    expect(box.cardWidth).toBeGreaterThanOrEqual(228);
+    expect(box.cardWidth).toBe(160 + box.padding * 2);
+    expect(box.top).toBe(165 - 90 / 2 - box.padding);
   });
 
-  it("renders uncompressed snapshot URL and full format/resolution specs", () => {
+  it("uses the available height for tall images without a footer or minimum width", () => {
+    const box = computeHoverPreviewBox(
+      {
+        item: makeItem({ width: 100, height: 2000 }),
+        rect: { left: 204, top: 120, right: 384, bottom: 260, width: 180, height: 140 },
+      },
+      { width: 960, height: 600 },
+    );
+    expect(box.top).toBe(12);
+    expect(box.mediaHeight + box.padding * 2).toBe(600 - 24);
+    expect(box.mediaWidth).toBe(Math.round(box.mediaHeight / 20));
+    expect(box.cardWidth).toBe(box.mediaWidth + box.padding * 2);
+  });
+
+  it("keeps the preview away from the pointer on a full-width thumbnail in a narrow window", () => {
+    const box = computeHoverPreviewBox(
+      {
+        item: makeItem(),
+        rect: { left: 0, top: 0, right: 320, bottom: 180, width: 320, height: 180 },
+        pointerX: 160,
+      },
+      { width: 320, height: 240 },
+    );
+    expect(box.left).toBeGreaterThan(160);
+    expect(box.left + box.cardWidth).toBeLessThanOrEqual(308);
+  });
+
+  it("shows only the screenshot, keeping the thumbnail until the original loads", () => {
     setupTauriMock(() => undefined);
     render(
       <HoverPreview
@@ -67,21 +95,27 @@ describe("HoverPreview geometry and rendering", () => {
       />,
     );
     const tip = screen.getByRole("tooltip");
-    expect(tip.textContent).not.toContain("Figma");
-    expect(tip.textContent).toContain("1920 × 1080 · WEBP · 256 KB");
+    expect(tip.textContent).toBe("");
+    expect(tip.getAttribute("aria-label")).toBe("图片 1920 × 1080");
+    expect(tip.querySelector(".hover-preview-foot")).toBeNull();
+    expect(tip.querySelectorAll("img")).toHaveLength(2);
+    expect(tip.querySelector("img.hover-preview-thumb")?.getAttribute("src")).toContain("thumb");
     const full = tip.querySelector<HTMLImageElement>("img.hover-preview-full");
     expect(full?.src).toContain("snapshot");
+    expect(full?.classList.contains("is-loaded")).toBe(false);
+    fireEvent.load(full!);
+    expect(full?.classList.contains("is-loaded")).toBe(true);
   });
 
   it.each([
     { appId: "/usr/bin/figma", iconRoute: "/app-icon/" },
     { appId: undefined, iconRoute: "/app-name-icon/" },
-  ])("resolves the source icon via $iconRoute and hides it on failure", ({ appId, iconRoute }) => {
+  ])("keeps recording metadata if the $iconRoute source icon fails", ({ appId, iconRoute }) => {
     setupTauriMock(() => undefined);
     render(
       <HoverPreview
         anchor={{
-          item: makeItem({ appId }),
+          item: makeItem({ kind: "recording", fileName: "clip.mp4", favorite: true, appId }),
           rect: { left: 204, top: 120, right: 384, bottom: 260, width: 180, height: 140 },
         }}
       />,
@@ -94,7 +128,10 @@ describe("HoverPreview geometry and rendering", () => {
     expect(icon.alt).toBe("");
     fireEvent.error(icon);
     expect(tip.querySelector("img.hover-preview-app-icon")).toBeNull();
-    expect(tip.textContent).toContain("1920 × 1080 · WEBP · 256 KB");
+    expect(tip.textContent).toContain("1920 × 1080 · MP4 · 256 KB");
+    expect(tip.querySelector("video")?.muted).toBe(true);
+    expect(tip.querySelector("time")).toBeTruthy();
+    expect(screen.getByLabelText("已收藏")).toBeTruthy();
   });
 
   it("renders lossless clipboard image previews without a source app icon", () => {
@@ -107,7 +144,6 @@ describe("HoverPreview geometry and rendering", () => {
             kind: "clipboard-image",
             width: 1440,
             height: 900,
-            createdAt: new Date(2026, 10, 21, 18, 30).getTime(),
           },
           rect: { left: 260, top: 140, right: 362, bottom: 204, width: 102, height: 64 },
         }}
@@ -115,7 +151,8 @@ describe("HoverPreview geometry and rendering", () => {
     );
     const tip = screen.getByRole("tooltip");
     expect(tip.querySelector("img.hover-preview-app-icon")).toBeNull();
-    expect(tip.textContent).toContain("1440 × 900 · PNG");
+    expect(tip.textContent).toBe("");
+    expect(tip.querySelector(".hover-preview-foot")).toBeNull();
     const thumb = tip.querySelector<HTMLImageElement>("img.hover-preview-thumb");
     const full = tip.querySelector<HTMLImageElement>("img.hover-preview-full");
     expect(thumb?.src).toContain("clipboard-thumb");

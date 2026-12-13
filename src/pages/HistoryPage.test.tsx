@@ -174,13 +174,13 @@ describe("history opens markup directly and previews uncompressed media on hover
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("hovering a screenshot immediately pops out an uncompressed preview window without app name", async () => {
+  it("hovering a screenshot immediately shows the original without metadata", async () => {
     renderHistory();
     const tile = await screen.findByRole("button", { name: "标注：Alpha" });
     fireEvent.pointerEnter(tile, { pointerType: "mouse", clientX: 240, clientY: 160 });
     const tooltip = screen.getByRole("tooltip");
-    expect(tooltip.textContent).not.toContain("Alpha");
-    expect(within(tooltip).getByText(/100 × 80 · PNG · 1 KB/)).toBeTruthy();
+    expect(tooltip.textContent).toBe("");
+    expect(tooltip.querySelector(".hover-preview-foot")).toBeNull();
     const fullImg = tooltip.querySelector<HTMLImageElement>("img.hover-preview-full");
     expect(fullImg?.getAttribute("src")).toContain("snapshot");
     expect(fullImg?.getAttribute("src")).not.toContain("thumb");
@@ -228,8 +228,8 @@ describe("history opens markup directly and previews uncompressed media on hover
     fireEvent.keyDown(window, { key: "p" });
     fireEvent.keyDown(window, { key: "p", repeat: true });
     fireEvent.keyDown(window, { key: "f" });
-    await waitFor(() => expect(document.querySelector(".tile-favorite")).toBeTruthy());
-    expect(document.querySelector(".preview-favorite")).toBeTruthy();
+    await within(tile).findByLabelText("已收藏");
+    expect(screen.getByRole("tooltip").querySelector(".preview-favorite")).toBeNull();
     const input = screen.getByRole("textbox");
     act(() => input.focus());
     fireEvent.keyDown(input, { key: "Backspace" });
@@ -260,11 +260,13 @@ describe("history opens markup directly and previews uncompressed media on hover
     await user.click(screen.getByRole("button", { name: "筛选与排序" }));
     await user.click(screen.getByRole("menuitemcheckbox", { name: "仅收藏" }));
     await user.keyboard("{Escape}");
-    fireEvent.pointerEnter(screen.getByRole("button", { name: "标注：Beta" }), { pointerType: "mouse" });
-    expect(document.querySelector(".preview-favorite")).toBeTruthy();
+    const favorite = screen.getByRole("button", { name: "标注：Beta" });
+    fireEvent.pointerEnter(favorite, { pointerType: "mouse" });
+    expect(within(favorite).getByLabelText("已收藏")).toBeTruthy();
+    expect(screen.getByRole("tooltip").textContent).toBe("");
     fireEvent.keyDown(window, { key: "f" });
     await screen.findByText("没有符合筛选条件的记录。");
-    expect(document.querySelector(".preview-favorite")).toBeNull();
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
   it("right-click copy targets that screenshot and deletion waits for confirmation", async () => {

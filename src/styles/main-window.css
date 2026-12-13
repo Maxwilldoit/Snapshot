@@ -196,7 +196,7 @@ html[data-surface="app"] .jgrid { display: flex; flex-direction: column; min-wid
 
 /* 缩略图悬停左右无损原图预览窗：零延迟即时浮出 */
 html[data-surface="app"] .hover-preview {
-  position: fixed; z-index: 45; padding: 6px; border-radius: 10px;
+  position: fixed; z-index: 45; border-radius: 10px;
   background: var(--pop); color: var(--text1); pointer-events: none;
   user-select: none; -webkit-user-select: none;
   -webkit-backdrop-filter: blur(28px) saturate(1.8); backdrop-filter: blur(28px) saturate(1.8);
@@ -362,6 +362,7 @@ html[data-surface="app"] .lightbox-arrow:hover:not(:disabled) { background: none
 html[data-surface="app"] .lightbox-arrow:disabled { color: transparent; }
 html[data-surface="app"] .lightbox-stage { padding: 14px 0 6px; }
 html[data-surface="app"] .photo-stage { padding: 0; margin: 14px 0 6px; }
+html[data-surface="app"] .lightbox-body:last-child .photo-stage { margin-bottom: 14px; }
 html[data-surface="app"] .lightbox-image { outline: 0; border-radius: 6px; background: var(--fill); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 6px 24px rgba(0, 0, 0, 0.14); }
 html[data-surface="app"] .lightbox-annotate {
   height: 26px; padding: 0 9px; border: 0; border-radius: 6px; background: none; color: var(--text1); font-size: 13px;
@@ -603,16 +604,16 @@ html[data-surface="app"] .pet-action:focus-visible { outline-offset: -3px; }
 
 /* ---------- 提示、弹窗 ---------- */
 
-html[data-surface="app"] .mw .notice-line {
+html[data-surface="app"] .notice-line {
   left: var(--side-w); right: 0; bottom: 16px; width: fit-content; max-width: min(560px, calc(100vw - var(--side-w) - 32px)); margin: 0 auto;
   min-height: 30px; padding: 5px 12px; border: 0; border-radius: 8px;
   background: var(--toast); color: var(--on-toast); font-size: 12px; line-height: 18px;
   -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
 }
-html[data-surface="app"] .mw .notice-line.is-error { border: 0; background: var(--toast); color: var(--on-toast); padding-right: 4px; }
-html[data-surface="app"] .mw .notice-line.is-error::before { content: ""; flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--red); }
-html[data-surface="app"] .mw .notice-line button { width: 22px; height: 22px; border-radius: 5px; color: inherit; opacity: 0.7; }
-html[data-surface="app"] .mw .notice-line button:hover { opacity: 1; }
+html[data-surface="app"] .notice-line.is-error { border: 0; background: var(--toast); color: var(--on-toast); padding-right: 4px; }
+html[data-surface="app"] .notice-line.is-error::before { content: ""; flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--red); }
+html[data-surface="app"] .notice-line button { width: 22px; height: 22px; border-radius: 5px; color: inherit; opacity: 0.7; }
+html[data-surface="app"] .notice-line button:hover { opacity: 1; }
 html[data-surface="app"] .dialog-backdrop { background: rgba(0, 0, 0, 0.12); }
 html[data-surface="app"][data-theme="dark"] .dialog-backdrop { background: rgba(0, 0, 0, 0.35); }
 html[data-surface="app"] .dialog { border-radius: 10px; background: var(--pop); color: var(--text1); -webkit-backdrop-filter: blur(40px) saturate(1.8); backdrop-filter: blur(40px) saturate(1.8); }

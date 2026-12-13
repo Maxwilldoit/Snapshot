@@ -154,7 +154,6 @@ export function ClipboardPage() {
         kind: "clipboard-image",
         width: record.width,
         height: record.height,
-        createdAt: record.createdAt,
       },
       rect: {
         left: rect.left,
