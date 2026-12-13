@@ -1,46 +1,3 @@
-/*
- * 应用窗口外观（v12）：侧栏 + 统一工具栏 + 分组列表，跟随系统浅色/深色。
- * main.tsx 为主窗口和素材库设置 data-surface="app"，
- * 标注窗口也共用这套颜色变量（见 styles.css 的「截后标注窗口」），
- * 桌宠、快捷菜单、启动台继续用原来的透明窗口样式。
- */
-
-html[data-surface="app"], html[data-window="annotate"] {
-  /* Latin UI fonts come before the CJK ones: on Linux a CJK font would otherwise draw ’ and “ ” full-width in English. */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Cantarell, Ubuntu,
-    "Noto Sans", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC",
-    "Source Han Sans SC", "WenQuanYi Micro Hei", system-ui, sans-serif;
-  --font-mono: "SF Mono", ui-monospace, Menlo, "Cascadia Mono", Consolas, "JetBrains Mono", "DejaVu Sans Mono", monospace;
-  --accent: #007aff;
-  --text1: #1d1d1f; --text2: rgba(60, 60, 67, 0.78); --text3: rgba(60, 60, 67, 0.5); --text4: rgba(60, 60, 67, 0.3);
-  --sep: rgba(0, 0, 0, 0.065); --fill: rgba(0, 0, 0, 0.042); --fill2: rgba(0, 0, 0, 0.07);
-  --win: #ffffff; --side: #ececee; --side-sel: rgba(0, 0, 0, 0.065);
-  --stage: #f5f5f7; --stage2: #fafafa; --group: #ffffff; --pane: #f5f5f7;
-  --btn: #ffffff; --btn-line: rgba(0, 0, 0, 0.14);
-  --pop: rgba(250, 250, 252, 0.94); --toast: rgba(30, 30, 32, 0.92); --on-toast: #fff;
-  --red: #ff3b30;
-  --side-w: clamp(176px, 18.5vw, 200px);
-
-  /* 原来的纸墨变量换成同一套颜色，弹窗、规则编辑这些沿用旧组件的地方也跟着变 */
-  --paper: var(--win); --paper-raised: var(--group); --paper-sunk: var(--fill2);
-  --ink: var(--text1); --ink-fill: var(--accent); --ink-2: var(--text2); --ink-3: var(--text3); --ink-4: var(--text4);
-  --rule: var(--sep); --rule-soft: var(--sep); --rule-strong: rgba(0, 0, 0, 0.16);
-  --signal: var(--red); --signal-soft: rgba(255, 59, 48, 0.35); --on-ink: #fff;
-  --thumb-empty: var(--fill); --shadow-dialog: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 20px 50px -10px rgba(0, 0, 0, 0.35);
-}
-html[data-surface="app"][data-theme="dark"], html[data-window="annotate"][data-theme="dark"] {
-  --accent: #0a84ff;
-  --text1: #f5f5f7; --text2: rgba(235, 235, 245, 0.72); --text3: rgba(235, 235, 245, 0.46); --text4: rgba(235, 235, 245, 0.26);
-  --sep: rgba(255, 255, 255, 0.09); --fill: rgba(255, 255, 255, 0.06); --fill2: rgba(255, 255, 255, 0.1);
-  --win: #1e1e1e; --side: #2a2a2c; --side-sel: rgba(255, 255, 255, 0.1);
-  --stage: #161616; --stage2: #262626; --group: #2a2a2a; --pane: #1e1e1e;
-  --btn: rgba(255, 255, 255, 0.12); --btn-line: rgba(255, 255, 255, 0.06);
-  --pop: rgba(44, 44, 48, 0.96); --toast: rgba(245, 245, 247, 0.95); --on-toast: #1d1d1f;
-  --red: #ff453a;
-  --rule-strong: rgba(255, 255, 255, 0.18);
-  --shadow-dialog: 0 0 0 0.5px rgba(0, 0, 0, 0.7), inset 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 20px 50px -10px rgba(0, 0, 0, 0.6);
-}
-
 html[data-surface="app"] body { font-size: 13px; color: var(--text1); -webkit-font-smoothing: antialiased; }
 html[data-surface="app"] button { cursor: default; }
 html[data-surface="app"] :focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 0; border-radius: 5px; }
@@ -307,12 +264,12 @@ html[data-surface="app"] .mw .tile.is-selected { box-shadow: 0 0 0 2.5px var(--a
 html[data-surface="app"] .mw .tile-main { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: pointer; outline: 0; }
 html[data-surface="app"] .mw .tile-main:focus-visible { box-shadow: inset 0 0 0 2.5px var(--accent); }
 html[data-surface="app"] .mw .tile-preview { position: relative; display: block; width: 100%; height: 100%; overflow: hidden; }
-html[data-surface="app"] .mw .tile-preview > img, html[data-surface="app"] .mw .tile-preview > video {
+html[data-surface="app"] .mw .tile-preview > img {
   display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none;
 }
 /* 超长滚动截图：整张居中垫在柔和舞台底上，不裁成一条细缝 */
 html[data-surface="app"] .mw .tile.is-narrow { background: var(--stage); }
-html[data-surface="app"] .mw .tile.is-narrow .tile-preview > img, html[data-surface="app"] .mw .tile.is-narrow .tile-preview > video { object-fit: contain; }
+html[data-surface="app"] .mw .tile.is-narrow .tile-preview > img { object-fit: contain; }
 html[data-surface="app"] .mw .tile.is-failed .tile-preview { background: var(--fill); }
 html[data-surface="app"] .mw .tile-duration { position: absolute; right: 6px; bottom: 6px; padding: 1px 5px; border-radius: 4px; background: rgba(0, 0, 0, 0.54); color: #fff; font-size: 10px; line-height: 14px; pointer-events: none; }
 html[data-surface="app"] .mw .shot.is-fresh .tile { animation: mw-fresh 1.2s var(--ease-out) both; }
@@ -690,3 +647,19 @@ html[data-surface="app"] .pet-action:focus-visible .pet-action-play { opacity: 1
 .history-usage { margin: 5px 14px; min-width: 176px; font-size: 12px; }
 .history-usage > div { display: flex; justify-content: space-between; align-items: baseline; gap: 24px; padding: 4px 0; }
 .history-usage dd { margin: 0; color: var(--text2); font-variant-numeric: tabular-nums; }
+
+.history-filter-summary {
+  display: inline-flex; align-items: center; gap: 5px; min-width: 36px; max-width: min(32vw, 276px); border: 0;
+  height: 24px; padding: 0 7px; color: var(--accent); border-radius: 6px; font-size: 12px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.history-filter-summary span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.history-filter-summary svg, .preview-favorite { flex: none; }
+.history-filter-summary:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.tile-video-placeholder { display: grid; place-items: center; height: 100%; color: var(--text3); }
+.tile-favorite {
+  position: absolute; left: 6px; top: 6px; display: grid; place-items: center; width: 20px; height: 20px;
+  border-radius: 50%; color: white; background: rgb(0 0 0 / 54%); pointer-events: none; opacity: 0;
+}
+.tile-main:is(:hover, :focus-visible) .tile-favorite { opacity: 1; }
+.preview-favorite { color: var(--accent); }

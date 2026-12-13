@@ -1,0 +1,30 @@
+/* ---------- 基础 ---------- */
+
+* { box-sizing: border-box; }
+html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+/* 页面滚到边缘就停住，不做橡皮筋回弹（macOS 原生弹性另由后端关闭） */
+.main, .history-scroll, .palette-list, .palette-result, .prompt-text pre, .launchpad-grid.is-search { overscroll-behavior: none; }
+html, body { background: var(--paper); }
+html.transparent-window, body.transparent-window, body.transparent-window #root { background: transparent; }
+
+body {
+  font-family: var(--font-sans);
+  font-size: var(--text);
+  line-height: 20px;
+  color: var(--ink);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+::selection { background: color-mix(in srgb, var(--ink) 16%, transparent); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 2px; }
+input:focus-visible, textarea:focus-visible { outline: none; }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: transparent; border: 2px solid transparent; border-radius: 4px; background-clip: padding-box; }
+:hover::-webkit-scrollbar-thumb { background-color: var(--rule-strong); }

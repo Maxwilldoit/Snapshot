@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Star } from "lucide-react";
 import { createPortal } from "react-dom";
 import { formatBytes, formatCalendarDate, formatClock, formatDuration } from "../lib/format";
 import { useI18n } from "../lib/i18n";
@@ -125,7 +126,7 @@ export function HoverPreview({
   anchor: HoverPreviewAnchor;
   onMeta?: (id: string, meta: RecordingMeta) => void;
 }) {
-  const { language } = useI18n();
+  const { language, t } = useI18n();
   const [loadedId, setLoadedId] = useState<string | null>(null);
   const [iconFailedId, setIconFailedId] = useState<string | null>(null);
   const [viewport, setViewport] = useState(() => ({
@@ -216,6 +217,9 @@ export function HoverPreview({
       </div>
       <div className="hover-preview-foot mono">
         <span className="hover-preview-lead">
+          {"favorite" in item && item.favorite && (
+            <Star className="preview-favorite" size={12} fill="currentColor" role="img" aria-label={t("已收藏")} />
+          )}
           {showIcon && (
             <img
               key={item.id}

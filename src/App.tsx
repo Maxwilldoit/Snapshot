@@ -1,3 +1,9 @@
+import "./styles.css";
+import "./styles/pet.css";
+import "./styles/app.css";
+import "./styles/surface.css";
+import "./styles/main-window.css";
+import "./styles/library.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getShortcutConflicts,

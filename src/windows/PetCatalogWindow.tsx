@@ -1,3 +1,9 @@
+import "../styles.css";
+import "../styles/pet.css";
+import "../styles/app.css";
+import "../styles/surface.css";
+import "../styles/main-window.css";
+import "../styles/library.css";
 import { useEffect, useState } from "react";
 import { errorText } from "../app/context";
 import { PetCatalog } from "../components/PetCatalog";

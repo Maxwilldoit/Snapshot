@@ -593,7 +593,7 @@ describe("快捷菜单：窗口大小", () => {
   });
 
   it("面板始终保持纯白底色，不受深色主题覆盖", async () => {
-    const paletteStyles = (await import("../styles.css?raw")).default;
+    const paletteStyles = (await import("../styles/quick-menu.css?raw")).default;
     document.documentElement.dataset.theme = "dark";
     try {
       await renderPalette(() => undefined);

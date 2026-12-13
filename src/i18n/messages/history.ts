@@ -18,6 +18,7 @@ export const historyEnglish: Record<string, string> = {
   "仅截图": "Screenshots only",
   "仅录屏": "Recordings only",
   "全部类型": "All types",
+  "已收藏": "Favorite",
   "仅收藏": "Favorites only",
   "大文件优先": "Largest first",
   "空间占用": "Storage usage",
