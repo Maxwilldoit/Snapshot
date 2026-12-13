@@ -21,8 +21,8 @@
 <p align="center"><a href="README.zh-CN.md">简体中文</a> · English</p>
 
 <p align="center">
-  <a href="https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml"><img src="https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml/badge.svg?branch=main" alt="CI Check" /></a>
-  <a href="https://github.com/Maxwilldoit/Snapshot/releases"><img src="https://img.shields.io/github/v/release/Maxwilldoit/Snapshot?include_prereleases&label=release&logo=github" alt="Latest Release" /></a>
+  <a href="https://github.com/Maxwilldoit/Snapshot/releases/latest"><img src="https://img.shields.io/github/v/release/Maxwilldoit/Snapshot?label=release&logo=github" alt="Latest Release" /></a>
+  <a href="https://github.com/Maxwilldoit/Snapshot/releases"><img src="https://img.shields.io/github/downloads/Maxwilldoit/Snapshot/total?label=downloads" alt="Downloads" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-007aff" alt="Windows | macOS | Linux" />
   <img src="https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust-dea584?logo=rust" alt="Tauri 2 + Rust" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-2ea44f" alt="GPL-3.0-or-later" /></a>
@@ -59,7 +59,7 @@ Built-in OS screenshot tools usually force an awkward tradeoff: **clipboard-only
 
 ### 1. Capture, Branch & Pin Without Window Switching
 
-Drag to select any region — hold `Space` while dragging to pan, or hold `Shift` on release to enter pixel-accurate fine-tuning with corner handles and arrow-key nudging. Right from the selection overlay, press `P` to pin straight to your desktop, `M` to jump into Mark Up, or `T` to copy recognized text to the clipboard on supported systems (while still archiving the capture atomically in History):
+Drag to select any region — hold `Space` while dragging to pan, or hold `Shift` on release to enter pixel-accurate fine-tuning with corner handles and arrow-key nudging. Right from the selection overlay, press `P` to pin straight to your desktop, `M` to jump into Markup, or `T` to copy recognized text to the clipboard on supported systems (while still archiving the capture atomically in History):
 
 <p align="center">
   <img src="docs/screenshots/en/region-capture.png" alt="Region capture fine-tuning overlay framing a production latency card with corner handles, 1140 × 646 pixel pill, and P Pin / M Mark up / T Copy text shortcut guide" width="920" />
@@ -78,10 +78,10 @@ Once pinned (or opened anytime by right-clicking the desktop companion or pressi
 
 ### 2. Redact Secrets & Spotlight Root Causes Before Pasting
 
-Before dropping an API failure trace, webhook payload, or internal dashboard shot into a GitHub Issue or team chat, open **Mark Up** to strip credentials and highlight what matters:
+Before dropping an API failure trace, webhook payload, or internal dashboard shot into a GitHub Issue or team chat, open **Markup** to strip credentials and highlight what matters:
 
 <p align="center">
-  <img src="docs/screenshots/en/annotate.png" alt="Mark Up window pixelating a Bearer token with Mosaic, highlighting an upstream_connect_timeout line, and circling retry_policy" width="900" />
+  <img src="docs/screenshots/en/annotate.png" alt="Markup window pixelating a Bearer token with Mosaic, highlighting an upstream_connect_timeout line, and circling retry_policy" width="900" />
 </p>
 
 - **Five focused tools**: Select (`V` / `1`), Pen (`P` / `2`), Highlighter (`H` / `3`), Mosaic (`M` / `4`), and non-destructive Crop (`C` / `5`, operating in original image coordinates so you can undo or re-crop without losing pixels).
@@ -91,13 +91,13 @@ Before dropping an API failure trace, webhook payload, or internal dashboard sho
 
 ### 3. Find Past Screenshots by In-Image Text & Record Single Windows to MP4
 
-Need a screenshot from yesterday where you only remember `"connect_timeout"` inside the JSON error body? Enable **Search text in screenshots** (off by default) to index existing and new captures 100% locally via **Apple Vision** on macOS or **Tesseract** on Windows and Linux — then type any word inside the image and hover to inspect a lossless preview:
+Need a screenshot from yesterday where you only remember `"connect_timeout"` inside the JSON error body? Enable **Search text in screenshots** (off by default) to index existing and new captures 100% locally via **Apple Vision** on macOS or **Tesseract** on Windows and Linux — then type any word inside the image to surface the exact capture and right-click to copy recognized text or pin it on the spot:
 
 <p align="center">
-  <img src="docs/screenshots/en/ocr-search.png" alt="History search matching connect_timeout inside a 502 error screenshot via offline OCR with lossless hover preview" width="900" />
+  <img src="docs/screenshots/en/ocr-search.png" alt="History search matching connect_timeout inside a 502 error screenshot via offline OCR with the Copy Text from Image action menu open" width="900" />
 </p>
 
-- **On-demand or indexed local OCR**: Right-click any screenshot for **Copy Text from Image** without turning on background indexing; disabling **Search text in screenshots** purges the local text index immediately.
+- **On-demand OCR & lossless hover preview**: Hover any thumbnail in the timeline to inspect a lossless preview without opening an editor, or right-click any screenshot for **Copy Text from Image** even when background indexing is off; disabling **Search text in screenshots** purges the local text index immediately.
 - **Scoped single-window MP4 recording**: Record a bug reproduction or terminal check from one target window — without exposing unrelated desktop notifications — with optional system audio and microphone capture. Recordings save to `Downloads/Snapshot/Recordings` by default (or `<custom screenshot folder>/Recordings`, with an explicit recording folder taking precedence).
 - **Composable History filters & ten global shortcuts**: Stack filters by media type, source app, favorites, pinned items, or largest files; bind every everyday action with conflict detection and one-click tray pause:
 
@@ -144,7 +144,7 @@ Keep recurring shell commands, copied charts, diagnostic SQL queries, and battle
 |---|---|
 | **Region Capture & Fine-Tuning** | Hold `Space` while dragging to pan the selection; hold `Shift` on release to fine-tune (arrow keys move end point, `Option/Alt + Arrows` move start point, add `Shift` for 10 px steps); press `P` to pin, `M` to mark up, or `T` to copy text; `Enter` confirms, `Esc` cancels |
 | **History Timeline** | Hover or focus an item: `F` toggles favorite, `Cmd/Ctrl + C` copies a screenshot, `P` pins to desktop, `Delete` / `Backspace` moves to Trash; inside filter menus, `←` / `Backspace` steps back |
-| **Mark Up Window** | `1`–`5` or `V` / `P` / `H` / `M` / `C` switches tools; `Cmd/Ctrl + Z` undoes; `Cmd/Ctrl + C` copies and keeps editing, `Cmd/Ctrl + S` saves, `Cmd/Ctrl + Enter` saves and copies |
+| **Markup Window** | `1`–`5` or `V` / `P` / `H` / `M` / `C` switches tools; `Cmd/Ctrl + Z` undoes; `Cmd/Ctrl + C` copies and keeps editing, `Cmd/Ctrl + S` saves, `Cmd/Ctrl + Enter` saves and copies |
 | **Desktop Pins** | Drag to move, scroll to zoom, `Option/Alt + Scroll` adjusts opacity, double-click or `1` / `0` resets to 1:1 physical pixels, `L` toggles click-through lock, `Esc` closes, right-click opens pin actions |
 
 ---
@@ -238,7 +238,7 @@ Capabilities unsupported by your current OS or display server stay cleanly hidde
 
 ## Install
 
-Download the package for your platform from [GitHub Releases](https://github.com/Maxwilldoit/Snapshot/releases):
+Download the package for your platform (published alongside `SHA256SUMS.txt` checksums) from [GitHub Releases](https://github.com/Maxwilldoit/Snapshot/releases):
 
 | Platform | Package |
 |---|---|
@@ -251,7 +251,7 @@ Download the package for your platform from [GitHub Releases](https://github.com
 
 Release builds are not commercially code-signed or notarized yet:
 
-- **macOS**: On first launch, Control-click the app and choose **Open**. Snapshot requests **Screen Recording** to list, capture, and record windows, **Accessibility** to restore minimized windows, and **Microphone** when recording voice. If a permission is missing, the window picker provides a direct button to System Settings — enable it and click **Reload windows** (or quit and reopen Snapshot if macOS caches the previous state).
+- **macOS**: On first launch, Control-click the app and choose **Open**. Snapshot requests **Screen Recording** to list, capture, and record windows, **Accessibility** to restore minimized windows, and **Microphone** when recording voice. If a permission is missing, the window picker provides a direct button to System Settings — enable it and click **Reload** (or quit and reopen Snapshot if macOS caches the previous state).
 - **Windows**: If SmartScreen appears, click **More info → Run anyway**.
 
 <details>
