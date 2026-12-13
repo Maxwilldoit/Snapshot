@@ -210,4 +210,116 @@ describe("MacPetVideo", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     second.unmount();
   });
+
+  it("steers alpha playbackRate on moderate active-playback drift instead of hard-seeking and dropping frames", async () => {
+    const { container } = render(<MacPetVideo {...props} playing />);
+    await flush();
+    const [colour, alpha] = [...container.querySelectorAll("video")];
+    decoded(colour);
+    decoded(alpha);
+    fireEvent.loadedData(colour);
+    fireEvent.loadedData(alpha);
+    const visible = contexts.find((context) => context.canvas === container.querySelector("canvas"))!;
+    await act(async () => { await colour.play(); fireEvent.play(colour); });
+    visible.putImageData.mockClear();
+
+    let alphaSeeks = 0;
+    let alphaTime = 1.0;
+    Object.defineProperty(colour, "currentTime", { configurable: true, get: () => 1.15 });
+    Object.defineProperty(alpha, "currentTime", {
+      configurable: true,
+      get: () => alphaTime,
+      set: (next: number) => {
+        alphaSeeks += 1;
+        alphaTime = next;
+      },
+    });
+
+    fireEvent.seeked(alpha);
+    expect(alphaSeeks).toBe(0);
+    expect(alpha.playbackRate).toBeGreaterThan(1.05);
+    expect(visible.putImageData).toHaveBeenCalledTimes(1);
+  });
+
+  it("composites directly on GPU via WebGL without 2D getImageData readbacks and releases context on unmount", async () => {
+    const loseContext = vi.fn();
+    const texImage2D = vi.fn();
+    const drawArrays = vi.fn();
+    class FakeWebGLRenderingContext {
+      VERTEX_SHADER = 0x8b31;
+      FRAGMENT_SHADER = 0x8b30;
+      COMPILE_STATUS = 0x8b81;
+      LINK_STATUS = 0x8b82;
+      TEXTURE_2D = 0x0de1;
+      TEXTURE0 = 0x84c0;
+      TEXTURE1 = 0x84c1;
+      TEXTURE_WRAP_S = 0x2802;
+      TEXTURE_WRAP_T = 0x2803;
+      TEXTURE_MIN_FILTER = 0x2801;
+      TEXTURE_MAG_FILTER = 0x2800;
+      CLAMP_TO_EDGE = 0x812f;
+      LINEAR = 0x2601;
+      ARRAY_BUFFER = 0x8892;
+      STATIC_DRAW = 0x88e4;
+      FLOAT = 0x1406;
+      RGBA = 0x1908;
+      UNSIGNED_BYTE = 0x1401;
+      TRIANGLE_STRIP = 0x0005;
+      BLEND = 0x0be2;
+      DEPTH_TEST = 0x0b71;
+      isContextLost = () => false;
+      createShader = () => ({});
+      shaderSource = vi.fn();
+      compileShader = vi.fn();
+      getShaderParameter = () => true;
+      deleteShader = vi.fn();
+      createProgram = () => ({});
+      attachShader = vi.fn();
+      linkProgram = vi.fn();
+      getProgramParameter = () => true;
+      deleteProgram = vi.fn();
+      useProgram = vi.fn();
+      disable = vi.fn();
+      createBuffer = () => ({});
+      bindBuffer = vi.fn();
+      bufferData = vi.fn();
+      deleteBuffer = vi.fn();
+      createTexture = () => ({});
+      activeTexture = vi.fn();
+      bindTexture = vi.fn();
+      texParameteri = vi.fn();
+      deleteTexture = vi.fn();
+      getAttribLocation = () => 0;
+      enableVertexAttribArray = vi.fn();
+      vertexAttribPointer = vi.fn();
+      getUniformLocation = () => ({});
+      uniform1i = vi.fn();
+      texImage2D = texImage2D;
+      viewport = vi.fn();
+      drawArrays = drawArrays;
+      getExtension = (name: string) => (name === "WEBGL_lose_context" ? { loseContext } : null);
+    }
+    vi.stubGlobal("WebGLRenderingContext", FakeWebGLRenderingContext);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement, kind: string) {
+      if (kind === "webgl") return new FakeWebGLRenderingContext() as unknown as CanvasRenderingContext2D;
+      return null;
+    });
+
+    const ready = vi.fn();
+    const { container, unmount } = render(<MacPetVideo {...props} onReady={ready} />);
+    await flush();
+    const [colour, alpha] = [...container.querySelectorAll("video")];
+    decoded(colour);
+    decoded(alpha);
+    fireEvent.loadedData(colour);
+    fireEvent.loadedData(alpha);
+
+    expect(ready).toHaveBeenCalledExactlyOnceWith(colour);
+    expect(texImage2D).toHaveBeenCalledTimes(2);
+    expect(drawArrays).toHaveBeenCalledTimes(1);
+    expect(contexts).toHaveLength(0);
+
+    unmount();
+    expect(loseContext).toHaveBeenCalledTimes(1);
+  });
 });

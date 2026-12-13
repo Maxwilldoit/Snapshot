@@ -2406,4 +2406,116 @@ describe("桌宠：DSH 动作交互", () => {
     expect(shownVideo(container).file).toBe("待机呼吸休闲.webm");
     expect(hitVideos().length).toBeGreaterThan(0);
   });
+
+  it("macOS 拖拽往外甩大肥鱼时复用已挂载视频解码器，且异步 setPetBounds 不会把飞行中的肥鱼拽回旧坐标", async () => {
+    const monitor = {
+      name: "test", scaleFactor: 2,
+      position: { x: 0, y: 0 }, size: { width: 2400, height: 1600 },
+      workArea: { position: { x: 0, y: 0 }, size: { width: 2400, height: 1480 } },
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, blob: async () => new Blob(["webm"], { type: "video/webm" }) })));
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(2);
+    vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(6);
+    vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(640);
+    vi.spyOn(HTMLVideoElement.prototype, "videoHeight", "get").mockReturnValue(360);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      clearRect: vi.fn(),
+      drawImage: vi.fn(),
+      putImageData: vi.fn(),
+      getImageData: () => ({ data: new Uint8ClampedArray(640 * 360 * 4).fill(255) }),
+    } as unknown as CanvasRenderingContext2D);
+
+    let holdNextBounds = false;
+    let resolveDelayedBounds: (() => void) | undefined;
+    try {
+      const { container, position } = await renderPet(
+        whale,
+        { petGravity: false },
+        { x: 300, y: 400 },
+        monitor,
+        {},
+        {
+          userAgent: "Macintosh",
+          scale: 2,
+          commitBounds: () => {
+            if (!holdNextBounds) return Promise.resolve();
+            holdNextBounds = false;
+            return new Promise<void>((resolve) => { resolveDelayedBounds = resolve; });
+          },
+        },
+      );
+      await loadPetVideos();
+
+      // 先点击一次让 actionPulse > 0，再等回应播完回待机，复现真实使用后的拖拽状态
+      const initialIdle = shownVideo(container).media;
+      await act(async () => click(container));
+      await elapse(20);
+      await loadPetVideos();
+      const clickedVideo = shownVideo(container).media;
+      expect(clickedVideo).not.toBe(initialIdle);
+      await act(async () => { fireEvent.ended(clickedVideo); });
+      await elapse(20);
+      await loadPetVideos();
+      await elapse(200);
+
+      const idleVideoBefore = shownVideo(container).media;
+      expect(idleVideoBefore).not.toBe(clickedVideo);
+      expect(idleVideoBefore.classList.contains("pet-flip")).toBe(false);
+      const preloadedOtherVideos = [...container.querySelectorAll<HTMLVideoElement>("video.pet-alpha-colour")]
+        .filter((v) => v !== idleVideoBefore);
+      const totalVideosBefore = container.querySelectorAll("video").length;
+
+      // 从面向左（默认）快速向右拖拽并大力甩出（触发朝向翻转为朝右）
+      const pet = container.querySelector(".pet-window")!;
+      await act(async () => {
+        fireEvent.pointerDown(pet, { button: 0, clientX: 20, clientY: 20, screenX: 200, screenY: 250, pointerId: 77 });
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+      await act(async () => {
+        fireEvent.pointerMove(window, { clientX: 60, clientY: 20, screenX: 310, screenY: 250, pointerId: 77 });
+      });
+      await loadPetVideos();
+      expect(shownVideo(container).media).not.toBe(idleVideoBefore);
+      await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+      await act(async () => {
+        fireEvent.pointerMove(window, { clientX: 150, clientY: 20, screenX: 470, screenY: 250, pointerId: 77 });
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(16); });
+
+      holdNextBounds = true;
+      await act(async () => {
+        fireEvent.pointerUp(window, { pointerId: 77 });
+      });
+      await loadPetVideos();
+
+      // 甩出瞬间朝向翻转为朝右（pet-flip），但待机与预加载视频节点均原地复用，不销毁重建解码器
+      expect(shownVideo(container).media).toBe(idleVideoBefore);
+      expect(shownVideo(container).media.classList.contains("pet-flip")).toBe(true);
+      for (const video of preloadedOtherVideos) {
+        expect(video.isConnected).toBe(true);
+      }
+      expect(container.querySelectorAll("video").length).toBe(totalVideosBefore);
+
+      // 飞行推进多帧（期间伴随高频 tauri://move，且异步 setPetBounds 延迟返回），X 坐标单调向右前进绝不回跳
+      const trajectoryX: number[] = [];
+      for (let step = 0; step < 6; step += 1) {
+        await elapse(16);
+        await act(async () => { await emit("tauri://move", { x: position.x, y: position.y }); });
+        trajectoryX.push(position.x);
+        if (step === 3 && resolveDelayedBounds) {
+          await act(async () => { resolveDelayedBounds?.(); });
+          resolveDelayedBounds = undefined;
+        }
+      }
+      for (let i = 1; i < trajectoryX.length; i += 1) {
+        expect(trajectoryX[i]).toBeGreaterThanOrEqual(trajectoryX[i - 1]);
+      }
+      expect(trajectoryX.at(-1)!).toBeGreaterThan(trajectoryX[0]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
