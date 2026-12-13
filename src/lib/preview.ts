@@ -19,6 +19,7 @@ const parsedDemoCount = Number.parseInt(params.get("demo") ?? "", 10);
 const demoSnapshotCount =
   Number.isFinite(parsedDemoCount) && parsedDemoCount > 0 ? Math.max(1, parsedDemoCount - 3) : 186;
 const windowLabel = params.get("window") ?? "main";
+const petBounds = { x: 0, y: 0, width: 80, height: 80 };
 
 const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
 
@@ -295,6 +296,27 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
   // 入参形状由 backend.ts 那一侧的类型保证，这里只是假后端，不再重复校验
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const args = (payload ?? {}) as Record<string, any>;
+  if (windowLabel === "pet") {
+    // The preview uses one virtual screen, independent of the user's desktop.
+    switch (command) {
+      case "plugin:window|scale_factor": return 1;
+      case "plugin:window|outer_position": return { x: petBounds.x, y: petBounds.y };
+      case "plugin:window|outer_size": return { width: petBounds.width, height: petBounds.height };
+      case "plugin:window|set_position": Object.assign(petBounds, args.value.position); return;
+      case "plugin:window|set_size": Object.assign(petBounds, args.value.size); return;
+      case "plugin:window|current_monitor":
+      case "plugin:window|available_monitors": {
+        const area = { position: { x: 0, y: 0 }, size: { width: window.innerWidth, height: window.innerHeight } };
+        const monitor = { ...area, name: "Preview", scaleFactor: 1, workArea: area };
+        return command === "plugin:window|current_monitor" ? monitor : [monitor];
+      }
+      case "set_pet_bounds": {
+        const { x, y, width, height, shiftX, shiftY, canvas } = args;
+        Object.assign(petBounds, { x, y, width, height });
+        return canvas ? { x: canvas.left - shiftX, y: canvas.top - shiftY } : { x: 0, y: 0 };
+      }
+    }
+  }
   switch (command) {
     case "load_settings":
       return structuredClone(settings);
