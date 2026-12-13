@@ -21,8 +21,8 @@
 <p align="center">简体中文 · <a href="README.md">English</a></p>
 
 <p align="center">
-  <a href="https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml"><img src="https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml/badge.svg?branch=main" alt="CI Check" /></a>
-  <a href="https://github.com/Maxwilldoit/Snapshot/releases"><img src="https://img.shields.io/github/v/release/Maxwilldoit/Snapshot?include_prereleases&label=release&logo=github" alt="Latest Release" /></a>
+  <a href="https://github.com/Maxwilldoit/Snapshot/releases/latest"><img src="https://img.shields.io/github/v/release/Maxwilldoit/Snapshot?label=release&logo=github" alt="Latest Release" /></a>
+  <a href="https://github.com/Maxwilldoit/Snapshot/releases"><img src="https://img.shields.io/github/downloads/Maxwilldoit/Snapshot/total?label=downloads" alt="Downloads" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-007aff" alt="Windows | macOS | Linux" />
   <img src="https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust-dea584?logo=rust" alt="Tauri 2 + Rust" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-2ea44f" alt="GPL-3.0-or-later" /></a>
@@ -91,13 +91,13 @@
 
 ### 3. 离线按图中文字找旧图，单窗口纯净录制 MP4
 
-只记得昨天某张报错图里出现过「网关连接超时」，文件名和窗口标题早忘了？开启「搜索截图中的文字」（默认关闭）后，应用通过 macOS 原生 **Apple Vision** 或 Windows / Linux 本机 **Tesseract** 100% 离线建立本地索引——在历史搜索框输入图中关键词即可秒级定位，悬停即浮出无损大图预览：
+只记得昨天某张报错图里出现过「网关连接超时」，文件名和窗口标题早忘了？开启「搜索截图中的文字」（默认关闭）后，应用通过 macOS 原生 **Apple Vision** 或 Windows / Linux 本机 **Tesseract** 100% 离线建立本地索引——在历史搜索框输入图中关键词即可秒级定位，右键即可一键提取图中文字或直接贴到桌面：
 
 <p align="center">
-  <img src="docs/screenshots/zh-CN/ocr-search.png" alt="历史搜索输入网关连接超时，通过本机离线 OCR 命中响应载荷内部报错文字并展开悬停无损预览" width="900" />
+  <img src="docs/screenshots/zh-CN/ocr-search.png" alt="历史搜索输入网关连接超时，通过本机离线 OCR 命中响应载荷内部报错文字并展开提取并复制文字右键菜单" width="900" />
 </p>
 
-- **按需单张提取或后台全文索引**：不开启全局索引时，也可右键任意截图选「提取并复制文字」即时识别；关闭索引开关即刻清空本地文字索引。
+- **按需单张提取与无损悬停预览**：浏览时间线时悬停缩略图即可浮出无损大图预览；不开启全局索引时，也可右键任意截图选「提取并复制文字」即时识别，关闭索引开关即刻清空本地文字索引。
 - **单窗口纯净 MP4 录屏**：复现交互 Bug 或记录终端验收时，只录选定的单个目标窗口，不把无关桌面通知录进画面；可选同时采集系统声音与麦克风，默认保存至 `Downloads/Snapshot/Recordings`（自定义截图目录时归入其下 `Recordings` 子目录，显式指定的录像目录优先）。
 - **多维组合筛选与十项全局快捷键**：支持按媒体类型、来源应用、收藏、置顶与大文件优先叠加筛选；十项高频动作统一绑定快捷键，支持占用冲突提示与托盘一键暂停：
 
@@ -238,7 +238,7 @@
 
 ## 下载安装
 
-前往 [GitHub Releases](https://github.com/Maxwilldoit/Snapshot/releases) 下载对应平台安装包：
+前往 [GitHub Releases](https://github.com/Maxwilldoit/Snapshot/releases) 下载对应平台安装包（每次发布均附带 `SHA256SUMS.txt` 校验文件）：
 
 | 操作系统 | 安装包格式 |
 |---|---|
