@@ -87,6 +87,9 @@ function sameRecordings(a: RecordingRecord[], b: RecordingRecord[]): boolean {
   return true;
 }
 
+type HistoryChange = <T extends SnapshotRecord | RecordingRecord>(items: T[]) => T[];
+type HistoryRead = { pending: HistoryChange[] | null; applied?: boolean };
+
 /** 历史：日期自然随列表滚动 + 同行等高拼图 + 右侧极简时间尺；悬停左右浮出无损原图与元信息预览，点击快照直达标注。 */
 export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   const { settings, caps, notify, conflicts, pendingPreviewId, consumePreviewId, navigate, pageCache } = useApp();
@@ -99,9 +102,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   const [snapshots, setSnapshots] = useState<SnapshotRecord[] | null>(() => cachedHistory?.snapshots ?? null);
   const [recordings, setRecordings] = useState<RecordingRecord[]>(() => cachedHistory?.recordings ?? []);
   const snapshotsRef = useRef<SnapshotRecord[] | null>(snapshots);
-  snapshotsRef.current = snapshots;
   const recordingsRef = useRef<RecordingRecord[]>(recordings);
-  recordingsRef.current = recordings;
   const [recordingMeta, setRecordingMeta] = useState<Record<string, RecordingMeta>>(() => cachedMeta);
   const metaRef = useRef<Record<string, RecordingMeta>>(cachedMeta);
   const [filter, setFilter] = useState(defaultFilter);
@@ -134,8 +135,9 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     return 0;
   });
   const known = useRef<Set<string> | null>(null);
-  const snapshotRead = useRef(0);
-  const revisions = useRef({ snapshot: 0, recording: 0 });
+  const reads = useRef<Record<MediaItem["kind"], HistoryRead>>({
+    snapshot: { pending: null }, recording: { pending: null },
+  });
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const flip = useFlip(listRef);
@@ -197,29 +199,38 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
 
   const refresh = useCallback(async (kind?: MediaItem["kind"]) => {
     const request = async (type: MediaItem["kind"]) => {
-      const revision = ++revisions.current[type];
+      const changes: HistoryChange[] = [];
+      const read: HistoryRead = { pending: changes };
+      reads.current[type] = read;
       try {
         if (type === "snapshot") {
-          snapshotRead.current = revision;
-          const next = await listSnapshots();
-          if (revision !== revisions.current.snapshot || !Array.isArray(next)) return;
+          let next = await listSnapshots();
+          if (read !== reads.current.snapshot || !Array.isArray(next)) return;
+          for (const change of changes) next = change(next);
+          read.applied = true;
           if (snapshotsRef.current && sameSnapshots(snapshotsRef.current, next)) return;
           if (snapshotsRef.current && activeRef.current) flip.capture();
           snapshotsRef.current = next;
           setSnapshots(next);
         } else {
-          const next = await listRecordings();
-          if (revision !== revisions.current.recording || !Array.isArray(next) || sameRecordings(recordingsRef.current, next)) return;
+          let next = await listRecordings();
+          if (read !== reads.current.recording || !Array.isArray(next)) return;
+          for (const change of changes) next = change(next);
+          read.applied = true;
+          if (sameRecordings(recordingsRef.current, next)) return;
           if (activeRef.current) flip.capture();
           recordingsRef.current = next;
           setRecordings(next);
         }
       } catch (error) {
-        if (revision !== revisions.current[type]) return;
-        if (type === "snapshot") setSnapshots((previous) => previous ?? []);
+        if (read !== reads.current[type]) return;
+        if (type === "snapshot" && !snapshotsRef.current) {
+          snapshotsRef.current = [];
+          setSnapshots(snapshotsRef.current);
+        }
         notify(errorText(error), "error");
       } finally {
-        if (type === "snapshot" && snapshotRead.current === revision) snapshotRead.current = 0;
+        read.pending = null;
       }
     };
     if (kind) await request(kind);
@@ -240,7 +251,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     const pendingSnapshots = onSnapshotsChanged((record) => {
       // A capture event carries the saved record. Other changes (edits, restores,
       // directory changes) invalidate the snapshot list only.
-      if (snapshotRead.current || !record?.id || !snapshotsRef.current) return void refresh("snapshot");
+      if (reads.current.snapshot.pending || !record?.id || !snapshotsRef.current) return void refresh("snapshot");
       if (snapshotsRef.current.some((item) => item.id === record.id)) return;
       if (activeRef.current) flip.capture();
       const next = [record, ...snapshotsRef.current];
@@ -553,6 +564,24 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     action(contextMenu.item);
   }
 
+  // Patch only the affected IDs. A read already in progress needs the same
+  // change when it resolves. A newer list from the backend takes precedence.
+  async function changeHistory(kind: MediaItem["kind"], write: () => Promise<void>, change: HistoryChange) {
+    const read = reads.current[kind];
+    await write();
+    if (read !== reads.current[kind] && reads.current[kind].applied) return;
+    if (read === reads.current[kind]) read.pending?.push(change);
+    if (kind === "snapshot") {
+      const next = change(snapshotsRef.current ?? []);
+      snapshotsRef.current = next;
+      setSnapshots(next);
+    } else {
+      const next = change(recordingsRef.current);
+      recordingsRef.current = next;
+      setRecordings(next);
+    }
+  }
+
   async function remove(ids: string[]) {
     if (!ids.length) return false;
     setDeleting(true);
@@ -568,27 +597,16 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
         if (item.kind === "snapshot") snapIds.push(item.id);
         else if (item.managed !== false) recIds.push(item.id);
       }
-      if (snapIds.length) ++revisions.current.snapshot;
-      if (recIds.length) ++revisions.current.recording;
-      const [nextSnaps, nextRecs] = await Promise.all([
-        snapIds.length ? deleteSnapshots(snapIds) : Promise.resolve(snapshots ?? []),
-        recIds.length ? deleteRecordings(recIds) : Promise.resolve(recordings),
-      ]);
-      // Keep captures that were committed while the delete request was in flight.
-      const live = snapshotsRef.current ?? [];
-      const existing = new Set((snapshots ?? []).map((s) => s.id));
-      const concurrent = live.filter((s) => !existing.has(s.id) && !nextSnaps.some((r) => r.id === s.id));
       flip.capture();
-      if (snapIds.length) {
-        const merged = [...concurrent, ...nextSnaps];
-        snapshotsRef.current = merged;
-        setSnapshots(merged);
-      }
-      if (recIds.length) {
-        recordingsRef.current = nextRecs;
-        setRecordings(nextRecs);
-      }
-      if (pageCache) pageCache.trash = null;
+      const deleteGroup = async (kind: MediaItem["kind"], group: string[]) => {
+        if (!group.length) return;
+        const removeGroup = kind === "snapshot" ? deleteSnapshots : deleteRecordings;
+        const removed = new Set(group);
+        await changeHistory(kind, () => removeGroup(group), (records) => records.filter((r) => !removed.has(r.id)));
+        if (pageCache) pageCache.trash = null;
+      };
+      const results = await Promise.allSettled([deleteGroup("snapshot", snapIds), deleteGroup("recording", recIds)]);
+      for (const result of results) if (result.status === "rejected") throw result.reason;
       setLeaving(new Set());
       setSelected((current) => new Set([...current].filter((id) => !idSet.has(id))));
       const removedCount = snapIds.length + recIds.length;
@@ -630,23 +648,11 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   async function flagItem(item: MediaItem, flag: "pinned" | "favorite") {
     const next = { favorite: !!item.favorite, pinned: !!item.pinned, [flag]: !item[flag] };
     try {
-      ++revisions.current[item.kind];
-      await setMediaFlags(item.kind, item.id, next.favorite, next.pinned);
-      const update = <T extends SnapshotRecord | RecordingRecord>(records: T[]) =>
-        records.map((record) => record.id === item.id ? { ...record, ...next } : record);
-      if (item.kind === "snapshot") {
-        setSnapshots((records) => {
-          const updated = records && update(records);
-          snapshotsRef.current = updated;
-          return updated;
-        });
-      } else {
-        setRecordings((records) => {
-          const updated = update(records);
-          recordingsRef.current = updated;
-          return updated;
-        });
-      }
+      await changeHistory(
+        item.kind,
+        () => setMediaFlags(item.kind, item.id, next.favorite, next.pinned),
+        (records) => records.map((record) => record.id === item.id ? { ...record, ...next } : record),
+      );
     } catch (error) { notify(errorText(error), "error"); }
   }
 

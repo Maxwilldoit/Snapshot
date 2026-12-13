@@ -216,7 +216,7 @@ describe("history opens markup directly and previews uncompressed media on hover
     const copied = vi.fn(), deleted = vi.fn();
     renderHistory((command, args) => {
       if (command === "copy_snapshot") { copied(invokeArgs(args).id); return "已复制"; }
-      if (command === "delete_snapshots") { deleted(invokeArgs(args).ids); return [snapshots[1]]; }
+      if (command === "delete_snapshots") { deleted(invokeArgs(args).ids); }
     });
     const tile = await screen.findByRole("button", { name: "标注：Alpha" });
     fireEvent.contextMenu(tile, { clientX: 80, clientY: 100 });
@@ -248,7 +248,7 @@ describe("history opens markup directly and previews uncompressed media on hover
   it("right-clicking a selected tile deletes the selected batch after confirmation", async () => {
     const deleted = vi.fn();
     renderHistory((command, args) => {
-      if (command === "delete_snapshots") { deleted(invokeArgs(args).ids); return []; }
+      if (command === "delete_snapshots") { deleted(invokeArgs(args).ids); }
     });
     fireEvent.contextMenu(await screen.findByRole("button", { name: "标注：Alpha" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "多选" }));
@@ -309,12 +309,12 @@ describe("history opens markup directly and previews uncompressed media on hover
   it("prunes stale selections across folder reloads, excludes unmanaged legacy clips, and ignores Escape while busy", async () => {
     const legacyClip: RecordingRecord = { ...recording, managed: false };
     let currentSnapshots = structuredClone(snapshots);
-    let resolveDelete!: (next: SnapshotRecord[]) => void;
+    let resolveDelete!: () => void;
     setupTauriMock((command) => {
       if (command === "list_snapshots") return structuredClone(currentSnapshots);
       if (command === "list_recordings") return [structuredClone(legacyClip)];
       if (command === "delete_snapshots") {
-        return new Promise<SnapshotRecord[]>((resolve) => {
+        return new Promise<void>((resolve) => {
           resolveDelete = resolve;
         });
       }
@@ -353,11 +353,65 @@ describe("history opens markup directly and previews uncompressed media on hover
     expect(screen.getByRole("alertdialog")).toBeTruthy();
 
     await act(async () => {
-      resolveDelete([]);
+      resolveDelete();
     });
     // Only unmanaged legacyClip remains, so multi-select automatically exits
     await waitFor(() => expect(screen.queryByText(/已选/)).toBeNull());
     expect(screen.getByRole("button", { name: "播放：Gamma" })).toBeTruthy();
+  });
+
+  it.each(["snapshot", "recording"] as const)("a late %s deletion cannot replace newer media or undo edits", async (kind) => {
+    const photo = kind === "snapshot";
+    let finishDelete!: () => void;
+    let photos = snapshots;
+    let clips = [recording];
+    setupTauriMock((command) => {
+      if (command === "list_snapshots") return structuredClone(photos);
+      if (command === "list_recordings") return structuredClone(clips);
+      if (command === `delete_${kind}s`) return new Promise<void>((resolve) => { finishDelete = resolve; });
+    }, { shouldMockEvents: true });
+    render(<AppContext.Provider value={context}><HistoryPage /></AppContext.Provider>);
+    fireEvent.contextMenu(await screen.findByRole("button", { name: photo ? "标注：Alpha" : "播放：Gamma" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "删除" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除 1 项" }));
+    await waitFor(() => expect(typeof finishDelete).toBe("function"));
+    photos = [snapshots[1]];
+    clips = [];
+    await act(async () => { await emit(`${kind}s-changed`); });
+    photos = [{ ...snapshots[1], appName: "Edited" }];
+    clips = [{ ...recording, id: "new", fileName: "new.mp4", appName: "NewVideo" }];
+    await act(async () => { await emit(`${kind}s-changed`); });
+    const updated = photo ? "标注：Edited" : "播放：NewVideo";
+    expect(screen.getByRole("button", { name: updated })).toBeTruthy();
+    await act(async () => { finishDelete(); });
+    expect(screen.getByRole("button", { name: updated })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: photo ? "标注：Alpha" : "播放：Gamma" })).toBeNull();
+  });
+
+  it.each(["favorite", "delete"])("a failed %s write does not cancel a pending history refresh", async (action) => {
+    let finishRead!: (items: SnapshotRecord[]) => void;
+    const pending = new Promise<SnapshotRecord[]>((resolve) => { finishRead = resolve; });
+    const list = vi.fn().mockReturnValueOnce(snapshots).mockReturnValue(pending);
+    const notify = vi.fn();
+    setupTauriMock((command) => {
+      if (command === "list_snapshots") return list();
+      if (command === "list_recordings") return [];
+      if (command === "set_media_flags" || command === "delete_snapshots") throw new Error("无法保存快照");
+    }, { shouldMockEvents: true });
+    render(<AppContext.Provider value={{ ...context, notify }}><HistoryPage /></AppContext.Provider>);
+    await screen.findByRole("button", { name: "标注：Beta" });
+    await act(async () => { await emit("snapshots-changed"); });
+    fireEvent.contextMenu(screen.getByRole("button", { name: "标注：Beta" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: action === "favorite" ? "收藏" : "删除" }));
+    if (action === "delete") {
+      const dialog = await screen.findByRole("alertdialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "删除 1 项" }));
+    }
+    await waitFor(() => expect(notify).toHaveBeenCalledWith("无法保存快照", "error"));
+    await act(async () => { finishRead([{ ...snapshots[0], id: "3", appName: "NewCapture" }, ...snapshots]); });
+    expect(screen.getByRole("button", { name: "标注：NewCapture" })).toBeTruthy();
+    expect(list).toHaveBeenCalledTimes(2);
   });
 
   it("a slow refresh started before setMediaFlags or deleteSnapshots cannot revert flags or resurrect deleted items", async () => {
@@ -370,7 +424,6 @@ describe("history opens markup directly and previews uncompressed media on hover
       if (command === "list_snapshots") return listPhotos();
       if (command === "list_recordings") return [];
       if (command === "set_media_flags") return null;
-      if (command === "delete_snapshots") return [{ ...snapshots[1], favorite: true }];
       return undefined;
     }, { shouldMockEvents: true });
 
@@ -391,10 +444,11 @@ describe("history opens markup directly and previews uncompressed media on hover
     await user.click(within(dialog).getByRole("button", { name: "删除 1 项" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "标注：Alpha" })).toBeNull());
 
-    // Now the stale refresh resolves with Alpha present and Beta unfavorited
+    // A pre-write read can also contain other, previously unseen records.
     await act(async () => {
-      finishSlow(structuredClone(snapshots));
+      finishSlow([{ ...snapshots[0], id: "3", appName: "Restored" }, ...structuredClone(snapshots)]);
     });
+    expect(screen.getByRole("button", { name: "标注：Restored" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "标注：Alpha" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "筛选与排序" }));
     await user.click(screen.getByRole("menuitemcheckbox", { name: "仅收藏" }));
@@ -601,7 +655,6 @@ describe("history mixes recordings into the timeline", () => {
       if (command === "list_recordings") return [structuredClone(recording)];
       if (command === "delete_recordings") {
         deleted.push(invokeArgs(args).ids as string[]);
-        return [];
       }
       if (command === "delete_snapshots") throw new Error("should not delete snapshots");
       return undefined;
