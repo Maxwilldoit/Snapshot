@@ -196,14 +196,30 @@ pub(crate) fn rollback_archive(
     }
 }
 
+// Only the archive ID selects a file. The original filename supplies its format.
+fn snapshot_source(root: &Path, id: &str) -> Result<(PathBuf, snapshots::SnapshotRecord), String> {
+    let entry = read_entry(root, id).ok_or("找不到这条回收站记录")?;
+    let TrashMedia::Snapshot(record) = entry.media else {
+        return Err("找不到这条回收站记录".into());
+    };
+    Ok((root.join(entry.id), record))
+}
+
+pub(crate) fn read_image(state: &AppState, id: &str) -> Result<(&'static str, Vec<u8>), String> {
+    let _guard = state.trash_lock.lock();
+    read_archived_image(&state.trash_dir, id)
+}
+
+fn read_archived_image(root: &Path, id: &str) -> Result<(&'static str, Vec<u8>), String> {
+    let (dir, record) = snapshot_source(root, id)?;
+    let bytes = fs::read(dir.join("file")).map_err(trash_error)?;
+    Ok((snapshots::mime_for_snapshot_file(&record.file_name), bytes))
+}
+
 pub(crate) fn read_thumbnail(state: &AppState, id: &str) -> Result<Vec<u8>, String> {
     let (thumb_path, raw_bytes) = {
         let _guard = state.trash_lock.lock();
-        let entry = read_entry(&state.trash_dir, id).ok_or("找不到这条回收站记录")?;
-        if !matches!(entry.media, TrashMedia::Snapshot(_)) {
-            return Err("找不到这条回收站记录".into());
-        }
-        let dir = state.trash_dir.join(&entry.id);
+        let (dir, _) = snapshot_source(&state.trash_dir, id)?;
         let thumb_path = dir.join("thumb.jpg");
         if let Ok(cached) = fs::read(&thumb_path) {
             return Ok(cached);
@@ -301,14 +317,50 @@ mod tests {
         assert!(!source.exists());
         assert_eq!(list(&root).unwrap()[0].id, entry.id);
         assert!(read_entry(&root, "../bad").is_none());
+        assert!(read_archived_image(&root, "original").is_err());
+        let (mime, bytes) = read_archived_image(&root, &entry.id).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(bytes, b"original");
         fs::write(&source, b"conflict").unwrap();
         assert!(copy_out(&root, &entry, &source).is_err());
         assert_eq!(fs::read(&source).unwrap(), b"conflict");
         fs::remove_file(&source).unwrap();
         copy_out(&root, &entry, &source).unwrap();
         discard(&root, &entry).unwrap();
+        assert!(read_archived_image(&root, &entry.id).is_err());
         assert_eq!(fs::read(&source).unwrap(), b"original");
         assert!(list(&root).unwrap().is_empty());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn recording_entries_cannot_be_previewed_as_images() {
+        let base = std::env::temp_dir().join(format!(
+            "snapshot-trash-video-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        fs::create_dir_all(&base).unwrap();
+        let root = base.join("trash");
+        let source = base.join("video.mp4");
+        fs::write(&source, b"video").unwrap();
+        let entry = archive(
+            &root,
+            &source,
+            TrashMedia::Recording(recording::RecordingRecord {
+                managed: true,
+                id: "video".into(),
+                file_name: "video.mp4".into(),
+                app_name: "Snapshot".into(),
+                created_at: 1,
+                size_bytes: 5,
+                favorite: false,
+                pinned: false,
+                app_id: None,
+            }),
+        )
+        .unwrap();
+        assert!(read_archived_image(&root, &entry.id).is_err());
         fs::remove_dir_all(base).unwrap();
     }
 }

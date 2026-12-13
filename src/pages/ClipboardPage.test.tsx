@@ -169,6 +169,10 @@ describe("ClipboardPage performance, search, and hover preview", () => {
       const full = tip.querySelector<HTMLImageElement>("img.hover-preview-full");
       expect(full?.src).toContain("clipboard");
       expect(full?.src).not.toContain("clipboard-thumb");
+      fireEvent.load(full!);
+      expect(tip.textContent).toBe("");
+      expect(tip.querySelector("time, .hover-preview-foot, .hover-preview-app-icon")).toBeNull();
+      expect(imgButton.querySelector("time")).toBeTruthy();
 
       fireEvent.pointerLeave(img);
       expect(screen.queryByRole("tooltip")).toBeNull();
