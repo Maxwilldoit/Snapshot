@@ -5,7 +5,7 @@
 //! 重新编码一遍。走协议后，字节直接进 WebView 的图片管线，懒加载、缓存、解码都交给浏览器。
 //!
 //! 只认下面几种路径，每种都先在设置 / 索引里按 id 查到真实文件，页面拿不到任意文件的读权限：
-//!   region/<选区窗口标签>           只对发起选择的窗口可用
+//!   region/<选区会话编号>           只对发起选择的窗口可用
 //!   markup/<标注会话 id>             按当前会话读取源图
 //!   snapshot/<快照 id>
 //!   thumb/<快照 id>              缩略图（没有就现做）
@@ -73,7 +73,7 @@ pub(crate) fn handle(
 
 fn session_media_allowed(label: &str, path: &str) -> bool {
     match path.split_once('/') {
-        Some(("region", target)) => label.starts_with("region-") && label == target,
+        Some(("region", target)) => label == overlay::REGION_LABEL && target.parse::<u64>().is_ok(),
         Some(("markup", _)) => label == "annotate",
         _ => false,
     }
@@ -154,7 +154,7 @@ fn serve(app: &AppHandle, path: &str) -> Result<Media, String> {
     let (kind, rest) = path.split_once('/').ok_or("资源路径不完整")?;
     match kind {
         "region" => Ok(Media {
-            mime: "image/png",
+            mime: "application/octet-stream",
             immutable: false,
             bytes: overlay::region_image(rest)?,
         }),
@@ -352,9 +352,10 @@ fn audio_mime(path: &str) -> &'static str {
 mod tests {
     #[test]
     fn temporary_media_is_scoped_to_its_window() {
-        assert!(super::session_media_allowed("region-1", "region/region-1"));
-        assert!(!super::session_media_allowed("region-1", "region/region-2"));
-        assert!(!super::session_media_allowed("pet", "region/pet"));
+        assert!(super::session_media_allowed("region-picker", "region/1"));
+        assert!(!super::session_media_allowed("region-1", "region/1"));
+        assert!(!super::session_media_allowed("region-picker", "region/-1"));
+        assert!(!super::session_media_allowed("pet", "region/1"));
         assert!(super::session_media_allowed("annotate", "markup/1"));
         assert!(!super::session_media_allowed("main", "markup/1"));
     }
