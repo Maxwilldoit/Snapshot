@@ -16,8 +16,11 @@ function RecordingCover({ cacheKey, id, onMeta }: {
   useEffect(() => {
     let url: string | undefined;
     let cancel: (() => void) | undefined;
+    let observer: IntersectionObserver | undefined;
     const load = () => {
+      if (cancel) return;
       cancel = requestRecordingCover(cacheKey, id, (cover) => {
+        observer?.disconnect();
         if (!cover) return;
         const { blob, ...meta } = cover;
         url = URL.createObjectURL(blob);
@@ -25,15 +28,19 @@ function RecordingCover({ cacheKey, id, onMeta }: {
         onMeta?.(id, meta);
       });
     };
-    const observer = typeof IntersectionObserver !== "undefined" && new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return;
-      observer && observer.disconnect();
-      load();
-    }, { rootMargin: "240px" });
+    if (typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(([entry]) => {
+        if (entry.isIntersecting) load();
+        else {
+          cancel?.();
+          cancel = undefined;
+        }
+      }, { rootMargin: "240px" });
+    }
     if (observer) observer.observe(ref.current!);
     else load();
     return () => {
-      if (observer) observer.disconnect();
+      observer?.disconnect();
       cancel?.();
       if (url) URL.revokeObjectURL(url);
     };
