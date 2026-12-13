@@ -787,8 +787,7 @@ pub(crate) fn emit_pet_failure(app: &AppHandle, action: &str) {
     let _ = app.emit("pet-event", event);
 }
 
-/// 第二个实例启动时把已有窗口唤到前台。
-/// 这里刻意不调 center()：窗口多半已在用户摆好的位置上，没必要弹回屏幕中央。
+/// 从 macOS Dock 重新打开或启动第二个实例时，在原位置恢复主窗口并聚焦。
 pub(crate) fn focus_existing_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
