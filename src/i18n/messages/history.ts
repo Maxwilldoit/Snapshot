@@ -83,6 +83,7 @@ export const historyEnglish: Record<string, string> = {
   "可在资料库的回收站中恢复这些文件。": "You can restore these files from Trash in the sidebar.",
   "回收站": "Trash",
   "回收站内容": "Trash contents",
+  "右滑或按右方向键显示操作": "Swipe right or press Right Arrow to show actions",
   "回收站为空": "Trash Is Empty",
   "正在读取回收站…": "Loading Trash…",
   "无法读取回收站": "Couldn’t Load Trash",
