@@ -53,20 +53,6 @@ pub(crate) fn reopen_main_window(app: &tauri::AppHandle) {
     }
 }
 
-/// 本平台支持的全局快捷键动作，顺序即设置页的显示顺序
-pub(crate) const SHORTCUT_ACTIONS: &[&str] = &[
-    "snapshot",
-    "region",
-    "markup",
-    "pin",
-    "pins",
-    "fullscreen",
-    "record",
-    "polish",
-    "prompts",
-    "palette",
-];
-
 pub(crate) fn text_recognition_available() -> bool {
     recorder::recorder_program().is_file()
 }
