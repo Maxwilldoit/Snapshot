@@ -36,6 +36,23 @@ pub(crate) use recorder::{start_recording, Recording};
 pub(crate) use scroll::refresh_scroll_bounce;
 pub(crate) use window::{capture_window_image, list_windows, window_server_has_window};
 
+/// Dock 已经激活了应用。桌宠和贴图也算可见窗口，所以只看主窗口自身的状态。
+pub(crate) fn reopen_main_window(app: &tauri::AppHandle) {
+    use tauri::Manager;
+
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    if window.is_minimized().unwrap_or(false) {
+        // AppKit 在还原动画结束时自动聚焦。此时再 show 或 set_focus 会提前闪出完整窗口。
+        let _ = window.unminimize();
+    } else if !window.is_visible().unwrap_or(false) {
+        let _ = window.show();
+    } else if !window.is_focused().unwrap_or(false) {
+        let _ = window.set_focus();
+    }
+}
+
 /// 本平台支持的全局快捷键动作，顺序即设置页的显示顺序
 pub(crate) const SHORTCUT_ACTIONS: &[&str] = &[
     "snapshot",
