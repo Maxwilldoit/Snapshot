@@ -411,7 +411,10 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       return ["gpt-4.1", "gpt-4.1-mini", "gpt-4o-mini"];
     case "get_previous_app":
       return { id: null, pid: null, name: "上一个应用", title: "等待切换应用" };
-    case "overlay_status": return { pinned: windowLabel.startsWith("pin-"), visible: true, locked: lockedPins };
+    case "overlay_status": {
+      const pinned = windowLabel.startsWith("pin-");
+      return { pinned, visible: pinned, locked: lockedPins };
+    }
     case "set_pin_locked":
       lockedPins = args.locked ? [windowLabel] : [];
       await emit("overlays-changed", { pinned: true, visible: true, locked: lockedPins });

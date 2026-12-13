@@ -242,6 +242,30 @@ describe("history opens markup directly and previews uncompressed media on hover
     expect(calls).toEqual(["pin_snapshot:1", "set_media_flags:1", "copy_snapshot:1"]);
   });
 
+  it("targets the visible preview after the pointer moves off a focused card and drops removed favorites", async () => {
+    const pinned = vi.fn();
+    renderHistory((command, args) => {
+      if (command === "pin_snapshot") pinned(invokeArgs(args).id);
+    });
+    const first = await screen.findByRole("button", { name: "标注：Alpha" });
+    const second = screen.getByRole("button", { name: "标注：Beta" });
+    act(() => first.focus());
+    fireEvent.pointerEnter(second, { pointerType: "mouse" });
+    fireEvent.keyDown(first, { key: "p" });
+    expect(pinned).toHaveBeenCalledWith("2");
+    fireEvent.keyDown(first, { key: "f" });
+    await waitFor(() => expect(document.querySelector(".tile-favorite")).toBeTruthy());
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "筛选与排序" }));
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "仅收藏" }));
+    await user.keyboard("{Escape}");
+    fireEvent.pointerEnter(screen.getByRole("button", { name: "标注：Beta" }), { pointerType: "mouse" });
+    expect(document.querySelector(".preview-favorite")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "f" });
+    await screen.findByText("没有符合筛选条件的记录。");
+    expect(document.querySelector(".preview-favorite")).toBeNull();
+  });
+
   it("right-click copy targets that screenshot and deletion waits for confirmation", async () => {
     const copied = vi.fn(), deleted = vi.fn();
     renderHistory((command, args) => {
