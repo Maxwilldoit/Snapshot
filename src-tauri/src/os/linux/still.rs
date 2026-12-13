@@ -66,7 +66,7 @@ fn capture_rect_with_cursor(x: i32, y: i32, width: u32, height: u32) -> Result<R
     Ok(image)
 }
 
-/// 任意屏幕矩形静帧（含鼠标光标）。窗口与全屏截图都按各自的矩形调用；失败由调用方回退。
+/// 任意屏幕矩形静帧（含鼠标光标）。窗口截图和区域框选底图共用，失败由调用方回退。
 pub fn capture_region_with_cursor(
     x: i32,
     y: i32,

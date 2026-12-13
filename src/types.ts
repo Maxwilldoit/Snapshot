@@ -14,7 +14,6 @@ export type ShortcutAction =
   | "markup"
   | "pin"
   | "pins"
-  | "fullscreen"
   | "scrolling"
   | "record"
   | "polish"

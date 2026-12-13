@@ -751,10 +751,7 @@ pub(crate) async fn run_action(
 }
 
 fn capture_action(action: &str) -> bool {
-    matches!(
-        action,
-        "capture" | "snapshot" | "region" | "fullscreen" | "scrolling"
-    )
+    matches!(action, "capture" | "snapshot" | "region" | "scrolling")
 }
 
 async fn settle_hidden_quick_menu(window: tauri::WebviewWindow) {
@@ -846,12 +843,6 @@ async fn perform_with_trace(
     target_id: Option<u32>,
     trace: Option<&CaptureTrace>,
 ) -> Result<String, String> {
-    // Screen-wide actions have no picker of their own. Reuse the usual
-    // permission recovery page and resume exactly the requested action.
-    #[cfg(target_os = "macos")]
-    if matches!(action, "region" | "fullscreen") && os::require_screen_capture_access().is_err() {
-        return show_picker_at_pet(app, action).map(|_| String::new());
-    }
     let state = app.state::<AppState>();
     match action {
         "capture" | "snapshot" => {
@@ -882,7 +873,13 @@ async fn perform_with_trace(
                 recording::RecordingPhase::Idle => ui_text("录制已保存", "Recording saved").into(),
             }),
         "polish" => polish::polish_clipboard(app.clone(), state).await,
-        "region" => on_worker(app.clone(), overlay::begin_region).await,
+        "region" => {
+            #[cfg(target_os = "macos")]
+            if os::require_screen_capture_access().is_err() {
+                return show_picker_at_pet(app, action).map(|_| String::new());
+            }
+            on_worker(app.clone(), overlay::begin_region).await
+        }
         "markup" => {
             let id = snapshots::latest(app.clone()).await?;
             snapshots::annotate_snapshot(app.clone(), id, None)
@@ -897,30 +894,7 @@ async fn perform_with_trace(
         }
         "pins" => overlay::toggle_pins(app, false),
         "unlock-pins" => overlay::toggle_pins(app, true),
-        "fullscreen" => {
-            let include_cursor = state.settings.lock().include_cursor;
-            let capture_trace = trace.cloned().unwrap_or_else(CaptureTrace::start);
-            let capture_app = app.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                let state = capture_app.state::<AppState>();
-                let (image, name, cursor_degraded) =
-                    capture::capture_fullscreen_image(include_cursor, &capture_trace)?;
-                capture::finalize_capture(
-                    &capture_app,
-                    &state,
-                    image,
-                    &name,
-                    // 全屏截的是整块屏幕，不属于某个应用，没有来源角标
-                    None,
-                    cursor_degraded,
-                    capture_trace,
-                )
-                .map(|capture| capture.message)
-            })
-            .await
-            .map_err(|error| error.to_string())?
-        }
-        // 滚动长截图只有 Linux/X11 有实现（其余平台的 SHORTCUT_ACTIONS 里也没有这一项）
+        // 滚动长截图仅在支持 X11 的 Linux 会话中可用。
         #[cfg(target_os = "linux")]
         "scrolling" => {
             let previous = state
