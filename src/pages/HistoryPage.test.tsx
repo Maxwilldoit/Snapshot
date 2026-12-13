@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { emit } from "@tauri-apps/api/event";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { AppContext, type AppContextValue } from "../app/context";
@@ -37,7 +38,7 @@ const context: AppContextValue = {
   conflicts: [],
   setConflicts: () => {},
   caps: null,
-  recording: { active: false, target: null, startedAt: null },
+  recording: { phase: "idle", target: null, startedAt: null },
   page: "history",
   navigate: () => {},
   pendingPreviewId: null,
@@ -67,6 +68,69 @@ function renderHistory(handler: (command: string, args?: Parameters<typeof invok
 }
 
 describe("history opens markup directly and previews uncompressed media on hover", () => {
+  it("merges ten capture events in order without reloading either history or duplicating a replay", async () => {
+    const photos = vi.fn(() => snapshots);
+    const videos = vi.fn(() => []);
+    setupTauriMock((command) => command === "list_snapshots" ? photos()
+      : command === "list_recordings" ? videos() : undefined, { shouldMockEvents: true });
+    const { container } = render(<AppContext.Provider value={context}><HistoryPage /></AppContext.Provider>);
+    await screen.findByRole("button", { name: "标注：Alpha" });
+    const added = Array.from({ length: 10 }, (_, n) => ({ ...snapshots[0], id: "shot" + n, createdAt: 10 + n }));
+    await act(async () => {
+      for (const record of [...added, added[9]]) await emit("snapshots-changed", record);
+    });
+    const ids = [...container.querySelectorAll(".shot .tile-main")].map((tile) => tile.getAttribute("data-thumb-id"));
+    expect(ids).toEqual([...added.reverse(), ...snapshots].map((record) => record.id));
+    expect(photos).toHaveBeenCalledOnce();
+    expect(videos).toHaveBeenCalledOnce();
+  });
+
+  it("a slow refresh cannot resurrect a removed screenshot after another capture", async () => {
+    let finish!: (items: SnapshotRecord[]) => void;
+    const slow = new Promise<SnapshotRecord[]>((resolve) => { finish = resolve; });
+    const newest = { ...snapshots[1], id: "3", appName: "Delta" };
+    const photos = vi.fn().mockReturnValueOnce(snapshots).mockReturnValueOnce(slow).mockReturnValue([newest, snapshots[1]]);
+    setupTauriMock((command) => command === "list_snapshots" ? photos()
+      : command === "list_recordings" ? [] : undefined, { shouldMockEvents: true });
+    render(<AppContext.Provider value={context}><HistoryPage /></AppContext.Provider>);
+    await screen.findByRole("button", { name: "标注：Alpha" });
+    await act(async () => {
+      await emit("snapshots-changed");
+      await emit("snapshots-changed", newest);
+    });
+    await screen.findByRole("button", { name: "标注：Delta" });
+    await act(async () => { finish(snapshots); });
+    expect(screen.queryByRole("button", { name: "标注：Alpha" })).toBeNull();
+    expect(screen.getByRole("button", { name: "标注：Delta" })).toBeTruthy();
+  });
+
+  it("combines favorites, source and media filters and can reset them from an empty result", async () => {
+    const flags = vi.fn();
+    renderHistory((command, args) => {
+      if (command === "set_media_flags") flags(invokeArgs(args));
+    });
+    const user = userEvent.setup();
+    fireEvent.contextMenu(await screen.findByRole("button", { name: "标注：Beta" }));
+    await user.click(screen.getByRole("menuitem", { name: "收藏" }));
+    expect(flags).toHaveBeenCalledWith({ kind: "snapshot", id: "2", pinned: false, favorite: true });
+    const trigger = screen.getByRole("button", { name: "筛选与排序" });
+    await user.click(trigger);
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "仅收藏" }));
+    expect(screen.queryByRole("button", { name: "标注：Alpha" })).toBeNull();
+    expect(screen.getByRole("button", { name: "标注：Beta" })).toBeTruthy();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    await user.click(screen.getByRole("menuitem", { name: /来源应用/ }));
+    await user.keyboard("{ArrowLeft}");
+    expect(document.activeElement?.textContent).toContain("来源应用");
+    await user.keyboard("{ArrowRight}");
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "Beta" }));
+    expect(screen.getByRole("button", { name: "清除筛选" }).textContent).toContain("Beta");
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "仅录屏" }));
+    await user.click(screen.getByRole("button", { name: "清除筛选" }));
+    expect(screen.getByRole("button", { name: "标注：Alpha" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "标注：Beta" })).toBeTruthy();
+  });
+
   it("groups items by day with justified rows, newest first", async () => {
     const mixedDates = [
       { ...snapshots[0], createdAt: new Date(2026, 10, 17, 10).getTime(), width: 1200, height: 600 },
@@ -140,22 +204,73 @@ describe("history opens markup directly and previews uncompressed media on hover
     await waitFor(() => expect(annotate).toHaveBeenCalledWith("1"));
   });
 
-  it("the context menu offers markup for snapshots", async () => {
-    const annotate = vi.fn();
+  it("left click opens markup and the context menu can pin without duplicating the markup action", async () => {
+    const pin = vi.fn();
     renderHistory((command, args) => {
-      if (command === "annotate_snapshot") annotate(invokeArgs(args).id);
+      if (command === "pin_snapshot") pin(invokeArgs(args).id);
     });
     fireEvent.contextMenu(await screen.findByRole("button", { name: "标注：Alpha" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "标注" }));
-    await waitFor(() => expect(annotate).toHaveBeenCalledWith("1"));
-    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "标注" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "贴到桌面" }));
+    await waitFor(() => expect(pin).toHaveBeenCalledWith("1"));
+  });
+
+  it("routes tile shortcuts to the hovered or focused item, never to an input or a modal", async () => {
+    const calls: string[] = [];
+    renderHistory((command, args) => {
+      if (["pin_snapshot", "set_media_flags", "copy_snapshot", "delete_snapshots"].includes(command))
+        calls.push(command + ":" + invokeArgs(args).id);
+      if (command === "copy_snapshot") return "已复制";
+    });
+    const tile = await screen.findByRole("button", { name: "标注：Alpha" });
+    fireEvent.pointerEnter(tile, { pointerType: "mouse" });
+    fireEvent.keyDown(window, { key: "p" });
+    fireEvent.keyDown(window, { key: "p", repeat: true });
+    fireEvent.keyDown(window, { key: "f" });
+    await waitFor(() => expect(document.querySelector(".tile-favorite")).toBeTruthy());
+    expect(document.querySelector(".preview-favorite")).toBeTruthy();
+    const input = screen.getByRole("textbox");
+    act(() => input.focus());
+    fireEvent.keyDown(input, { key: "Backspace" });
+    fireEvent.keyDown(input, { key: "c", ctrlKey: true });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    act(() => tile.focus());
+    fireEvent.keyDown(tile, { key: "c", metaKey: true });
+    fireEvent.keyDown(tile, { key: "Delete" });
+    await screen.findByRole("alertdialog");
+    fireEvent.keyDown(window, { key: "p" });
+    expect(calls).toEqual(["pin_snapshot:1", "set_media_flags:1", "copy_snapshot:1"]);
+  });
+
+  it("targets the visible preview after the pointer moves off a focused card and drops removed favorites", async () => {
+    const pinned = vi.fn();
+    renderHistory((command, args) => {
+      if (command === "pin_snapshot") pinned(invokeArgs(args).id);
+    });
+    const first = await screen.findByRole("button", { name: "标注：Alpha" });
+    const second = screen.getByRole("button", { name: "标注：Beta" });
+    act(() => first.focus());
+    fireEvent.pointerEnter(second, { pointerType: "mouse" });
+    fireEvent.keyDown(first, { key: "p" });
+    expect(pinned).toHaveBeenCalledWith("2");
+    fireEvent.keyDown(first, { key: "f" });
+    await waitFor(() => expect(document.querySelector(".tile-favorite")).toBeTruthy());
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "筛选与排序" }));
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "仅收藏" }));
+    await user.keyboard("{Escape}");
+    fireEvent.pointerEnter(screen.getByRole("button", { name: "标注：Beta" }), { pointerType: "mouse" });
+    expect(document.querySelector(".preview-favorite")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "f" });
+    await screen.findByText("没有符合筛选条件的记录。");
+    expect(document.querySelector(".preview-favorite")).toBeNull();
   });
 
   it("right-click copy targets that screenshot and deletion waits for confirmation", async () => {
     const copied = vi.fn(), deleted = vi.fn();
     renderHistory((command, args) => {
       if (command === "copy_snapshot") { copied(invokeArgs(args).id); return "已复制"; }
-      if (command === "delete_snapshots") { deleted(invokeArgs(args).ids); return [snapshots[1]]; }
+      if (command === "delete_snapshots") { deleted(invokeArgs(args).ids); }
     });
     const tile = await screen.findByRole("button", { name: "标注：Alpha" });
     fireEvent.contextMenu(tile, { clientX: 80, clientY: 100 });
@@ -187,7 +302,7 @@ describe("history opens markup directly and previews uncompressed media on hover
   it("right-clicking a selected tile deletes the selected batch after confirmation", async () => {
     const deleted = vi.fn();
     renderHistory((command, args) => {
-      if (command === "delete_snapshots") { deleted(invokeArgs(args).ids); return []; }
+      if (command === "delete_snapshots") { deleted(invokeArgs(args).ids); }
     });
     fireEvent.contextMenu(await screen.findByRole("button", { name: "标注：Alpha" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "多选" }));
@@ -243,6 +358,221 @@ describe("history opens markup directly and previews uncompressed media on hover
     await waitFor(() => expect(notify).toHaveBeenCalledWith("无法删除快照", "error"));
     expect(screen.getByRole("button", { name: "选择：Alpha" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "选择：Beta" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("prunes stale selections across folder reloads, excludes unmanaged legacy clips, and ignores Escape while busy", async () => {
+    const legacyClip: RecordingRecord = { ...recording, managed: false };
+    let currentSnapshots = structuredClone(snapshots);
+    let resolveDelete!: () => void;
+    setupTauriMock((command) => {
+      if (command === "list_snapshots") return structuredClone(currentSnapshots);
+      if (command === "list_recordings") return [structuredClone(legacyClip)];
+      if (command === "delete_snapshots") {
+        return new Promise<void>((resolve) => {
+          resolveDelete = resolve;
+        });
+      }
+      return undefined;
+    }, { shouldMockEvents: true });
+
+    render(<AppContext.Provider value={context}><HistoryPage /></AppContext.Provider>);
+    fireEvent.contextMenu(await screen.findByRole("button", { name: "标注：Alpha" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "多选" }));
+    fireEvent.click(screen.getByRole("button", { name: "选择：Beta" }));
+    expect(screen.getByText("已选 2 项")).toBeTruthy();
+
+    // Unmanaged legacy recording never exposes selection semantics in multi-select mode
+    const legacyBtn = screen.getByRole("button", { name: "播放：Gamma" });
+    expect(legacyBtn.getAttribute("aria-pressed")).toBeNull();
+    fireEvent.click(legacyBtn);
+    expect(screen.getByText("已选 2 项")).toBeTruthy();
+
+    // Switching folders reloads items without Beta; stale selection is pruned to Alpha
+    currentSnapshots = [structuredClone(snapshots[0])];
+    await act(async () => {
+      await emit("snapshots-changed");
+    });
+    await waitFor(() => expect(screen.getByText("已选 1 项")).toBeTruthy());
+
+    // Deleting the sole selectable item shows "删除全部 1 项？" despite unmanaged legacyClip
+    fireEvent.click(screen.getByRole("button", { name: "删除 1 项" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("删除全部 1 项？")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除 1 项" }));
+
+    await waitFor(() => expect(typeof resolveDelete).toBe("function"));
+    // Escape and backdrop click are ignored while deletion is busy
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(document.querySelector(".dialog-backdrop")!);
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+    await act(async () => {
+      resolveDelete();
+    });
+    // Only unmanaged legacyClip remains, so multi-select automatically exits
+    await waitFor(() => expect(screen.queryByText(/已选/)).toBeNull());
+    expect(screen.getByRole("button", { name: "播放：Gamma" })).toBeTruthy();
+  });
+
+  it.each(["snapshot", "recording"] as const)("a late %s deletion cannot replace newer media or undo edits", async (kind) => {
+    const photo = kind === "snapshot";
+    let finishDelete!: () => void;
+    let photos = snapshots;
+    let clips = [recording];
+    setupTauriMock((command) => {
+      if (command === "list_snapshots") return structuredClone(photos);
+      if (command === "list_recordings") return structuredClone(clips);
+      if (command === `delete_${kind}s`) return new Promise<void>((resolve) => { finishDelete = resolve; });
+    }, { shouldMockEvents: true });
+    render(<AppContext.Provider value={context}><HistoryPage /></AppContext.Provider>);
+    fireEvent.contextMenu(await screen.findByRole("button", { name: photo ? "标注：Alpha" : "播放：Gamma" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "删除" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除 1 项" }));
+    await waitFor(() => expect(typeof finishDelete).toBe("function"));
+    photos = [snapshots[1]];
+    clips = [];
+    await act(async () => { await emit(`${kind}s-changed`); });
+    photos = [{ ...snapshots[1], appName: "Edited" }];
+    clips = [{ ...recording, id: "new", fileName: "new.mp4", appName: "NewVideo" }];
+    await act(async () => { await emit(`${kind}s-changed`); });
+    const updated = photo ? "标注：Edited" : "播放：NewVideo";
+    expect(screen.getByRole("button", { name: updated })).toBeTruthy();
+    await act(async () => { finishDelete(); });
+    expect(screen.getByRole("button", { name: updated })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: photo ? "标注：Alpha" : "播放：Gamma" })).toBeNull();
+  });
+
+  it.each(["favorite", "delete"])("a failed %s write does not cancel a pending history refresh", async (action) => {
+    let finishRead!: (items: SnapshotRecord[]) => void;
+    const pending = new Promise<SnapshotRecord[]>((resolve) => { finishRead = resolve; });
+    const list = vi.fn().mockReturnValueOnce(snapshots).mockReturnValue(pending);
+    const notify = vi.fn();
+    setupTauriMock((command) => {
+      if (command === "list_snapshots") return list();
+      if (command === "list_recordings") return [];
+      if (command === "set_media_flags" || command === "delete_snapshots") throw new Error("无法保存快照");
+    }, { shouldMockEvents: true });
+    render(<AppContext.Provider value={{ ...context, notify }}><HistoryPage /></AppContext.Provider>);
+    await screen.findByRole("button", { name: "标注：Beta" });
+    await act(async () => { await emit("snapshots-changed"); });
+    fireEvent.contextMenu(screen.getByRole("button", { name: "标注：Beta" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: action === "favorite" ? "收藏" : "删除" }));
+    if (action === "delete") {
+      const dialog = await screen.findByRole("alertdialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "删除 1 项" }));
+    }
+    await waitFor(() => expect(notify).toHaveBeenCalledWith("无法保存快照", "error"));
+    await act(async () => { finishRead([{ ...snapshots[0], id: "3", appName: "NewCapture" }, ...snapshots]); });
+    expect(screen.getByRole("button", { name: "标注：NewCapture" })).toBeTruthy();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("a slow refresh started before setMediaFlags or deleteSnapshots cannot revert flags or resurrect deleted items", async () => {
+    let finishSlow!: (items: SnapshotRecord[]) => void;
+    const slow = new Promise<SnapshotRecord[]>((resolve) => {
+      finishSlow = resolve;
+    });
+    const listPhotos = vi.fn().mockReturnValueOnce(structuredClone(snapshots)).mockReturnValueOnce(slow);
+    setupTauriMock((command) => {
+      if (command === "list_snapshots") return listPhotos();
+      if (command === "list_recordings") return [];
+      if (command === "set_media_flags") return null;
+      return undefined;
+    }, { shouldMockEvents: true });
+
+    render(<AppContext.Provider value={context}><HistoryPage /></AppContext.Provider>);
+    await screen.findByRole("button", { name: "标注：Alpha" });
+
+    // Start an in-flight refresh before mutating flags and deleting Alpha
+    await act(async () => {
+      await emit("snapshots-changed");
+    });
+    const user = userEvent.setup();
+    fireEvent.contextMenu(screen.getByRole("button", { name: "标注：Beta" }));
+    await user.click(screen.getByRole("menuitem", { name: "收藏" }));
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "标注：Alpha" }));
+    await user.click(screen.getByRole("menuitem", { name: "删除" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "删除 1 项" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "标注：Alpha" })).toBeNull());
+
+    // A pre-write read can also contain other, previously unseen records.
+    await act(async () => {
+      finishSlow([{ ...snapshots[0], id: "3", appName: "Restored" }, ...structuredClone(snapshots)]);
+    });
+    expect(screen.getByRole("button", { name: "标注：Restored" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "标注：Alpha" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "筛选与排序" }));
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "仅收藏" }));
+    expect(screen.getByRole("button", { name: "标注：Beta" })).toBeTruthy();
+  });
+
+  it("preserves concurrent post-commit refreshes started while setMediaFlags is returning, and matches cross-field app + OCR queries", async () => {
+    let resolveFlags!: () => void;
+    let resolveEditedList!: (items: SnapshotRecord[]) => void;
+    let listCalls = 0;
+    const queries: string[] = [];
+    setupTauriMock((command, args) => {
+      if (command === "list_snapshots") {
+        listCalls += 1;
+        if (listCalls === 1) return structuredClone(snapshots);
+        return new Promise<SnapshotRecord[]>((resolve) => {
+          resolveEditedList = resolve;
+        });
+      }
+      if (command === "list_recordings") return [];
+      if (command === "set_media_flags") {
+        return new Promise<null>((resolve) => {
+          resolveFlags = () => resolve(null);
+        });
+      }
+      if (command === "search_image_text") {
+        queries.push(String(invokeArgs(args).query));
+        return { "alphaedited refused": [], alphaedited: [], refused: ["1"] };
+      }
+      return undefined;
+    }, { shouldMockEvents: true });
+
+    const ocrContext = {
+      ...context,
+      settings: { ...context.settings, indexText: true },
+    };
+    render(<AppContext.Provider value={ocrContext}><HistoryPage /></AppContext.Provider>);
+    await screen.findByRole("button", { name: "标注：Alpha" });
+
+    // Start setMediaFlags on Beta
+    fireEvent.contextMenu(screen.getByRole("button", { name: "标注：Beta" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "收藏" }));
+    await waitFor(() => expect(typeof resolveFlags).toBe("function"));
+
+    // While setMediaFlags response is in flight, AnnotateWindow commits an edit and emits snapshots-changed
+    await act(async () => {
+      await emit("snapshots-changed");
+    });
+    await act(async () => {
+      resolveFlags();
+    });
+    await act(async () => {
+      resolveEditedList([
+        { ...snapshots[0], appName: "AlphaEdited" },
+        { ...snapshots[1], favorite: true },
+      ]);
+    });
+    expect(await screen.findByRole("button", { name: "标注：AlphaEdited" })).toBeTruthy();
+
+    // Cross-field search: appName ("AlphaEdited") + OCR word ("refused")
+    const search = screen.getByRole("textbox", { name: "搜索截图" });
+    fireEvent.change(search, { target: { value: "AlphaEdited refused" } });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "标注：AlphaEdited" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "标注：Beta" })).toBeNull();
+    });
+    expect(queries).toEqual(["alphaedited refused"]);
+    const eight = "alpha refused one two three four five six";
+    fireEvent.change(search, { target: { value: eight } });
+    await waitFor(() => expect(queries).toEqual(["alphaedited refused", eight]));
   });
 });
 
@@ -356,9 +686,10 @@ describe("history mixes recordings into the timeline", () => {
       </AppContext.Provider>,
     );
 
-    // 录屏比两张截图都新，排在最前；封面是 video，截图仍是 img
+    // 列表不保留播放器，打开查看器才挂载 video。
     await screen.findByRole("button", { name: "播放：Gamma" });
-    expect(document.querySelector(".tile video")).toBeTruthy();
+    expect(document.querySelector(".tile video")).toBeNull();
+    expect(document.querySelector(".tile-video-placeholder")).toBeTruthy();
     expect(document.querySelectorAll(".tile-preview > img:not(.tile-app)").length).toBe(2);
     expect(screen.getByRole("button", { name: "标注：Alpha" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "播放：Gamma" }));
@@ -377,7 +708,6 @@ describe("history mixes recordings into the timeline", () => {
       if (command === "list_recordings") return [structuredClone(recording)];
       if (command === "delete_recordings") {
         deleted.push(invokeArgs(args).ids as string[]);
-        return [];
       }
       if (command === "delete_snapshots") throw new Error("should not delete snapshots");
       return undefined;

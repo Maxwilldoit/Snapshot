@@ -10,6 +10,10 @@ export type NavPage =
 
 export type ShortcutAction =
   | "snapshot"
+  | "region"
+  | "markup"
+  | "pin"
+  | "pins"
   | "fullscreen"
   | "scrolling"
   | "record"
@@ -157,6 +161,7 @@ export type PetEvent =
 export type PetPersistentState = "recording" | "shortcuts-paused";
 
 export interface Settings {
+  indexText?: boolean;
   baseUrl: string;
   model: string;
   hasApiKey: boolean;
@@ -207,7 +212,7 @@ export interface CapturableWindow {
 }
 
 export interface RecordingStatus {
-  active: boolean;
+  phase: "idle" | "starting" | "recording" | "saving";
   target: string | null;
   startedAt: number | null;
   /** 启动时的提示（如 Linux portal 需重新选窗）；停止时通常缺省 */
@@ -215,6 +220,8 @@ export interface RecordingStatus {
 }
 
 export interface SnapshotRecord {
+  favorite?: boolean;
+  pinned?: boolean;
   id: string;
   fileName: string;
   appName: string;
@@ -228,6 +235,9 @@ export interface SnapshotRecord {
 
 /** 一段录屏成品。时长和画面尺寸由前端用 video 元素量，后端只给文件信息 */
 export interface RecordingRecord {
+  favorite?: boolean;
+  pinned?: boolean;
+  managed?: boolean;
   id: string;
   fileName: string;
   appName: string;
@@ -278,6 +288,8 @@ export interface PlatformCapabilities {
   recordingMicrophone: CapabilityStatus;
   autostart: CapabilityStatus;
   /** 仅 Linux 下发：其余平台没有滚动长截图 */
+  textRecognition?: CapabilityStatus;
+  region?: CapabilityStatus;
   scrolling?: CapabilityStatus;
   includeCursor: CapabilityStatus;
   /** 剪贴板历史：macOS / Linux 可用 */

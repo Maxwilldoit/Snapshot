@@ -1,0 +1,42 @@
+/*
+ * 应用窗口外观（v12）：侧栏 + 统一工具栏 + 分组列表，跟随系统浅色/深色。
+ * main.tsx 为主窗口和素材库设置 data-surface="app"，
+ * 标注窗口也共用这套颜色变量（见 annotate.css 的「截后标注窗口」），
+ * 桌宠、快捷菜单、启动台继续用原来的透明窗口样式。
+ */
+
+html[data-surface="app"], html[data-window="annotate"] {
+  /* Latin UI fonts come before the CJK ones: on Linux a CJK font would otherwise draw ’ and “ ” full-width in English. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Cantarell, Ubuntu,
+    "Noto Sans", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC",
+    "Source Han Sans SC", "WenQuanYi Micro Hei", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, "Cascadia Mono", Consolas, "JetBrains Mono", "DejaVu Sans Mono", monospace;
+  --accent: #007aff;
+  --text1: #1d1d1f; --text2: rgba(60, 60, 67, 0.78); --text3: rgba(60, 60, 67, 0.5); --text4: rgba(60, 60, 67, 0.3);
+  --sep: rgba(0, 0, 0, 0.065); --fill: rgba(0, 0, 0, 0.042); --fill2: rgba(0, 0, 0, 0.07);
+  --win: #ffffff; --side: #ececee; --side-sel: rgba(0, 0, 0, 0.065);
+  --stage: #f5f5f7; --stage2: #fafafa; --group: #ffffff; --pane: #f5f5f7;
+  --btn: #ffffff; --btn-line: rgba(0, 0, 0, 0.14);
+  --pop: rgba(250, 250, 252, 0.94); --toast: rgba(30, 30, 32, 0.92); --on-toast: #fff;
+  --red: #ff3b30;
+  --side-w: clamp(176px, 18.5vw, 200px);
+
+  /* 原来的纸墨变量换成同一套颜色，弹窗、规则编辑这些沿用旧组件的地方也跟着变 */
+  --paper: var(--win); --paper-raised: var(--group); --paper-sunk: var(--fill2);
+  --ink: var(--text1); --ink-fill: var(--accent); --ink-2: var(--text2); --ink-3: var(--text3); --ink-4: var(--text4);
+  --rule: var(--sep); --rule-soft: var(--sep); --rule-strong: rgba(0, 0, 0, 0.16);
+  --signal: var(--red); --signal-soft: rgba(255, 59, 48, 0.35); --on-ink: #fff;
+  --thumb-empty: var(--fill); --shadow-dialog: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 20px 50px -10px rgba(0, 0, 0, 0.35);
+}
+html[data-surface="app"][data-theme="dark"], html[data-window="annotate"][data-theme="dark"] {
+  --accent: #0a84ff;
+  --text1: #f5f5f7; --text2: rgba(235, 235, 245, 0.72); --text3: rgba(235, 235, 245, 0.46); --text4: rgba(235, 235, 245, 0.26);
+  --sep: rgba(255, 255, 255, 0.09); --fill: rgba(255, 255, 255, 0.06); --fill2: rgba(255, 255, 255, 0.1);
+  --win: #1e1e1e; --side: #2a2a2c; --side-sel: rgba(255, 255, 255, 0.1);
+  --stage: #161616; --stage2: #262626; --group: #2a2a2a; --pane: #1e1e1e;
+  --btn: rgba(255, 255, 255, 0.12); --btn-line: rgba(255, 255, 255, 0.06);
+  --pop: rgba(44, 44, 48, 0.96); --toast: rgba(245, 245, 247, 0.95); --on-toast: #1d1d1f;
+  --red: #ff453a;
+  --rule-strong: rgba(255, 255, 255, 0.18);
+  --shadow-dialog: 0 0 0 0.5px rgba(0, 0, 0, 0.7), inset 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 20px 50px -10px rgba(0, 0, 0, 0.6);
+}

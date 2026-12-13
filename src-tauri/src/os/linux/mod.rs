@@ -7,6 +7,9 @@
 mod apps;
 mod autostart;
 mod clipboard;
+#[path = "../tesseract.rs"]
+mod text;
+pub(crate) use text::{recognize_text, text_recognition_available};
 mod icon;
 mod portal;
 mod recording;
@@ -28,6 +31,7 @@ pub(crate) use clipboard::{
     supported as clipboard_history_supported,
 };
 pub(crate) use scrolling::capture_scrolling_window;
+pub(crate) use session::global_coordinates_available;
 pub(crate) use window::restore_minimized;
 
 /// Wayland 门户录制由系统对话框挑选窗口或屏幕，不依赖应用内的 X11 窗口列表或「上一个应用」。
@@ -39,6 +43,10 @@ pub(crate) fn recording_uses_system_picker() -> bool {
 }
 
 /// X11 / XWayland 有 `$DISPLAY` 时才能枚举其他应用的窗口；纯 Wayland 下不可用。
+pub(crate) fn region_available() -> bool {
+    !session::is_wayland_session() && session::x11_display().is_some()
+}
+
 pub(crate) fn can_enumerate_windows() -> bool {
     session::x11_display().is_some()
 }
@@ -46,6 +54,10 @@ pub(crate) fn can_enumerate_windows() -> bool {
 /// 本平台支持的全局快捷键动作，顺序即设置页的显示顺序（滚动长截图只有 Linux/X11 有）
 pub(crate) const SHORTCUT_ACTIONS: &[&str] = &[
     "snapshot",
+    "region",
+    "markup",
+    "pin",
+    "pins",
     "fullscreen",
     "scrolling",
     "record",
@@ -145,6 +157,12 @@ pub(crate) fn capabilities() -> PlatformCapabilities {
         autostart: CapabilityStatus::probe(autostart::autostart_capability()),
         scrolling: Some(scrolling),
         include_cursor: CapabilityStatus::yes(),
+        text_recognition: CapabilityStatus {
+            available: text_recognition_available(),
+        },
+        region: CapabilityStatus {
+            available: region_available(),
+        },
         clipboard_history: if clipboard::supported() {
             CapabilityStatus::yes()
         } else {

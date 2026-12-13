@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { LibraryBig, Settings2 } from "lucide-react";
-import { listPromptHistory, onPromptHistoryChanged } from "../lib/backend";
+import { LibraryBig, Settings2, Trash2 } from "lucide-react";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { deletePromptHistory, listPromptHistory, onPromptHistoryChanged } from "../lib/backend";
 import { groupByDay } from "../lib/format";
 import { matchesSearchEntry } from "../lib/dateSearch";
 import { PromptHistoryRow } from "../components/PromptHistoryRow";
@@ -21,9 +22,15 @@ export function PromptsPage({ active = true, libraryRequest = 0 }: { active?: bo
   const { notify } = useApp();
   const { t } = useI18n();
   const [records, setRecords] = useState<PromptHistoryEntry[] | null>(null);
+  const [deleting, setDeleting] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [view, setView] = useState<"history" | "library" | "settings">("history");
   const [libraryFocusRequest, setLibraryFocusRequest] = useState(0);
+
+  useEffect(() => {
+    if (!active && !busy) setDeleting(null);
+  }, [active, busy]);
 
   // 全局入口（快捷键、快捷菜单）打开库：切到本页、显示库区块并把焦点放进搜索框。
   useEffect(() => {
@@ -88,6 +95,10 @@ export function PromptsPage({ active = true, libraryRequest = 0 }: { active?: bo
     <Toolbar title={t("Prompt")}>
       {/* 页面隐藏时不渲染搜索框，避免抢走其它页的 Ctrl/Cmd+F */}
       {active && <SearchField value={query} onChange={setQuery} label={t("搜索 Prompt")} placeholder={t("搜索内容或日期")} />}
+      {view === "history" && !!records?.length && (
+        <button type="button" className="tb-btn" aria-label={t("清空润色历史")} title={t("清空润色历史")}
+          onClick={() => setDeleting(records.map((item) => item.id))}><Trash2 aria-hidden="true" /></button>
+      )}
       {toggles}
     </Toolbar>
   );
@@ -118,7 +129,7 @@ export function PromptsPage({ active = true, libraryRequest = 0 }: { active?: bo
               <h2 className="day-title">{group.label}</h2>
             </div>
             <div className="prompt-list">
-              {group.items.map((item) => <PromptHistoryRow key={item.id} record={item} index={order++} />)}
+              {group.items.map((item) => <PromptHistoryRow key={item.id} record={item} index={order++} onRemove={(id) => setDeleting([id])} />)}
             </div>
           </section>
         ))}
@@ -128,6 +139,19 @@ export function PromptsPage({ active = true, libraryRequest = 0 }: { active?: bo
 
   return (
     <div className="mw-page prompts-page">
+      {active && deleting && (
+        <ConfirmDialog title={t("删除润色记录？")} body={t("将永久删除 {count} 条润色记录，Prompt 库不受影响。", { count: deleting.length })}
+          confirmLabel={t("删除")} busy={busy} onCancel={() => setDeleting(null)}
+          onConfirm={async () => {
+            setBusy(true);
+            try {
+              await deletePromptHistory(deleting);
+              await refresh();
+              setDeleting(null);
+            } catch (error) { notify(errorText(error), "error"); }
+            finally { setBusy(false); }
+          }} />
+      )}
       {view !== "library" && (
         <>
           {toolbar}

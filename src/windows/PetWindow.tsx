@@ -1,3 +1,4 @@
+import "../styles/pet.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { availableMonitors, currentMonitor, getCurrentWindow, LogicalSize, PhysicalPosition, type Window } from "@tauri-apps/api/window";
 import { AppWindow, PawPrint } from "lucide-react";
@@ -7,7 +8,6 @@ import {
   loadSettings,
   onPetEvent,
   onPreviousAppChanged,
-  onRecordingChanged,
   onSettingsChanged,
   setPetHitbox,
   setPetFrameShift,
@@ -15,6 +15,7 @@ import {
   showLaunchpad,
   showQuickMenu,
 } from "../lib/backend";
+import { useRecordingStatus } from "../hooks/useLive";
 import { iconUrl, isWebmEntry, petAlphaUrl, petUrl } from "../lib/media";
 import { preloadMacPetVideoData } from "../components/MacPetVideo";
 import { MediaImage } from "../components/MediaImage";
@@ -62,7 +63,7 @@ import {
   type ThrowBounds,
 } from "../lib/petThrowPhysics";
 import { usePetBehaviorAutonomy } from "../hooks/usePetBehaviorAutonomy";
-import type { PetAsset, PetEvent, PetLayout, PreviousApp, RecordingStatus, Settings } from "../types";
+import type { PetAsset, PetEvent, PetLayout, PreviousApp, Settings } from "../types";
 
 type MediaShape = PetMediaShape;
 
@@ -280,7 +281,7 @@ export function PetWindow() {
   const [behaviorFacing, setBehaviorFacing] = useState<PetFacing>("left");
   const facingRef = useRef<PetFacing>("left");
   const [dragEntry, setDragEntry] = useState<string | null>(null);
-  const [recording, setRecording] = useState(false);
+  const recording = useRecordingStatus().phase === "recording";
   const [shortcutsPaused, setShortcutsPaused] = useState(false);
   const statusFlagsRef = useRef({ recording: false, shortcutsPaused: false });
   statusFlagsRef.current = { recording, shortcutsPaused };
@@ -819,20 +820,7 @@ export function PetWindow() {
 
   useEffect(() => watchPetBaseScales(() => setBaseScale(readPetBaseScale(latestAsset.current))), []);
 
-  // 状态先订阅再查询快照：持续录制状态即使在桌宠窗口没挂监听时改变也能恢复。
   useEffect(() => {
-    let revision = 0;
-    let active = true;
-    const recordingListener = onRecordingChanged((status: RecordingStatus) => {
-      revision += 1;
-      setRecording(Boolean(status?.active));
-    });
-    void recordingListener.then(() => {
-      const observed = revision;
-      void getRecordingStatus().then((status) => {
-        if (active && observed === revision) setRecording(Boolean(status?.active));
-      });
-    });
     const eventListener = onPetEvent((event: PetEvent) => {
       if (event === "shortcuts.paused") setShortcutsPaused(true);
       if (event === "shortcuts.resumed") setShortcutsPaused(false);
@@ -849,8 +837,6 @@ export function PetWindow() {
       bumpPulse();
     });
     return () => {
-      active = false;
-      void recordingListener.then((unlisten) => unlisten());
       void eventListener.then((unlisten) => unlisten());
     };
   }, []);
@@ -858,7 +844,9 @@ export function PetWindow() {
   useEffect(() => {
     if (!recording) return;
     const timer = window.setInterval(() => {
-      void getRecordingStatus().then((status) => setRecording(Boolean(status?.active)));
+      // The native health check emits recording-changed on unexpected exit.
+      // A late poll reply must never restart the animation after a stop event.
+      void getRecordingStatus().catch(() => {});
     }, 1000);
     return () => window.clearInterval(timer);
   }, [recording]);

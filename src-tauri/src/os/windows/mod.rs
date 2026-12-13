@@ -7,6 +7,9 @@
 mod apps;
 mod autostart;
 mod clipboard;
+#[path = "../tesseract.rs"]
+mod text;
+pub(crate) use text::{recognize_text, text_recognition_available};
 mod cursor;
 mod icon;
 mod own_capture;
@@ -30,7 +33,10 @@ pub(crate) use clipboard::{
 pub(crate) use icon::app_icon_png;
 pub(crate) use own_capture::{capture_own_window, capture_own_window_bounds};
 pub(crate) use pet_visibility::{refresh as refresh_pet_visibility, start as start_pet_visibility};
-pub(crate) use window::{restore_minimized, set_window_region, wait_until_hidden};
+pub(crate) use window::{
+    place_decorated_window, restore_minimized, set_window_bounds, set_window_region,
+    wait_until_hidden,
+};
 
 pub(crate) fn autostart_available() -> bool {
     true
@@ -47,6 +53,10 @@ pub(crate) fn can_enumerate_windows() -> bool {
 /// 本平台支持的全局快捷键动作，顺序即设置页的显示顺序
 pub(crate) const SHORTCUT_ACTIONS: &[&str] = &[
     "snapshot",
+    "region",
+    "markup",
+    "pin",
+    "pins",
     "fullscreen",
     "record",
     "polish",
@@ -153,6 +163,10 @@ pub(crate) fn capabilities() -> PlatformCapabilities {
         autostart: CapabilityStatus::yes(),
         scrolling: None,
         include_cursor: CapabilityStatus::yes(),
-        clipboard_history: CapabilityStatus::no(),
+        text_recognition: CapabilityStatus {
+            available: text_recognition_available(),
+        },
+        region: CapabilityStatus { available: true },
+        clipboard_history: CapabilityStatus::yes(),
     }
 }

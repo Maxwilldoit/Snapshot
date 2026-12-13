@@ -1,26 +1,27 @@
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { App } from "./App";
-import { PetWindow } from "./windows/PetWindow";
-import { QuickMenuWindow } from "./windows/QuickMenuWindow";
-import { AnnotateWindow } from "./windows/AnnotateWindow";
-import { LaunchpadWindow } from "./windows/LaunchpadWindow";
-import { PetCatalogWindow } from "./windows/PetCatalogWindow";
 import { applyTheme, readTheme, watchSystemTheme } from "./lib/theme";
 import { suppressNativeContextMenu } from "./lib/contextMenu";
 import { viewTransition, watchSystemMotion } from "./lib/motion";
 import { installWheelPace } from "./lib/wheelScroll";
 import { applyDocumentLanguage, I18nProvider, resolveLanguage } from "./lib/i18n";
 import "./styles/variables.css";
-import "./styles.css";
-import "./styles/app.css";
-import "./styles/main-window.css";
-import "./styles/library.css";
+import "./styles/base.css";
+
+// Only load the window selected by the native label. A pin needs no gallery, pet or editor.
+const App = lazy(() => import("./App").then((module) => ({ default: module.App })));
+const PetWindow = lazy(() => import("./windows/PetWindow").then((module) => ({ default: module.PetWindow })));
+const QuickMenuWindow = lazy(() => import("./windows/QuickMenuWindow").then((module) => ({ default: module.QuickMenuWindow })));
+const AnnotateWindow = lazy(() => import("./windows/AnnotateWindow").then((module) => ({ default: module.AnnotateWindow })));
+const LaunchpadWindow = lazy(() => import("./windows/LaunchpadWindow").then((module) => ({ default: module.LaunchpadWindow })));
+const PetCatalogWindow = lazy(() => import("./windows/PetCatalogWindow").then((module) => ({ default: module.PetCatalogWindow })));
+const OverlayWindow = lazy(() => import("./windows/OverlayWindow"));
 
 function mount() {
   const label = getCurrentWindow().label;
-  const usesTransparentSurface = label === "pet" || label === "quick-menu" || label === "launchpad";
+  const overlay = label.startsWith("pin-") || label.startsWith("region-");
+  const usesTransparentSurface = label.startsWith("pin-") || label === "pet" || label === "quick-menu" || label === "launchpad";
   document.documentElement.classList.toggle("transparent-window", usesTransparentSurface);
   // 主窗口的新外观只挂在 data-window="main" 下，桌宠、快捷菜单等其它窗口不受影响
   document.documentElement.dataset.window = label;
@@ -45,13 +46,14 @@ function mount() {
   // macOS 触控板和鼠标滚轮本身已有原生 120Hz 惯性滚动；挂 passive: false 的全局 wheel 监听
   // 会迫使 WKWebView 退回主线程同步滚动并误拦快速触控板滑动，造成滑动掉帧。
   const isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
-  if (label !== "launchpad" && label !== "pet" && !isMac) {
+  if (!overlay && label !== "launchpad" && label !== "pet" && !isMac) {
     const uninstallWheel = installWheelPace(document.documentElement);
     import.meta.hot?.dispose(uninstallWheel);
   }
 
   const CurrentWindow =
-    label === "pet" ? PetWindow
+    overlay ? OverlayWindow
+    : label === "pet" ? PetWindow
     : label === "quick-menu" ? QuickMenuWindow
     : label === "annotate" ? AnnotateWindow
     : label === "launchpad" ? LaunchpadWindow
@@ -60,7 +62,7 @@ function mount() {
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <I18nProvider>
-        <CurrentWindow />
+        <Suspense fallback={null}><CurrentWindow /></Suspense>
       </I18nProvider>
     </StrictMode>,
   );
