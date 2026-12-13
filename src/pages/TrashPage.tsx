@@ -63,8 +63,8 @@ export function TrashPage() {
       last = { row, time: event.timeStamp, delta: previous + delta };
       if (Math.abs(last.delta) < SWIPE_THRESHOLD) return;
       dismissHover();
-      // Negative horizontal scroll moves the content to the right.
-      setOpenId((current) => delta < 0 ? id : current === id ? null : current);
+      // Positive horizontal scroll moves the content to the left.
+      setOpenId((current) => delta > 0 ? id : current === id ? null : current);
       last = null;
     }
     viewport.addEventListener("wheel", onWheel, { passive: false });
@@ -132,13 +132,13 @@ export function TrashPage() {
       if (!state.horizontal) {
         if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx)) return clearSwipe();
         if (Math.abs(dx) <= 8 || Math.abs(dx) < 1.3 * Math.abs(dy)) return;
-        if ((!open && dx < 0) || (open && dx > 0)) return clearSwipe();
+        if ((!open && dx > 0) || (open && dx < 0)) return clearSwipe();
         state.horizontal = true;
         dismissHover();
         state.row.setPointerCapture?.(state.id);
         state.row.dataset.dragging = "";
       }
-      state.row.style.setProperty("--trash-drag-offset", `${dx}px`);
+      state.row.style.setProperty("--trash-drag-offset", `${-dx}px`);
     }
     return (
       <li
@@ -147,8 +147,8 @@ export function TrashPage() {
         data-trash-id={entry.id}
         data-actions-open={open}
         tabIndex={busy ? -1 : 0}
-        aria-keyshortcuts="ArrowRight Enter Space ArrowLeft Escape"
-        aria-description={t("右滑或按右方向键显示操作")}
+        aria-keyshortcuts="ArrowLeft Enter Space ArrowRight Escape"
+        aria-description={t("左滑或按左方向键显示操作")}
         aria-posinset={start + index + 1}
         aria-setsize={count}
         style={virtualized ? { height: TRASH_ROW_HEIGHT, marginTop: index === 0 ? start * TRASH_ROW_HEIGHT : 0 } : undefined}
@@ -162,7 +162,7 @@ export function TrashPage() {
           const state = swipe.current;
           if (!state || state.row !== event.currentTarget || state.id !== event.pointerId) return;
           const dx = event.clientX - state.x;
-          if (state.horizontal && Math.abs(dx) >= SWIPE_THRESHOLD) toggleActions(dx > 0);
+          if (state.horizontal && Math.abs(dx) >= SWIPE_THRESHOLD) toggleActions(dx < 0);
           clearSwipe();
         }}
         onPointerCancel={clearSwipe}
@@ -170,10 +170,10 @@ export function TrashPage() {
         onPointerLeave={() => { if (!swipe.current?.horizontal) clearSwipe(); }}
         onKeyDown={(event) => {
           if (busy || pending) return;
-          if (event.key === "ArrowRight" || (event.target === event.currentTarget && (event.key === "Enter" || event.key === " "))) {
+          if (event.key === "ArrowLeft" || (event.target === event.currentTarget && (event.key === "Enter" || event.key === " "))) {
             event.preventDefault();
-            toggleActions(event.key === "ArrowRight" || !open);
-          } else if (open && (event.key === "ArrowLeft" || event.key === "Escape")) {
+            toggleActions(event.key === "ArrowLeft" || !open);
+          } else if (open && (event.key === "ArrowRight" || event.key === "Escape")) {
             event.preventDefault();
             event.currentTarget.focus();
             toggleActions(false);
