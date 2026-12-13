@@ -38,9 +38,14 @@ html[data-surface="app"] .mw-side-top { display: flex; align-items: center; flex
 html[data-surface="app"] .mw-app-name { font-size: 13px; font-weight: 600; color: var(--text2); }
 html[data-surface="app"] .traffic-lights { display: flex; gap: 8px; }
 html[data-surface="app"] .traffic-lights button {
-  width: 12px; height: 12px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; width: 12px; height: 12px; padding: 0; border: 0; border-radius: 50%;
   box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.14);
 }
+html[data-surface="app"] .traffic-lights svg {
+  width: 12px; height: 12px; color: rgba(0, 0, 0, 0.6); pointer-events: none; opacity: 0;
+}
+html[data-surface="app"] .traffic-lights:hover svg,
+html[data-surface="app"] .traffic-lights button:focus-visible svg { opacity: 1; }
 html[data-surface="app"] .traffic-lights .is-close { background: #ff5f57; }
 html[data-surface="app"] .traffic-lights .is-min { background: #febc2e; }
 html[data-surface="app"] .traffic-lights .is-max { background: #28c840; }
