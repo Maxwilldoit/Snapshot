@@ -184,14 +184,14 @@ html[data-surface="app"] .trash-row {
 html[data-surface="app"] .trash-row:focus-visible { outline-offset: -3px; }
 html[data-surface="app"] .trash-row-body {
   display: flex; align-items: center; gap: 8px; min-width: 0; padding: 10px 0;
-  transform: translateX(var(--trash-current-offset));
+  transform: translateX(calc(-1 * var(--trash-current-offset)));
   transition: transform 160ms ease-out; user-select: none;
 }
 html[data-surface="app"] .trash-row[data-actions-open="true"] { --trash-open-offset: var(--trash-reveal-width); }
 html[data-surface="app"] .trash-row-actions {
-  position: absolute; inset: 0 auto 0 0; display: flex; align-items: center; gap: 6px;
-  box-sizing: border-box; width: var(--trash-reveal-width); padding-left: 3px; pointer-events: none;
-  clip-path: inset(0 calc(var(--trash-reveal-width) - var(--trash-current-offset)) 0 0);
+  position: absolute; inset: 0 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 6px;
+  box-sizing: border-box; width: var(--trash-reveal-width); padding-right: 3px; pointer-events: none;
+  clip-path: inset(0 0 0 calc(var(--trash-reveal-width) - var(--trash-current-offset)));
   transition: clip-path 160ms ease-out;
 }
 html[data-surface="app"] .trash-row[data-actions-open="true"] .trash-row-actions { pointer-events: auto; }
