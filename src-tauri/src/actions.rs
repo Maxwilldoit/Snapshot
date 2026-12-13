@@ -787,7 +787,7 @@ pub(crate) fn emit_pet_failure(app: &AppHandle, action: &str) {
     let _ = app.emit("pet-event", event);
 }
 
-/// 从 macOS Dock 重新打开或启动第二个实例时，在原位置恢复主窗口并聚焦。
+/// 第二个实例启动时，原实例可能仍在后台，需要主动聚焦主窗口。
 pub(crate) fn focus_existing_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
