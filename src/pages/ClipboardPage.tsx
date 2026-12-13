@@ -6,7 +6,8 @@ import { formatClock, groupByDay } from "../lib/format";
 import { matchesSearchEntry } from "../lib/dateSearch";
 import { stagger } from "../lib/motion";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { HoverPreview, type HoverPreviewAnchor } from "../components/HoverPreview";
+import { HoverPreview } from "../components/HoverPreview";
+import { useImagePreview } from "../hooks/useImagePreview";
 import { LoadingState } from "../components/LoadingState";
 import { SearchField } from "../components/SearchField";
 import { Toolbar } from "../app/Shell";
@@ -84,7 +85,7 @@ export function ClipboardPage() {
   const [query, setQuery] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [hoverAnchor, setHoverAnchor] = useState<HoverPreviewAnchor | null>(null);
+  const { hoverAnchor, handleHoverStart, handleHoverEnd, dismissHover, onPreviewScroll } = useImagePreview("clipboard-image");
   const [scrollBand, setScrollBand] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(() =>
     typeof window !== "undefined" && window.innerHeight ? window.innerHeight : 760,
@@ -92,84 +93,27 @@ export function ClipboardPage() {
   const [dayMetrics, setDayMetrics] = useState({ firstListTop: 34, dayStepOverhead: 52 });
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const hoverAnchorRef = useRef<HoverPreviewAnchor | null>(null);
-  hoverAnchorRef.current = hoverAnchor;
-  const scrollingRef = useRef(false);
-  const scrollIdleTimerRef = useRef<number | null>(null);
   // 本页内点击「放回剪贴板」生成的新条目暂不在当前视图插入，等离开本页再回来时自然显示。
   const deferredIdsRef = useRef<Set<string>>(new Set());
 
-  const dismissHover = useCallback(() => {
-    if (hoverAnchorRef.current !== null) setHoverAnchor(null);
-  }, []);
-
   const updateQuery = useCallback((next: string) => {
+    dismissHover();
     setQuery(next);
     setScrollBand(0);
     if (scrollRef.current && scrollRef.current.scrollTop !== 0) {
       scrollRef.current.scrollTop = 0;
     }
-  }, []);
+  }, [dismissHover]);
 
   const handleScroll = useCallback(() => {
-    scrollingRef.current = true;
-    if (scrollIdleTimerRef.current !== null) window.clearTimeout(scrollIdleTimerRef.current);
-    scrollIdleTimerRef.current = window.setTimeout(() => {
-      scrollingRef.current = false;
-      scrollIdleTimerRef.current = null;
-    }, 140);
-    dismissHover();
+    onPreviewScroll();
     const scrollEl = scrollRef.current;
     if (scrollEl) {
       const nextBand = Math.max(0, Math.floor(scrollEl.scrollTop / CLIP_SCROLL_BAND_STEP));
       if (nextBand > 0) setStaggerDone(true);
       setScrollBand((prev) => (prev === nextBand ? prev : nextBand));
     }
-  }, [dismissHover]);
-
-  useEffect(() => () => {
-    if (scrollIdleTimerRef.current !== null) window.clearTimeout(scrollIdleTimerRef.current);
-  }, []);
-
-  useEffect(() => {
-    if (confirmClear) dismissHover();
-  }, [confirmClear, dismissHover]);
-
-  useEffect(() => {
-    if (!hoverAnchor || confirmClear) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") dismissHover();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [hoverAnchor, confirmClear, dismissHover]);
-
-  const handleHoverStart = useCallback((record: ClipboardHistoryEntry, node: HTMLElement, pointerX?: number) => {
-    if (record.kind !== "image" || scrollingRef.current || !node.isConnected) return;
-    const anchorEl = node.querySelector<HTMLElement>(".clip-thumb") ?? node;
-    const rect = anchorEl.getBoundingClientRect();
-    setHoverAnchor({
-      item: {
-        id: record.id,
-        kind: "clipboard-image",
-        width: record.width,
-        height: record.height,
-      },
-      rect: {
-        left: rect.left,
-        top: rect.top,
-        right: rect.right,
-        bottom: rect.bottom,
-        width: rect.width,
-        height: rect.height,
-      },
-      pointerX,
-    });
-  }, []);
-
-  const handleHoverEnd = useCallback((id: string) => {
-    setHoverAnchor((current) => (current?.item.id === id ? null : current));
-  }, []);
+  }, [onPreviewScroll]);
 
   const applyRecords = useCallback((list: ClipboardHistoryEntry[]) => {
     const deferred = deferredIdsRef.current;
@@ -177,15 +121,16 @@ export function ClipboardPage() {
     if (recordsRef.current !== null && sameClipboardRecords(recordsRef.current, next)) {
       return;
     }
+    dismissHover();
     setRecords(next);
-  }, []);
+  }, [dismissHover]);
 
   const refresh = useCallback(async () => {
     try {
       const list = await listClipboardHistory();
       applyRecords(Array.isArray(list) ? list : []);
     } catch (error) {
-      setRecords([]);
+      applyRecords([]);
       notify(errorText(error), "error");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -328,7 +273,7 @@ export function ClipboardPage() {
           className="tb-btn"
           aria-label={t("清空剪贴板历史")}
           title={t("清空剪贴板历史")}
-          onClick={() => setConfirmClear(true)}
+          onClick={() => { dismissHover(); setConfirmClear(true); }}
         >
           <Trash2 aria-hidden="true" />
         </button>
@@ -513,7 +458,8 @@ const ClipboardRow = memo(function ClipboardRow({ record, index, rowHeight, onCo
         className="clip-main"
         onClick={() => onCopy(record.id)}
         onFocus={isImage ? (event) => {
-          if (event.currentTarget.matches(":focus-visible")) onHoverStart(record, event.currentTarget);
+          const thumb = event.currentTarget.querySelector<HTMLElement>(".clip-thumb");
+          if (thumb && event.currentTarget.matches(":focus-visible")) onHoverStart(record, thumb);
         } : undefined}
         onBlur={isImage ? () => onHoverEnd(record.id) : undefined}
       >
@@ -527,7 +473,9 @@ const ClipboardRow = memo(function ClipboardRow({ record, index, rowHeight, onCo
             height={box.height}
             loading="lazy"
             decoding="async"
-            onPointerEnter={(event) => onHoverStart(record, event.currentTarget, event.clientX)}
+            onPointerEnter={(event) => {
+              if (event.pointerType !== "touch") onHoverStart(record, event.currentTarget, event.clientX);
+            }}
             onPointerLeave={() => onHoverEnd(record.id)}
           />
         ) : (

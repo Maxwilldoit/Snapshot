@@ -9,6 +9,8 @@
 //!   markup/<标注会话 id>             按当前会话读取源图
 //!   snapshot/<快照 id>
 //!   thumb/<快照 id>              缩略图（没有就现做）
+//!   trash-thumb/<回收站条目 id>   回收站列表缩略图
+//!   trash-image/<回收站条目 id>   仅主窗口按需预览，不缓存原图
 //!   recording/<录像 id>          录屏成品，支持 HTTP Range（播放器要拖动进度条）
 //!   pet/<形象 id>[/<压缩包内的动作路径>]
 //!   pet-alpha/<形象 id>[/<动作路径>]  WebM 的独立透明通道（macOS 视频合成用）
@@ -42,10 +44,12 @@ pub(crate) fn handle(
         let path = percent_decode_str(request.uri().path().trim_start_matches('/'))
             .decode_utf8_lossy()
             .into_owned();
-        let response = match path.strip_prefix("recording/") {
-            Some(id) => recording_response(&app, id, request.headers().get(header::RANGE)),
-            None if path.starts_with("region/") || path.starts_with("markup/") => {
-                let mut response = if session_media_allowed(&label, &path) {
+        let response = match path.split_once('/') {
+            Some(("recording", id)) => {
+                recording_response(&app, id, request.headers().get(header::RANGE))
+            }
+            Some(("region" | "markup" | "trash-image", _)) => {
+                let mut response = if window_media_allowed(&label, &path) {
                     into_response(serve(&app, &path))
                 } else {
                     into_response(Err("资源路径不完整".into()))
@@ -56,7 +60,7 @@ pub(crate) fn handle(
                 );
                 response
             }
-            None => into_response(serve(&app, &path)),
+            _ => into_response(serve(&app, &path)),
         };
         // macOS 的 WKURLSchemeTask 在主线程取消。若在后台线程回包，Wry 的
         // 有效性检查与 didReceiveResponse 之间可能被取消，抛出 "This task has
@@ -71,10 +75,11 @@ pub(crate) fn handle(
     });
 }
 
-fn session_media_allowed(label: &str, path: &str) -> bool {
+fn window_media_allowed(label: &str, path: &str) -> bool {
     match path.split_once('/') {
         Some(("region", target)) => label == overlay::REGION_LABEL && target.parse::<u64>().is_ok(),
         Some(("markup", _)) => label == "annotate",
+        Some(("trash-image", _)) => label == "main",
         _ => false,
     }
 }
@@ -184,6 +189,14 @@ fn serve(app: &AppHandle, path: &str) -> Result<Media, String> {
             immutable: true,
             bytes: trash::read_thumbnail(&state, rest)?,
         }),
+        "trash-image" => {
+            let (mime, bytes) = trash::read_image(&state, rest)?;
+            Ok(Media {
+                mime,
+                immutable: false,
+                bytes,
+            })
+        }
         "clipboard" => Ok(Media {
             mime: "image/png",
             immutable: true,
@@ -351,13 +364,15 @@ fn audio_mime(path: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn temporary_media_is_scoped_to_its_window() {
-        assert!(super::session_media_allowed("region-picker", "region/1"));
-        assert!(!super::session_media_allowed("region-1", "region/1"));
-        assert!(!super::session_media_allowed("region-picker", "region/-1"));
-        assert!(!super::session_media_allowed("pet", "region/1"));
-        assert!(super::session_media_allowed("annotate", "markup/1"));
-        assert!(!super::session_media_allowed("main", "markup/1"));
+    fn private_media_is_scoped_to_its_window() {
+        assert!(window_media_allowed("region-picker", "region/1"));
+        assert!(!window_media_allowed("region-1", "region/1"));
+        assert!(!window_media_allowed("region-picker", "region/-1"));
+        assert!(!window_media_allowed("pet", "region/1"));
+        assert!(window_media_allowed("annotate", "markup/1"));
+        assert!(!window_media_allowed("main", "markup/1"));
+        assert!(window_media_allowed("main", "trash-image/123-1-0"));
+        assert!(!window_media_allowed("pet", "trash-image/123-1-0"));
     }
 
     use super::*;

@@ -11,20 +11,30 @@ import {
   recordingUrl,
   snapshotUrl,
   thumbUrl,
+  trashImageUrl,
+  trashThumbUrl,
 } from "../lib/media";
 import type { MediaItem, RecordingMeta } from "../lib/mediaTimeline";
 
-type ClipboardHoverItem = {
+const imageSources = {
+  snapshot: { thumb: thumbUrl, full: snapshotUrl },
+  "clipboard-image": { thumb: clipboardThumbUrl, full: clipboardImageUrl },
+  "trash-image": { thumb: trashThumbUrl, full: trashImageUrl },
+};
+
+export type LibraryImage = {
   id: string;
-  kind: "clipboard-image";
+  kind: "clipboard-image" | "trash-image";
   width: number;
   height: number;
 };
 
 export type HoverPreviewAnchor = {
-  item: MediaItem | ClipboardHoverItem;
+  item: MediaItem | LibraryImage;
   rect: { left: number; top: number; right: number; bottom: number; width: number; height: number };
   pointerX?: number;
+  /** 列表右侧有操作按钮时，给它们留出空间。 */
+  rightLimit?: number;
 };
 
 type HoverPreviewBox = {
@@ -54,7 +64,7 @@ export function computeHoverPreviewBox(
   anchor: HoverPreviewAnchor,
   viewport: { width: number; height: number },
 ): HoverPreviewBox {
-  const vw = Math.max(320, viewport.width);
+  const vw = Math.max(320, Math.min(viewport.width, anchor.rightLimit ?? viewport.width));
   const vh = Math.max(240, viewport.height);
   const { item, rect } = anchor;
   const isRecording = item.kind === "recording";
@@ -171,8 +181,8 @@ export function HoverPreview({
   }, []);
 
   const { item } = anchor;
-  const isRecording = item.kind === "recording";
-  const isClipboardImage = item.kind === "clipboard-image";
+  const { kind } = item;
+  const isRecording = kind === "recording";
   const box = computeHoverPreviewBox(anchor, viewport);
   const fullLoaded = loadedId === item.id;
 
@@ -211,7 +221,7 @@ export function HoverPreview({
           <>
             <img
               className="hover-preview-thumb"
-              src={isClipboardImage ? clipboardThumbUrl(item.id) : thumbUrl(item.id)}
+              src={imageSources[kind].thumb(item.id)}
               alt=""
               style={{ width: box.mediaWidth, height: box.mediaHeight }}
               decoding="sync"
@@ -219,7 +229,7 @@ export function HoverPreview({
             <img
               key={item.id}
               className={`hover-preview-full ${fullLoaded ? "is-loaded" : ""}`}
-              src={isClipboardImage ? clipboardImageUrl(item.id) : snapshotUrl(item.id)}
+              src={imageSources[kind].full(item.id)}
               alt=""
               style={{ width: box.mediaWidth, height: box.mediaHeight }}
               decoding="async"

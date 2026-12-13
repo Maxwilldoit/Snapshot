@@ -178,6 +178,7 @@ html[data-surface="app"] .trash-thumb {
   overflow: hidden; border-radius: 5px; background: var(--fill); color: var(--text3);
 }
 html[data-surface="app"] .trash-thumb svg { width: 17px; height: 17px; }
+html[data-surface="app"] .trash-thumb img:not([hidden]) + svg { display: none; }
 html[data-surface="app"] .trash-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 html[data-surface="app"] .trash-details { flex: 1; min-width: 0; margin-left: 3px; }
 html[data-surface="app"] .trash-name, html[data-surface="app"] .trash-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

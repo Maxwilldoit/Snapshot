@@ -601,7 +601,7 @@ export function installPreviewBackend() {
         const record = snapshots.find((item) => item.id === id);
         if (record) return demoSnapshotImage(record);
       }
-      if (kind === "trash-thumb") {
+      if (kind === "trash-thumb" || kind === "trash-image") {
         const entry = trashEntries.find((item) => item.id === id);
         if (entry?.kind === "snapshot") return demoSnapshotImage(entry.record);
       }

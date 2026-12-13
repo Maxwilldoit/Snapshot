@@ -43,6 +43,19 @@ describe("HoverPreview geometry and rendering", () => {
     expect(box.left).toBeGreaterThanOrEqual(12);
   });
 
+  it("keeps the restore and delete buttons visible beside an archived image", () => {
+    const box = computeHoverPreviewBox(
+      {
+        item: { id: "123-1-0", kind: "trash-image", width: 1920, height: 1080 },
+        rect: { left: 198, top: 72, right: 264, bottom: 114, width: 66, height: 42 },
+        rightLimit: 876,
+      },
+      { width: 960, height: 580 },
+    );
+    expect(box.left).toBe(276);
+    expect(box.left + box.cardWidth).toBe(876 - 12);
+  });
+
   it("keeps small screenshots at 1:1 pixel dimensions without upscaling blur", () => {
     const box = computeHoverPreviewBox(
       {
