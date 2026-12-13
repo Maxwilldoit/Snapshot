@@ -187,7 +187,8 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   }, [notify]);
 
   const reportMeta = useCallback((id: string, meta: RecordingMeta) => {
-    if (metaRef.current[id]?.durationMs === meta.durationMs && metaRef.current[id]?.width === meta.width) return;
+    const previous = metaRef.current[id];
+    if (previous?.durationMs === meta.durationMs && previous.width === meta.width && previous.height === meta.height) return;
     metaRef.current = { ...metaRef.current, [id]: meta };
     setRecordingMeta(metaRef.current);
     setHoverAnchor((current) => (
@@ -346,6 +347,11 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     if (pinned.length) groups.unshift({ key: "pinned", label: t("已置顶"), items: pinned });
     return { filtered: pinned.length ? pinned.concat(regular) : regular, groups, visibleIds };
   }, [items, query, filter, textMatches, language, t]);
+
+  useLayoutEffect(() => {
+    const target = hoveredTargetRef.current;
+    if (target && !target.node.isConnected) dismissHoverCold();
+  }, [filtered, dismissHoverCold]);
 
   const hasGroups = items !== null && groups.length > 0;
   useEffect(() => {
@@ -676,12 +682,14 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     const copy = event.ctrlKey || event.metaKey;
     if (copy ? key !== "c" : !["f", "p", "delete", "backspace"].includes(key)) return;
     const focused = document.activeElement;
-    const tile = focused?.closest<HTMLElement>(".tile-main[data-thumb-id]");
-    if ((!tile && focused !== document.body && !focused?.matches(".history-page .tb-btn, .history-filter-summary")) || document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')
-      || (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable]"))
-      || !window.getSelection()?.isCollapsed) return;
+    const editable = "input, textarea, select, [contenteditable], [role=textbox]";
+    if (focused?.closest(editable) || (event.target instanceof HTMLElement && event.target.closest(editable))
+      || window.getSelection()?.toString() || document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
+
+    // Pointer enter and keyboard focus both update the preview. Prefer its current target
+    // over the button that retained focus after a previous mouse click.
     const hover = hoveredTargetRef.current;
-    const id = tile?.dataset.thumbId ?? (hover?.node.isConnected ? hover.id : null);
+    const id = hover?.node.isConnected ? hover.id : focused?.closest<HTMLElement>(".tile-main[data-thumb-id]")?.dataset.thumbId;
     if (!id) return;
     const item = filtered.find((record) => record.id === id);
     if (!item || item.managed === false || ((copy || key === "p") && item.kind !== "snapshot")) return;
