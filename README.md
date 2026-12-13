@@ -57,15 +57,21 @@ Built-in OS screenshot tools usually force an awkward tradeoff: **clipboard-only
 
 ## Built for Real Workflows
 
-### 1. Right at Your Cursor: Quick Menu & Click-Through Reference Pins
+### 1. Capture, Branch & Pin Without Window Switching
 
-Comparing latency dashboards, release checklists, or design tokens against live code shouldn't require constant window switching. Right-click the desktop companion (or press `⌥Space` / `Alt+Space`) to open the compact Quick Menu right where you work. Pin any screenshot to the desktop, scroll to zoom smoothly across mixed-DPI displays, hold `Option/Alt + Scroll` to tune opacity, and press `L` to lock it into a **translucent click-through overlay**:
+Drag to select any region — hold `Space` while dragging to pan, or hold `Shift` on release to enter pixel-accurate fine-tuning with corner handles and arrow-key nudging. Right from the selection overlay, press `P` to pin straight to your desktop, `M` to jump into Mark Up, or `T` to copy recognized text to the clipboard on supported systems (while still archiving the capture atomically in History):
 
 <p align="center">
-  <img src="docs/screenshots/en/desktop-workflow.png" alt="Desktop workflow showing a translucent click-through latency pin over an IDE alongside the Quick Menu and companion" width="920" />
+  <img src="docs/screenshots/en/region-capture.png" alt="Region capture fine-tuning overlay framing a production latency card with corner handles, 1140 × 646 pixel pill, and P Pin / M Mark up / T Copy text shortcut guide" width="920" />
 </p>
 
-- **Branch straight from region capture**: While dragging or fine-tuning a region, press `P` to pin immediately, `M` to jump into markup, or `T` to copy recognized text to the clipboard on supported systems (while still archiving the original shot in History).
+Once pinned (or opened anytime by right-clicking the desktop companion or pressing `⌥Space` / `Alt+Space`), scroll to zoom smoothly across mixed-DPI displays, hold `Option/Alt + Scroll` to tune opacity, and press `L` to lock the pin into a **translucent click-through overlay** so pointer clicks pass straight to your IDE underneath:
+
+<p align="center">
+  <img src="docs/screenshots/en/desktop-workflow.png" alt="Desktop workflow showing the pinned latency card locked in translucent click-through mode over VS Code alongside the Quick Menu next to the desktop companion" width="920" />
+</p>
+
+- **Exact-pixel selection nudging**: In fine-tune mode, arrow keys nudge the end corner by `1 px`, `Option/Alt + Arrows` adjust the start corner, and `Shift` steps by `10 px`.
 - **1:1 physical pixel reset & one-click unlock**: Double-click any pin (or press `1` / `0`) for exact physical pixels; unlock click-through pins anytime via **Unlock Pinned Images** in the Quick Menu or system tray.
 
 ---
