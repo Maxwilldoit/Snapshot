@@ -609,36 +609,11 @@ pub(crate) fn annotate_close(app: AppHandle, state: State<'_, AppState>, session
     }
 }
 
-fn primary_monitor() -> Result<Monitor, String> {
-    let monitors = Monitor::all().map_err(|error| format!("无法枚举显示器：{error}"))?;
-    monitors
-        .into_iter()
-        .find(|monitor| monitor.is_primary().unwrap_or(false))
-        .or_else(|| {
-            Monitor::all()
-                .ok()
-                .and_then(|items| items.into_iter().next())
-        })
-        .ok_or_else(|| "未找到可用显示器".into())
-}
-
-pub(crate) fn capture_fullscreen_image(
-    include_cursor: bool,
-    trace: &CaptureTrace,
-) -> Result<(RgbaImage, String, Option<String>), String> {
-    #[cfg(target_os = "macos")]
-    os::require_screen_capture_access()?;
-    capture_monitor_image(primary_monitor()?, include_cursor, trace)
-}
-
 pub(crate) fn capture_monitor_image(
     monitor: Monitor,
     include_cursor: bool,
     trace: &CaptureTrace,
-) -> Result<(RgbaImage, String, Option<String>), String> {
-    let name = monitor
-        .name()
-        .unwrap_or_else(|_| ui_text("全屏", "Full Screen").into());
+) -> Result<(RgbaImage, Option<String>), String> {
     let area = match (monitor.x(), monitor.y(), monitor.width(), monitor.height()) {
         (Ok(x), Ok(y), Ok(width), Ok(height)) => Some(Area {
             x,
@@ -648,12 +623,11 @@ pub(crate) fn capture_monitor_image(
         }),
         _ => None,
     };
-    let (image, note) = capture_area(include_cursor, area, "显示器", trace, || {
+    capture_area(include_cursor, area, "显示器", trace, || {
         monitor
             .capture_image()
-            .map_err(|error| format!("全屏截取失败：{error}"))
-    })?;
-    Ok((image, name, note))
+            .map_err(|error| format!("截取失败：{error}"))
+    })
 }
 
 /// 按 alpha 把光标叠到截图上，落在画布外的像素直接丢弃。
