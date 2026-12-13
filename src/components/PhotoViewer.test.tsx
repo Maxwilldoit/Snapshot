@@ -310,20 +310,24 @@ describe("翻页", () => {
 });
 
 describe("操作与可访问性", () => {
-  it("预览下方显示实际月日，同年省略年份、跨年显示年份，录屏沿用相同规则", () => {
+  it("图片不留信息栏，切换到录屏显示时长、格式与日期，返回图片时收起", () => {
     setupTauriMock();
     vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 10, 17, 12).getTime());
     render(<PhotoViewer records={[
       { ...records[0], createdAt: new Date(2026, 10, 17, 9, 11).getTime() },
-      { ...records[1], kind: "recording", createdAt: new Date(2025, 11, 31, 22, 19).getTime() },
+      { ...records[1], kind: "recording", durationMs: 12000, createdAt: new Date(2025, 11, 31, 22, 19).getTime() },
     ]} startId="first" onClose={() => {}} />);
     pump(120);
-    const date = () => document.querySelector(".lightbox-meta time")!;
-    expect(date().textContent).toBe("11月17日 09:11");
-    expect(date().getAttribute("datetime")).toBe(new Date(2026, 10, 17, 9, 11).toISOString());
+    const footer = () => document.querySelector(".lightbox-foot");
+    expect(footer()).toBeNull();
+    expect(screen.getByRole("dialog").textContent).not.toContain("PNG");
     fireEvent.click(screen.getByRole("button", { name: "下一张" }));
     pump(200);
-    expect(date().textContent).toBe("2025年12月31日 22:19");
+    expect(footer()?.textContent).toMatch(/0:12.*MP4/);
+    expect(footer()?.querySelector("time")?.textContent).toBe("2025年12月31日 22:19");
+    fireEvent.click(screen.getByRole("button", { name: "上一张" }));
+    pump(200);
+    expect(footer()).toBeNull();
   });
 
   it("Ctrl/Cmd+C 复制当前图片，切换后复制新的图片", async () => {
@@ -340,11 +344,28 @@ describe("操作与可访问性", () => {
     const user = userEvent.setup();
     await user.keyboard("{Control>}c{/Control}");
     expect((await screen.findByRole("status")).textContent).toContain("已复制 first");
+    expect(document.querySelector(".lightbox-foot")).toBeNull();
     await user.keyboard("{ArrowRight}");
     pump(300);
     await user.keyboard("{Meta>}c{/Meta}");
     expect((await screen.findByRole("status")).textContent).toContain("已复制 second");
     expect(copied).toEqual(["first", "second"]);
+  });
+
+  it("切换图片后不显示上一张延迟返回的复制反馈", async () => {
+    let finish!: (value: string) => void;
+    const pending = new Promise<string>((resolve) => { finish = resolve; });
+    const copy = vi.fn(() => pending);
+    setupTauriMock((command) => command === "copy_snapshot" ? copy() : undefined);
+    render(<PhotoViewer records={records} startId="first" onClose={() => {}} />);
+    pump(120);
+    const user = userEvent.setup();
+    await user.keyboard("{Control>}c{/Control}{ArrowRight}");
+    pump(300);
+    expect(copy).toHaveBeenCalledOnce();
+    expect(screen.getByText("2 / 3")).toBeTruthy();
+    await act(async () => { finish("已复制 first"); });
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("复制失败显示原因并允许重试", async () => {
@@ -360,6 +381,9 @@ describe("操作与可访问性", () => {
     const user = userEvent.setup();
     await user.keyboard("{Control>}c{/Control}");
     expect((await screen.findByRole("alert")).textContent).toContain("快照文件已被移动或删除");
+    expect(document.querySelector(".lightbox-foot")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "关闭提示" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     missing = false;
     await user.keyboard("{Control>}c{/Control}");
     expect((await screen.findByRole("status")).textContent).toContain("已复制 first");

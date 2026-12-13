@@ -42,6 +42,8 @@ export const historyEnglish: Record<string, string> = {
   "锁定后鼠标穿透，可从桌宠或托盘解锁": "Clicks pass through when locked. Unlock from the pet or tray.",
   "解锁全部贴图": "Unlock Pinned Images",
   "复制图片": "Copy Image",
+  "预览模式下不会写剪贴板": "Preview mode leaves your clipboard unchanged.",
+  "请在桌面应用中打开标注窗口": "Open the desktop app to mark up this image.",
   "原始像素大小": "Actual Pixels",
   "方向键微调 · Shift 快调 · Alt 调起点 · Enter 截图": "Arrows to adjust · Shift for 10 px · Alt for start · Enter to capture",
   "按住空格平移 · Shift 松手微调": "Hold Space to move · Shift on release to adjust",

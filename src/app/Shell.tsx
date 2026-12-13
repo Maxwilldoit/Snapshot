@@ -1,7 +1,6 @@
-import { useContext, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useMemo, useRef, type ReactNode } from "react";
 import { Plus } from "lucide-react";
-import { usePresence } from "../lib/motion";
-import { AppContext, errorText, useApp, type NoticeStore } from "./context";
+import { errorText, useApp } from "./context";
 import { selectPetAppearance } from "../lib/backend";
 import { WindowControls } from "../components/WindowTitleBar";
 import { usePetImport } from "./usePetImport";
@@ -154,38 +153,5 @@ export function SideNav() {
         {pets.map(petRow)}
       </div>
     </nav>
-  );
-}
-
-const emptyNoticeSubscribe = () => () => {};
-const getNullNotice = () => null;
-
-/** 一句话提示浮在窗口底部正中：普通的自己消失，出错的留着等你关 */
-export function NoticeLine({ store, onDismiss }: { store?: NoticeStore; onDismiss?: () => void }) {
-  const app = useContext(AppContext);
-  const activeStore = store ?? app?.noticeStore;
-  const externalNotice = useSyncExternalStore(
-    activeStore ? activeStore.subscribe : emptyNoticeSubscribe,
-    activeStore ? activeStore.get : getNullNotice,
-  );
-  const live = activeStore ? externalNotice : (app?.notice ?? null);
-  const dismissNotice = onDismiss ?? app?.dismissNotice ?? (() => {});
-  const { t } = useI18n();
-  // 到时间或点了关闭：往下沉一点淡出，而不是啪一下没了
-  const { item: notice, leaving } = usePresence(live);
-  if (!notice) return null;
-  return (
-    <div
-      key={notice.id}
-      className={`notice-line ${notice.kind === "error" ? "is-error" : ""} ${leaving ? "is-leaving" : ""}`}
-      role={notice.kind === "error" ? "alert" : "status"}
-    >
-      <span>{notice.text}</span>
-      {notice.kind === "error" && (
-        <button type="button" aria-label={t("关闭提示")} onClick={dismissNotice}>
-          <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><path d="M.5.5l7 7M7.5.5l-7 7" stroke="currentColor" strokeWidth="1.2" /></svg>
-        </button>
-      )}
-    </div>
   );
 }
