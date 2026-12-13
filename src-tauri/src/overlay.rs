@@ -1,22 +1,55 @@
-//! Transient windows. A frozen frame belongs to exactly one region picker.
+//! Reusable region picker and pinned windows. A frozen frame belongs to exactly one region picker.
 //! Pins use the existing immutable media URL and never duplicate the image on disk.
 use super::*;
 use crate::capture_timing::CaptureTrace;
 use tauri::{WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
+pub(crate) const REGION_LABEL: &str = "region-picker";
 struct Frame {
-    label: String,
+    id: u64,
     pixels: Arc<RgbaImage>,
     cursor_note: Option<String>,
+    started: std::time::Instant,
+}
+
+impl Frame {
+    fn info(&self) -> Value {
+        json!({ "id": self.id, "width": self.pixels.width(), "height": self.pixels.height(),
+            "text": os::text_recognition_available() })
+    }
 }
 
 static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
 static SEQUENCE: AtomicU64 = AtomicU64::new(1);
 static OPENING: Mutex<()> = Mutex::new(());
+static PICKER_BUILD: Mutex<()> = Mutex::new(());
+
+fn picker(app: &AppHandle) -> Result<WebviewWindow, String> {
+    let _building = PICKER_BUILD.lock();
+    match app.get_webview_window(REGION_LABEL) {
+        Some(window) => Ok(window),
+        None => overlay(app, REGION_LABEL, false),
+    }
+}
+
+pub(crate) fn preload(app: AppHandle) {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "linux")]
+        if !os::region_available() {
+            return;
+        }
+        // Allow the visible windows to render first. An early shortcut can still build on demand.
+        thread::sleep(Duration::from_millis(650));
+        if let Err(error) = picker(&app) {
+            eprintln!("snapshot: could not preload picker: {error}");
+        }
+    });
+}
 
 fn overlay(app: &AppHandle, label: &str, transparent: bool) -> Result<WebviewWindow, String> {
     WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .visible(false)
+        .focused(false)
         .decorations(false)
         .transparent(transparent)
         .always_on_top(true)
@@ -118,8 +151,20 @@ pub(crate) fn begin_region(app: &AppHandle, state: &AppState) -> Result<String, 
     let Some(_opening) = OPENING.try_lock() else {
         return Ok(String::new());
     };
-    if FRAME.lock().is_some() {
-        return Ok(String::new());
+    let age = FRAME.lock().as_ref().map(|frame| frame.started.elapsed());
+    if let Some(age) = age {
+        if age < Duration::from_secs(10)
+            || app
+                .get_webview_window(REGION_LABEL)
+                .is_some_and(|w| w.is_visible().unwrap_or(true))
+        {
+            return Ok(String::new());
+        }
+        // A WebView that failed to boot must not block every subsequent shortcut.
+        discard();
+        if let Some(window) = app.get_webview_window(REGION_LABEL) {
+            let _ = window.reload();
+        }
     }
     #[cfg(target_os = "macos")]
     os::require_screen_capture_access()?;
@@ -175,52 +220,75 @@ pub(crate) fn begin_region(app: &AppHandle, state: &AppState) -> Result<String, 
     let cursor = state.settings.lock().include_cursor;
     let (pixels, _, cursor_note) =
         capture::capture_monitor_image(monitor, cursor, &CaptureTrace::start())?;
-    let label = format!("region-{}", SEQUENCE.fetch_add(1, Ordering::Relaxed));
-    *FRAME.lock() = Some(Frame {
-        label: label.clone(),
+    let window = picker(app)?;
+    place(&window, &display, *display.position(), *display.size()).map_err(|e| e.to_string())?;
+    let frame = Frame {
+        id: SEQUENCE.fetch_add(1, Ordering::Relaxed),
         pixels: Arc::new(pixels),
+        started: std::time::Instant::now(),
         cursor_note,
-    });
-    let result = overlay(app, &label, false).and_then(|window| {
-        if let Err(e) = place(&window, &display, *display.position(), *display.size()) {
-            let _ = window.destroy();
-            return Err(e.to_string());
-        }
-        Ok(String::new())
-    });
-    if result.is_err() {
-        discard(&label);
+    };
+    let info = frame.info();
+    *FRAME.lock() = Some(frame);
+    if let Err(error) = app.emit_to(REGION_LABEL, "region-ready", info) {
+        discard();
+        return Err(error.to_string());
     }
-    result
+    Ok(String::new())
 }
 
-pub(crate) fn region_image(label: &str) -> Result<Vec<u8>, String> {
-    let image = FRAME
+// A freshly built window can miss the ready event. It subscribes first and reads the same id once.
+#[tauri::command]
+pub(crate) fn current_region(window: WebviewWindow) -> Option<Value> {
+    if window.label() != REGION_LABEL {
+        return None;
+    }
+    FRAME.lock().as_ref().map(Frame::info)
+}
+
+pub(crate) fn region_image(session: &str) -> Result<Vec<u8>, String> {
+    let pixels = FRAME
         .lock()
         .as_ref()
-        .filter(|frame| frame.label == label)
-        .map(|f| f.pixels.clone())
+        .filter(|frame| Some(frame.id) == session.parse().ok())
+        .map(|frame| Arc::clone(&frame.pixels))
         .ok_or("截图尚未加载完成")?;
-    // The preview is never stored. Skip expensive adaptive filtering of a
-    // whole display. The final crop still uses the normal archive encoder.
-    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-    use image::ImageEncoder;
-    let mut bytes = Vec::new();
-    PngEncoder::new_with_quality(&mut bytes, CompressionType::Fast, FilterType::NoFilter)
-        .write_image(
-            &image,
-            image.width(),
-            image.height(),
-            image::ExtendedColorType::Rgba8,
-        )
-        .map_err(|e| format!("编码图像失败：{e}"))?;
-    Ok(bytes)
+    Ok(pixels.as_raw().clone())
 }
-pub(crate) fn discard(label: &str) {
-    let mut current = FRAME.lock();
-    if current.as_ref().is_some_and(|f| f.label == label) {
-        *current = None;
+
+pub(crate) fn discard() {
+    *FRAME.lock() = None;
+}
+
+pub(crate) fn close_picker(app: &AppHandle) {
+    let id = FRAME.lock().as_ref().map(|frame| frame.id);
+    if let (Some(id), Some(window)) = (id, app.get_webview_window(REGION_LABEL)) {
+        tauri::async_runtime::spawn(async move {
+            let _ = cancel_region(window, id).await;
+        });
     }
+}
+
+fn end_region(window: &WebviewWindow, id: u64) -> Result<Frame, String> {
+    let frame = {
+        let mut current = FRAME.lock();
+        if window.label() != REGION_LABEL || !current.as_ref().is_some_and(|f| f.id == id) {
+            return Err("截图尚未加载完成".into());
+        }
+        current.take().unwrap()
+    };
+    if window.hide().is_err() {
+        let _ = window.destroy();
+    } else {
+        let _ = window.emit_to(REGION_LABEL, "region-cleared", id);
+    }
+    Ok(frame)
+}
+
+#[tauri::command]
+pub(crate) async fn cancel_region(window: WebviewWindow, id: u64) -> Result<(), String> {
+    let _opening = OPENING.lock();
+    end_region(&window, id).map(drop)
 }
 
 fn bounds(size: (u32, u32), coords: [f64; 4]) -> Option<(u32, u32, u32, u32)> {
@@ -234,24 +302,29 @@ fn bounds(size: (u32, u32), coords: [f64; 4]) -> Option<(u32, u32, u32, u32)> {
     (right > left && bottom > top).then_some((left, top, right - left, bottom - top))
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum RegionAction {
+    Capture,
+    Pin,
+    Markup,
+    Text,
+}
+
 #[tauri::command]
 pub(crate) async fn finish_region(
     app: AppHandle,
     window: WebviewWindow,
+    id: u64,
     coords: [f64; 4],
-) -> Result<String, String> {
-    let (frame, (x, y, w, h)) = {
-        let mut current = FRAME.lock();
-        let frame = current
-            .as_ref()
-            .filter(|f| f.label == window.label())
-            .ok_or("截图尚未加载完成")?;
-        let rect = bounds(frame.pixels.dimensions(), coords).ok_or("截取结果为空图像")?;
-        (current.take().unwrap(), rect)
+    action: RegionAction,
+) -> Result<(), String> {
+    let frame = {
+        let _opening = OPENING.lock();
+        end_region(&window, id)?
     };
-    let _ = window.hide();
-    let _order = actions::CAPTURE_ORDER.lock().await;
-    let label = window.label().to_owned();
+    let (x, y, w, h) = bounds(frame.pixels.dimensions(), coords).ok_or("截取结果为空图像")?;
+    let order = actions::CAPTURE_ORDER.lock().await;
     let result = on_worker(app.clone(), move |app, state| {
         let pixels = image::imageops::crop_imm(frame.pixels.as_ref(), x, y, w, h).to_image();
         drop(frame.pixels);
@@ -269,20 +342,31 @@ pub(crate) async fn finish_region(
         result
     })
     .await;
-    if let Some(win) = app.get_webview_window(&label) {
-        let _ = win.destroy();
-    }
-    if result.is_err() {
+    let captured = result.inspect_err(|_| {
         let _ = app.emit("pet-event", "capture.failure");
+    })?;
+    let id = captured.snapshot_id.ok_or(captured.message)?;
+    // OCR replaces the copied image with text. Keep clipboard writes in capture order.
+    if matches!(action, RegionAction::Text) {
+        return recognition::copy_image_text(app, id).await;
     }
-    result
+    drop(order);
+    match action {
+        RegionAction::Pin => pin_snapshot(app, id).await,
+        RegionAction::Markup => snapshots::annotate_snapshot(app, id, None).await,
+        _ => Ok(()),
+    }
 }
 
 #[tauri::command]
-pub(crate) fn show_overlay(window: WebviewWindow) -> Result<(), String> {
+pub(crate) async fn show_overlay(window: WebviewWindow, id: Option<u64>) -> Result<(), String> {
     let is_pin = window.label().starts_with("pin-");
-    if !is_pin && !window.label().starts_with("region-") {
-        return Err("未知快捷键动作".into());
+    let _opening = if is_pin { None } else { Some(OPENING.lock()) };
+    if !is_pin
+        && (window.label() != REGION_LABEL
+            || !FRAME.lock().as_ref().is_some_and(|f| Some(f.id) == id))
+    {
+        return Err("截图尚未加载完成".into());
     }
     window
         .show()
@@ -388,6 +472,21 @@ mod tests {
     use super::{
         bounds, contains_physical_point, xcap_point_for_display, PhysicalPosition, PhysicalSize,
     };
+    #[test]
+    fn only_current_region_returns_exact_unencoded_pixels() {
+        let pixels = vec![204, 1, 44, 255, 32, 223, 1, 255];
+        *super::FRAME.lock() = Some(super::Frame {
+            id: 78,
+            started: std::time::Instant::now(),
+            pixels: std::sync::Arc::new(super::RgbaImage::from_raw(2, 1, pixels.clone()).unwrap()),
+            cursor_note: None,
+        });
+        assert!(super::region_image("77").is_err());
+        assert_eq!(super::region_image("78").unwrap(), pixels);
+        super::discard();
+        assert!(super::region_image("78").is_err());
+    }
+
     #[test]
     fn reverse_drag_hidpi_clipping_and_empty_region() {
         assert_eq!(

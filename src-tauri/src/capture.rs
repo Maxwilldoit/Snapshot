@@ -61,7 +61,8 @@ pub(crate) fn capture_window(
             app_id,
             cursor_degraded,
             trace,
-        );
+        )
+        .map(|capture| capture.message);
     }
     #[cfg(target_os = "macos")]
     {
@@ -87,6 +88,7 @@ pub(crate) fn capture_window(
             None,
             trace,
         )
+        .map(|capture| capture.message)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -135,6 +137,7 @@ pub(crate) fn capture_window(
             cursor_degraded,
             trace,
         )
+        .map(|capture| capture.message)
     }
 }
 
@@ -186,6 +189,11 @@ fn cursor_degrade_note(error: &str) -> String {
     format!("（未能包含鼠标光标：{short}{ellipsis}）")
 }
 
+pub(crate) struct Captured {
+    pub(crate) message: String,
+    pub(crate) snapshot_id: Option<String>,
+}
+
 /// 统一收尾：存入历史、放进剪贴板，并给出闪烁/音效提示。
 /// `cursor_degraded`：Linux 带光标静帧失败后回退时的说明，会拼进成功文案。
 pub(crate) fn finalize_capture(
@@ -196,7 +204,7 @@ pub(crate) fn finalize_capture(
     app_id: Option<String>,
     cursor_degraded: Option<String>,
     trace: CaptureTrace,
-) -> Result<String, String> {
+) -> Result<Captured, String> {
     if image.width() == 0 || image.height() == 0 {
         return Err("截取结果为空图像".into());
     }
@@ -224,36 +232,33 @@ pub(crate) fn finalize_capture(
         clipboard::copy_image(&image)
     };
     trace.mark("clipboard");
-    let archived =
+    let snapshot_id =
         match snapshots::store_snapshot_traced(app, state, &image, app_name, app_id, &trace) {
             Ok(record) => {
                 let _ = app.emit("snapshots-changed", &record);
-                true
+                Some(record.id)
             }
             Err(error) => {
                 eprintln!("snapshot: could not save snapshot for {app_name}: {error}");
                 if copied.is_ok() && os::clipboard_history_supported() {
                     clipboard_history::record_unarchived(app, state, image);
                 }
-                false
+                None
             }
         };
     copied?;
     let _ = app.emit("pet-event", "capture.success");
     let suffix = cursor_degraded.unwrap_or_default();
-    if interface_is_english() {
-        let head = if archived {
-            format!("Copied {app_name} and saved it to History.")
-        } else {
-            format!("Copied {app_name}, but couldn’t save it to History.")
-        };
-        return Ok(format!("{head}{suffix}"));
-    }
-    if archived {
-        Ok(format!("已复制 {app_name} 并存入历史{suffix}"))
-    } else {
-        Ok(format!("已复制 {app_name}（未能存入历史）{suffix}"))
-    }
+    let message = match (interface_is_english(), snapshot_id.is_some()) {
+        (true, true) => format!("Copied {app_name} and saved it to History.{suffix}"),
+        (true, false) => format!("Copied {app_name}, but couldn’t save it to History.{suffix}"),
+        (false, true) => format!("已复制 {app_name} 并存入历史{suffix}"),
+        (false, false) => format!("已复制 {app_name}（未能存入历史）{suffix}"),
+    };
+    Ok(Captured {
+        message,
+        snapshot_id,
+    })
 }
 
 pub(crate) struct AnnotateSession {

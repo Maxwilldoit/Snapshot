@@ -1,10 +1,42 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setupTauriMock, invokeArgs } from "../test/tauri";
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+function pending() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+async function regionFixture(options: { show?: Promise<void>; load?: Promise<void>; text?: boolean } = {}) {
+  const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+  const commands = (name: string) => calls.filter((call) => call.command === name);
+  const frame = { id: 21, width: innerWidth * 2, height: innerHeight * 2, text: options.text ?? true };
+  setupTauriMock((command, args) => {
+    calls.push({ command, args: invokeArgs(args) });
+    if (command === "current_region") return frame;
+    if (command === "show_overlay") return options.show;
+  }, { currentWindow: "region-picker", shouldMockEvents: true });
+  vi.resetModules();
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  vi.stubGlobal("ImageData", class {});
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    await options.load;
+    return { ok: true, arrayBuffer: async () => new ArrayBuffer(4) };
+  }));
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ putImageData: vi.fn() } as unknown as CanvasRenderingContext2D);
+  const { default: OverlayWindow } = await import("./OverlayWindow");
+  const { container } = render(<OverlayWindow />);
+  const surface = await screen.findByRole("main");
+  surface.setPointerCapture = vi.fn();
+  if (!options.load) await waitFor(() => expect(commands("show_overlay")).toHaveLength(1));
+  return { container, surface, commands, frame };
+}
 
 async function windowFixture(
   label: string,
@@ -51,7 +83,7 @@ async function pinWheel(width: number, height: number, scale = 1) {
 
 describe("区域截图和桌面贴图", () => {
   it("反向选择时按物理像素微调，按两次回车只提交一次", async () => {
-    const { surface, commands } = await windowFixture("region-21");
+    const { surface, commands } = await regionFixture();
     expect(commands("show_overlay")).toHaveLength(1);
     fireEvent.pointerDown(surface, { clientX: 270, clientY: 130, button: 0 });
     fireEvent.pointerUp(surface, { clientX: 10, clientY: 30, shiftKey: true, button: 0 });
@@ -63,16 +95,59 @@ describe("区域截图和桌面贴图", () => {
     fireEvent.keyDown(window, { key: "Enter" });
     expect(commands("finish_region")).toEqual([{
       command: "finish_region",
-      args: { coords: [270 / innerWidth, 130 / innerHeight, 10.5 / innerWidth, 30 / innerHeight] },
+      args: { id: 21, action: "capture", coords: [270 / innerWidth, 130 / innerHeight, 10.5 / innerWidth, 30 / innerHeight] },
     }]);
   });
 
+  it.each([["p", "pin"], ["m", "markup"], ["t", "text"]])("adjusts the start, flips the size badge and routes %s once", async (key, action) => {
+    const { surface, commands } = await regionFixture();
+    fireEvent.pointerDown(surface, { button: 0, clientX: 20, clientY: 1 });
+    fireEvent.pointerUp(surface, { button: 0, clientX: 120, clientY: 24, shiftKey: true });
+    expect(screen.getByText("200 × 46").style.top).toBe("32px");
+    expect(surface.querySelectorAll("[data-corner]")).toHaveLength(4);
+    fireEvent.keyDown(window, { key: "ArrowRight", shiftKey: true, altKey: true });
+    fireEvent.keyDown(window, { key: "ArrowDown", shiftKey: true });
+    expect(screen.getByText("190 × 56")).toBeTruthy();
+    fireEvent.keyDown(window, { key });
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(commands("finish_region").map((c) => c.args)).toEqual([{
+      id: 21, action, coords: [25 / innerWidth, 1 / innerHeight, 120 / innerWidth, 29 / innerHeight],
+    }]);
+  });
+
+  it("moves both corners while holding Space and does not offer unsupported OCR", async () => {
+    const { surface, commands } = await regionFixture({ text: false });
+    fireEvent.pointerDown(surface, { button: 0, clientX: 10, clientY: 20 });
+    fireEvent.pointerMove(surface, { clientX: 110, clientY: 60 });
+    fireEvent.keyDown(window, { key: " " });
+    fireEvent.pointerMove(surface, { clientX: 130, clientY: 80 });
+    fireEvent.keyUp(window, { key: " " });
+    fireEvent.keyDown(window, { key: "t" });
+    expect(commands("finish_region")).toEqual([]);
+    fireEvent.keyDown(window, { key: "p" });
+    expect(commands("finish_region")[0].args.coords).toEqual([30 / innerWidth, 40 / innerHeight, 130 / innerWidth, 80 / innerHeight]);
+  });
+
+  it("drops stale window events and clears the previous canvas on reuse", async () => {
+    const { container, commands, frame } = await regionFixture();
+    const { emit } = await import("@tauri-apps/api/event");
+    const canvas = container.querySelector("canvas")!;
+    await act(async () => emit("region-cleared", frame.id));
+    expect(canvas.width).toBe(0);
+    expect(container.querySelector("canvas")).toBeNull();
+    await act(async () => emit("region-ready", { ...frame, id: 22 }));
+    await act(async () => emit("region-ready", frame));
+    await act(async () => emit("region-cleared", frame.id));
+    expect(commands("show_overlay").map((c) => c.args.id)).toEqual([21, 22]);
+    expect(container.querySelector("canvas")?.width).toBe(frame.width);
+  });
+
   it("点击空区域和 Esc 取消不会生成截图", async () => {
-    const { surface, commands } = await windowFixture("region-22");
+    const { surface, commands } = await regionFixture();
     fireEvent.pointerDown(surface, { clientX: 12, clientY: 30, button: 0 });
     fireEvent.pointerUp(surface, { clientX: 12, clientY: 30, button: 0 });
     fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect(commands("plugin:window|close")).toHaveLength(1));
+    await waitFor(() => expect(commands("cancel_region")).toHaveLength(1));
     expect(commands("finish_region")).toHaveLength(0);
   });
 
@@ -172,57 +247,24 @@ describe("区域截图和桌面贴图", () => {
   });
 
   it("区域选框在 show_overlay 完成前忽略隐藏窗口失焦，展示后失焦正常取消", async () => {
-    let finishShow!: () => void;
-    const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
-    setupTauriMock((command, args) => {
-      calls.push({ command, args: invokeArgs(args) });
-      if (command === "show_overlay") {
-        return new Promise<void>((resolve) => {
-          finishShow = resolve;
-        });
-      }
-    }, { currentWindow: "region-99", shouldMockEvents: true });
-    vi.resetModules();
-    const { default: OverlayWindow } = await import("./OverlayWindow");
-    const { container } = render(<OverlayWindow />);
-    const image = container.querySelector("img")!;
-    Object.defineProperties(image, {
-      naturalWidth: { value: 1600 },
-      naturalHeight: { value: 900 },
-    });
-    fireEvent.load(image);
+    const show = pending();
+    const { commands } = await regionFixture({ show: show.promise });
     fireEvent.blur(window);
-    expect(calls.filter((c) => c.command === "plugin:window|close")).toHaveLength(0);
-
-    finishShow();
-    await waitFor(() => {
-      fireEvent.blur(window);
-      expect(calls.filter((c) => c.command === "plugin:window|close").length).toBeGreaterThan(0);
-    });
+    expect(commands("cancel_region")).toHaveLength(0);
+    await act(async () => show.resolve());
+    fireEvent.blur(window);
+    expect(commands("cancel_region")).toHaveLength(1);
   });
 
   it("区域选框在底图加载前忽略按下事件，指针取消后彻底复位不会粘连跟随", async () => {
-    const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
-    setupTauriMock((command, args) => {
-      calls.push({ command, args: invokeArgs(args) });
-    }, { currentWindow: "region-100", shouldMockEvents: true });
-    vi.resetModules();
-    const { default: OverlayWindow } = await import("./OverlayWindow");
-    const { container } = render(<OverlayWindow />);
-    const surface = screen.getByRole("main");
-    surface.setPointerCapture = vi.fn();
-
+    const load = pending();
+    const { container, surface, commands } = await regionFixture({ load: load.promise });
     // 加载完成前按下并移动不会创建卡死的 0×0 选框
     fireEvent.pointerDown(surface, { button: 0, clientX: 20, clientY: 20, pointerId: 1 });
     fireEvent.pointerMove(surface, { clientX: 120, clientY: 120 });
     expect(container.querySelector(".region-outline")).toBeNull();
 
-    const image = container.querySelector("img")!;
-    Object.defineProperties(image, {
-      naturalWidth: { value: 1600 },
-      naturalHeight: { value: 900 },
-    });
-    fireEvent.load(image);
+    await act(async () => load.resolve());
 
     fireEvent.pointerDown(surface, { button: 0, clientX: 20, clientY: 20, pointerId: 2 });
     fireEvent.pointerMove(surface, { clientX: 140, clientY: 100 });
@@ -233,6 +275,6 @@ describe("区域截图和桌面贴图", () => {
     expect(container.querySelector(".region-outline")).toBeNull();
     fireEvent.pointerMove(surface, { clientX: 240, clientY: 200 });
     expect(container.querySelector(".region-outline")).toBeNull();
-    expect(calls.filter((c) => c.command === "finish_region")).toHaveLength(0);
+    expect(commands("finish_region")).toHaveLength(0);
   });
 });
