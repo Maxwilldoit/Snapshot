@@ -94,12 +94,16 @@ Adapted from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) and
 
 ### Capturing and using an image
 
-1. Choose **Capture Region** in the pet menu. Drag on the display under the pointer and release to capture. Hold `Shift` on release for one-pixel adjustments with the arrow keys. Press `Enter` to capture or `Esc` to cancel.
+1. Choose **Capture Region** in the pet menu. Drag on the display under the pointer and release to capture. Hold Space while dragging to move the selection. Hold `Shift` on release to adjust it. Drag a corner to resize or drag inside to move. The arrow keys adjust the end point. Hold `Option/Alt` to adjust the start point and add `Shift` for 10-pixel steps. Press `Enter` to capture or `Esc` to cancel.
+   While dragging or adjusting, press `P` to pin, `M` to mark up, or `T` to copy text on supported devices. Snapshot copies and saves the image first. Successful text recognition replaces the clipboard contents with text and keeps the image in History.
 2. Choose **Mark Up Last Capture** in the same menu. Use `Cmd/Ctrl+C` to copy and keep editing, `Cmd/Ctrl+S` to save, or `Cmd/Ctrl+Enter` to save and copy. Saving edits moves the original to Trash, preserves favorites and pin order, removes old indexed text and closes desktop pins of the original.
-3. Right-click a screenshot in History and choose **Pin to Desktop**. Drag to move, scroll to zoom, or hold `Option/Alt` while scrolling to change opacity. Press `L` to lock or unlock and `Esc` to close. Hide or show all pins from the pet menu. Quitting closes all pins.
+3. Right-click a screenshot in History and choose **Pin to Desktop**. Drag to move, scroll to zoom, or hold `Option/Alt` while scrolling to change opacity. Double-click or press `1` or `0` for actual pixels. Right-click to copy, extract text, mark up or close. `Esc` also closes the pin.
+   Press `L` for a translucent overlay that lets clicks reach the window underneath. Choose **Unlock Pinned Images** in the pet or tray menu to restore interaction. Showing hidden pins unlocks them. Pinning the same image again unlocks that pin. Quitting closes all pins.
 4. Choose **Copy Text from Image** to recognize a single screenshot locally. Turn on **Search text in screenshots** under **Capture & Recording** to index existing and new images one at a time. This setting defaults to off. Turning it off clears the local text index.
 
-Additional shortcuts start unassigned. Set them under Shortcuts to capture a region, edit or pin the latest screenshot, or toggle desktop pins. Files in Trash still use disk space until permanently deleted.
+In History, combine filters without reopening the menu. Press `←` or `Backspace` to go back, or click × beside the active filters to clear them. Hover or focus a single item and press `F` to toggle its favorite status or `Delete` or `Backspace` to review a deletion. For screenshots, use `Cmd/Ctrl+C` to copy or `P` to pin.
+
+Additional global shortcuts start unassigned. Set them under Shortcuts to capture a region, edit or pin the latest screenshot, or toggle desktop pins. Files in Trash still use disk space until permanently deleted.
 
 ## Platform Support
 

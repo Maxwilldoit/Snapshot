@@ -10,6 +10,7 @@ struct Frame {
     pixels: Arc<RgbaImage>,
     cursor_note: Option<String>,
     started: std::time::Instant,
+    trace: CaptureTrace,
 }
 
 impl Frame {
@@ -151,6 +152,7 @@ pub(crate) fn begin_region(app: &AppHandle, state: &AppState) -> Result<String, 
     let Some(_opening) = OPENING.try_lock() else {
         return Ok(String::new());
     };
+    let trace = CaptureTrace::start();
     let age = FRAME.lock().as_ref().map(|frame| frame.started.elapsed());
     if let Some(age) = age {
         if age < Duration::from_secs(10)
@@ -218,11 +220,13 @@ pub(crate) fn begin_region(app: &AppHandle, state: &AppState) -> Result<String, 
     let monitor =
         Monitor::from_point(x.floor() as i32, y.floor() as i32).map_err(|e| e.to_string())?;
     let cursor = state.settings.lock().include_cursor;
-    let (pixels, _, cursor_note) =
-        capture::capture_monitor_image(monitor, cursor, &CaptureTrace::start())?;
+    let (pixels, _, cursor_note) = capture::capture_monitor_image(monitor, cursor, &trace)?;
+    trace.mark("region_pixels");
     let window = picker(app)?;
     place(&window, &display, *display.position(), *display.size()).map_err(|e| e.to_string())?;
+    trace.mark("region_placed");
     let frame = Frame {
+        trace,
         id: SEQUENCE.fetch_add(1, Ordering::Relaxed),
         pixels: Arc::new(pixels),
         started: std::time::Instant::now(),
@@ -251,7 +255,10 @@ pub(crate) fn region_image(session: &str) -> Result<Vec<u8>, String> {
         .lock()
         .as_ref()
         .filter(|frame| Some(frame.id) == session.parse().ok())
-        .map(|frame| Arc::clone(&frame.pixels))
+        .map(|frame| {
+            frame.trace.mark("region_request");
+            Arc::clone(&frame.pixels)
+        })
         .ok_or("截图尚未加载完成")?;
     Ok(pixels.as_raw().clone())
 }
@@ -374,6 +381,9 @@ pub(crate) async fn show_overlay(window: WebviewWindow, id: Option<u64>) -> Resu
         .map_err(|e| e.to_string())?;
     if is_pin {
         emit_status(window.app_handle(), None);
+    } else if let Some(frame) = FRAME.lock().as_ref() {
+        frame.trace.mark("region_present");
+        frame.trace.finish("region_shown");
     }
     Ok(())
 }
@@ -538,6 +548,7 @@ mod tests {
         let pixels = vec![204, 1, 44, 255, 32, 223, 1, 255];
         *super::FRAME.lock() = Some(super::Frame {
             id: 78,
+            trace: super::CaptureTrace::start(),
             started: std::time::Instant::now(),
             pixels: std::sync::Arc::new(super::RgbaImage::from_raw(2, 1, pixels.clone()).unwrap()),
             cursor_note: None,
