@@ -17,6 +17,7 @@ import { getActiveLanguage, translate } from "./i18n";
 
 const params = new URLSearchParams(window.location.search);
 const demo = params.has("demo");
+const previewOs = params.get("os") ?? "windows";
 const parsedDemoCount = Number.parseInt(params.get("demo") ?? "", 10);
 const demoSnapshotCount =
   Number.isFinite(parsedDemoCount) && parsedDemoCount > 0 ? Math.max(1, parsedDemoCount - 3) : 186;
@@ -157,7 +158,7 @@ let settings: Settings = {
     { action: "markup", accelerator: null },
     { action: "pin", accelerator: null },
     { action: "pins", accelerator: null },
-    { action: "fullscreen", accelerator: demo ? "CommandOrControl+Shift+F" : null },
+    ...(previewOs === "linux" ? [{ action: "scrolling" as const, accelerator: null }] : []),
     { action: "record", accelerator: demo ? "CommandOrControl+Alt+R" : null },
     { action: "polish", accelerator: null },
     { action: "prompts", accelerator: demo ? "CommandOrControl+Shift+P" : null },
@@ -219,7 +220,7 @@ let promptHistory: PromptHistoryEntry[] = demo
         createdAt: minutesAgo(180),
         template: "清晰、可执行",
         original: "检查右键菜单，去掉搜索框和打开主窗口。",
-        polished: "检查右键桌宠打开的快捷菜单，移除搜索框及其筛选、粘贴润色逻辑，同时移除“打开主窗口”入口；保留快照、全屏截图、录制和润色动作，并保持键盘上下选择、回车执行与 Esc 关闭可用。",
+        polished: "检查右键桌宠打开的快捷菜单，移除搜索框及其筛选、粘贴润色逻辑，同时移除“打开主窗口”入口；保留窗口截图、区域截图、录屏和润色动作，并保持键盘上下选择、回车执行与 Esc 关闭可用。",
       },
     ]
   : [];
@@ -243,7 +244,6 @@ let savedPrompts: SavedPrompt[] = demo
     ]
   : [];
 
-const previewOs = params.get("os") ?? "windows";
 const capabilities: PlatformCapabilities = {
   // `?os=macos` / `?demo&os=macos` 可预览不同平台的界面差异
   os: previewOs,

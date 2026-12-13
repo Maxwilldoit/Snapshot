@@ -174,9 +174,23 @@ impl Default for Settings {
     }
 }
 
-/// 本平台支持的全局快捷键动作（由各平台自己声明，如滚动长截图只有 Linux 有），全部未绑定。
+// 默认配置、读取旧设置和保存时共用同一份可绑定动作。
+const SHORTCUT_ACTIONS: &[&str] = &[
+    "snapshot",
+    "region",
+    "markup",
+    "pin",
+    "pins",
+    #[cfg(target_os = "linux")]
+    "scrolling",
+    "record",
+    "polish",
+    "prompts",
+    "palette",
+];
+
 fn default_shortcut_bindings() -> Vec<ShortcutBinding> {
-    os::SHORTCUT_ACTIONS
+    SHORTCUT_ACTIONS
         .iter()
         .map(|action| ShortcutBinding {
             action: action.to_string(),
@@ -186,7 +200,7 @@ fn default_shortcut_bindings() -> Vec<ShortcutBinding> {
 }
 
 fn is_supported_action(action: &str) -> bool {
-    os::SHORTCUT_ACTIONS.contains(&action)
+    SHORTCUT_ACTIONS.contains(&action)
 }
 
 /// 偏好设置的增量补丁：None 表示未发送，可空字段用 Value 区分"没传"和"显式置空"
@@ -220,13 +234,10 @@ pub(crate) fn read_settings(path: &PathBuf) -> Settings {
         settings.templates = Settings::default().templates;
         settings.active_template_id = "builtin-default".into();
     }
-    // 只保留本平台支持的动作：旧版的「打开录制目录」、Win/mac 上残留的滚动长截图都在这里
-    // 去掉。前端直接渲染这份列表，不必再自己猜平台。
+    // 仅注册本平台仍支持的动作，保留用户已有的绑定和顺序。
     settings
         .shortcuts
         .retain(|item| is_supported_action(&item.action));
-    // 老配置里没有后来新增的动作（如 fullscreen）。其余已有绑定原样保留，
-    // 缺的追加到末尾；平台不支持的动作（如 Win/mac 的 scrolling）不补。
     for mut fallback in default_shortcut_bindings() {
         if !settings
             .shortcuts

@@ -139,15 +139,20 @@ describe("快捷菜单：截取自身主窗口", () => {
     expect(calls.some((call) => call.command === "run_action")).toBe(false);
   });
 
-  it("键盘按可见行移动，隐藏的长截图不占位置", async () => {
-    const { user } = await renderPalette((command) => {
-      if (command === "platform_capabilities") return { os: "macos", displayServer: "desktop", recording: { available: true } };
-      return undefined;
+  it("键盘从窗口截图依次移到区域截图和录屏", async () => {
+    const { calls, user } = await renderPalette((command) => {
+      if (command === "platform_capabilities") return { os: "macos", displayServer: "desktop", recording: { available: true }, region: { available: true } };
     });
-    await screen.findByRole("option", { name: /录屏/ });
-    await user.keyboard("{ArrowDown}{ArrowDown}");
+    const region = await screen.findByRole("option", { name: "区域截图" });
+    expect(screen.queryByRole("option", { name: "全屏截图" })).toBeNull();
+    screen.getByRole("option", { name: "窗口截图" }).focus();
+    await user.keyboard("{ArrowDown}");
+    expect(region.getAttribute("aria-selected")).toBe("true");
+    await user.keyboard("{ArrowDown}");
     expect(screen.getByRole("option", { name: /录屏/ }).getAttribute("aria-selected")).toBe("true");
     expect(screen.queryByRole("option", { name: /长截图/ })).toBeNull();
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(calls.find((call) => call.command === "run_action")?.payload).toEqual({ action: "region", targetId: null });
   });
 
   it("长截图可用时仍显示已启用的快捷键", async () => {
@@ -176,7 +181,7 @@ describe("快捷菜单：截取自身主窗口", () => {
       expect(calls.filter((call) => call.command === "stop_recording")).toHaveLength(1);
     } else {
       expect(screen.queryByRole("option", { name: /停止录制/ })).toBeNull();
-      await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+      await user.keyboard("{ArrowDown}{ArrowDown}");
       expect(screen.getByRole("option", { name: "Prompt 库" }).getAttribute("aria-selected")).toBe("true");
     }
   });
@@ -217,16 +222,16 @@ describe("快捷菜单：截取自身主窗口", () => {
 });
 
 describe("快捷菜单：macOS 屏幕录制授权", () => {
-  it.each(["region", "fullscreen"])("%s 缺少权限时沿用原面板，授权后继续原操作", async (action) => {
+  it("区域截图缺少权限时沿用原面板，授权后继续框选", async () => {
     const { calls, user } = await renderPalette((command) => {
       if (command === "authorize_screen_capture") return true;
     });
     await screen.findByRole("option", { name: "窗口截图" });
-    await act(async () => { await emit("palette-opened", action); });
+    await act(async () => { await emit("palette-opened", "region"); });
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(calls.some((call) => call.command === "authorize_screen_capture")).toBe(false);
     await user.click(screen.getByRole("button", { name: "打开系统设置" }));
-    expect(calls.find((call) => call.command === "run_action")?.payload).toEqual({ action, targetId: null });
+    expect(calls.find((call) => call.command === "run_action")?.payload).toEqual({ action: "region", targetId: null });
     expect(calls.some((call) => call.command === "list_capturable_windows")).toBe(false);
   });
 
@@ -549,17 +554,23 @@ describe("快捷菜单：窗口大小", () => {
     let resolveSettings!: (value: unknown) => void;
     const { calls } = await renderPalette((command) => {
       if (command === "platform_capabilities") {
-        return { os: "linux", displayServer: "X11", recording: { available: true }, scrolling: { available: true } };
+        return { os: "linux", displayServer: "X11", recording: { available: true }, region: { available: true }, scrolling: { available: true } };
       }
       if (command === "load_settings") {
         return new Promise((resolve) => { resolveSettings = resolve; });
       }
       return undefined;
     });
-    await waitFor(() => expect(calls.some((call) => call.command === "resize_quick_menu" && (call.payload as { height: number }).height === 232 + 24)).toBe(true));
-    expect(screen.getAllByRole("option")).toHaveLength(7);
+    await screen.findByRole("option", { name: "长截图" });
+    const rows = screen.getAllByRole("option");
+    expect(rows.length).toBeGreaterThan(5);
+    expect(rows.at(-1)?.textContent).toBe("润色 Prompt");
+    const expectedHeight = rows.length * 32 + 8 + 24;
+    const sizes = () => calls.filter((call) => call.command === "resize_quick_menu");
+    await waitFor(() => expect(sizes().at(-1)?.payload).toMatchObject({ height: expectedHeight }));
     await act(async () => resolveSettings({ shortcuts: [{ action: "markup", accelerator: null }] }));
-    expect(screen.getAllByRole("option")).toHaveLength(7);
+    expect(screen.getAllByRole("option")).toHaveLength(rows.length);
+    expect(sizes().at(-1)?.payload).toMatchObject({ height: expectedHeight });
   });
 
   it("only shows unlock while at least one pin is click-through", async () => {
@@ -589,6 +600,7 @@ describe("快捷菜单：窗口大小", () => {
       return undefined;
     });
     await screen.findByRole("option", { name: "隐藏全部贴图" });
+    const rowsWithPin = screen.getAllByRole("option").length;
     pinned = false;
     await act(async () => {
       await emit("overlays-changed", { pinned: false, visible: false });
@@ -598,9 +610,9 @@ describe("快捷菜单：窗口大小", () => {
       await emit("palette-opened");
     });
     expect(screen.queryByRole("option", { name: /贴图/ })).toBeNull();
-    expect(screen.getAllByRole("option")).toHaveLength(7);
+    expect(screen.getAllByRole("option")).toHaveLength(rowsWithPin - 1);
     const openResizes = calls.filter((c) => c.command === "resize_quick_menu").slice(beforeOpen);
-    expect(openResizes).toEqual([{ command: "resize_quick_menu", payload: { width: 220 + 24, height: 7 * 32 + 8 + 24 } }]);
+    expect(openResizes).toEqual([{ command: "resize_quick_menu", payload: { width: 220 + 24, height: (rowsWithPin - 1) * 32 + 8 + 24 } }]);
   });
 
   it("面板始终保持纯白底色，不受深色主题覆盖", async () => {
@@ -773,7 +785,7 @@ describe("快捷菜单：窗口列表秒开", () => {
     });
     await screen.findByRole("listbox", { name: "选择要截取的窗口" });
     expect(screen.queryByRole("button", { name: "返回" })).toBeNull();
-    expect(screen.queryByRole("option", { name: "全屏截图" })).toBeNull();
+    expect(screen.getAllByRole("option")).toHaveLength(windowList.length);
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(calls.some((call) => call.command === "hide_quick_menu")).toBe(true));
