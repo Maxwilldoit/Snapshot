@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, ListFilter } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight, ListFilter, X } from "lucide-react";
 import { Menu, MenuItem, MenuSeparator, useMenuAnchor } from "./Menu";
 import { errorText, useApp } from "../app/context";
 import { historyStorage, clearThumbnails } from "../lib/backend";
 import { useI18n } from "../lib/i18n";
+import { clearRecordingCovers } from "../lib/recordingCover";
 import { formatBytes } from "../lib/format";
 import type { MediaItem } from "../lib/mediaTimeline";
 
@@ -44,6 +45,7 @@ function Storage({ items, back }: { items: MediaItem[]; back: () => void }) {
     setBusy(true);
     try {
       await clearThumbnails();
+      clearRecordingCovers();
       setUsage(await historyStorage());
     } catch (error) {
       notify(errorText(error), "error");
@@ -95,34 +97,56 @@ export function HistoryFilters({
     const names = new Set(items.map((item) => item.appName).filter(Boolean));
     return [...names].sort(new Intl.Collator(undefined, { numeric: true }).compare);
   }, [items, showSources]);
-  const changed = value.kind !== "all" || value.favorites || value.pinned || !!value.source || value.largest;
+  const [parent, setParent] = useState<"storage" | "sources" | null>(null);
+  const openSubmenu = (name: "storage" | "sources") => {
+    setParent(name);
+    setView(name);
+  };
+  const back = useCallback(() => setView("filter"), []);
+  const summary = [
+    value.source, value.kind !== "all" && t(value.kind === "snapshot" ? "仅截图" : "仅录屏"),
+    value.favorites && t("仅收藏"), value.pinned && t("仅置顶"), value.largest && t("大文件优先"),
+  ].filter(Boolean).join(" · ");
   const choose = (patch: Partial<HistoryFilter>) => {
     onChange({ ...value, ...patch });
-    menu.anchor?.focus();
-    menu.close();
+    if (showSources) back();
   };
+  const clear = () => {
+    menu.close();
+    trigger.current?.focus();
+    onChange(defaultFilter);
+  };
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
     <>
+      {summary && (
+        <button type="button" className="history-filter-summary" title={summary} aria-label={t("清除筛选")} onClick={clear}>
+          <span>{summary}</span><X size={12} aria-hidden="true" />
+        </button>
+      )}
       <button
         type="button"
         className="tb-btn"
+        ref={trigger}
+        aria-description={summary || undefined}
         aria-label={t("筛选与排序")}
         title={t("筛选与排序")}
         aria-expanded={menu.open}
         aria-haspopup="menu"
-        style={changed ? { color: "var(--accent)" } : undefined}
+        style={summary ? { color: "var(--accent)" } : undefined}
         onClick={(e) => {
-          setView("filter");
+          setParent(null);
+          back();
           menu.toggle(e.currentTarget);
         }}
       >
         <ListFilter aria-hidden="true" />
       </button>
       {menu.open && (
-        <Menu key={view} anchor={menu.anchor} onClose={menu.close} label={t("筛选与排序")}>
+        <Menu key={view} anchor={menu.anchor} onClose={menu.close} onBack={view === "filter" ? undefined : back} label={t("筛选与排序")}>
           {showSources ? (
             <>
-              <MenuItem onSelect={() => setView("filter")}>{t("返回筛选")}</MenuItem>
+              <MenuItem onSelect={back}>{t("返回筛选")}</MenuItem>
               <MenuSeparator />
               <MenuItem checked={!value.source} onSelect={() => choose({ source: null })}>
                 {t("全部来源")}
@@ -134,7 +158,7 @@ export function HistoryFilters({
               ))}
             </>
           ) : view === "storage" ? (
-            <Storage items={items} back={() => setView("filter")} />
+            <Storage items={items} back={back} />
           ) : (
             <>
               <MenuItem checked={value.kind === "all"} onSelect={() => choose({ kind: "all" })}>
@@ -155,7 +179,9 @@ export function HistoryFilters({
               </MenuItem>
               <MenuItem
                 trailing={<ChevronRight size={13} aria-hidden="true" />}
-                onSelect={() => setView("sources")}
+                submenu
+                returnFocus={parent === "sources"}
+                onSelect={() => openSubmenu("sources")}
               >
                 {value.source ? t("来源应用 · {app}", { app: value.source }) : t("来源应用")}
               </MenuItem>
@@ -165,11 +191,13 @@ export function HistoryFilters({
               </MenuItem>
               <MenuItem
                 trailing={<ChevronRight size={13} aria-hidden="true" />}
-                onSelect={() => setView("storage")}
+                submenu
+                returnFocus={parent === "storage"}
+                onSelect={() => openSubmenu("storage")}
               >
                 {t("空间占用")}
               </MenuItem>
-              {changed && <MenuItem onSelect={() => choose(defaultFilter)}>{t("清除筛选")}</MenuItem>}
+              {summary && <MenuItem onSelect={clear}>{t("清除筛选")}</MenuItem>}
             </>
           )}
         </Menu>

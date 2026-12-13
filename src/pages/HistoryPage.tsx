@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CheckCheck, FolderOpen, Trash2, X } from "lucide-react";
 import {
   annotateSnapshot,
@@ -317,32 +317,35 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     known.current = new Set(items.map((item) => item.id));
   }, [items]);
   const textMatches = useImageText(query, active && !!settings.indexText);
-  const filtered = useMemo(() => {
-    const all = items ?? [];
-    const ocrMatch = textMatches
-      ? (itemId: string) => (token: string) => textMatches.get(token)?.has(itemId) ?? false
-      : null;
-    const matching = all.filter((item) => (filter.kind === "all" || item.kind === filter.kind)
-      && (!filter.favorites || item.favorite)
-      && (!filter.pinned || item.pinned)
-      && (!filter.source || item.appName === filter.source)
-      && (!query.trim() || matchesSearchEntry(
+  const { filtered, groups, visibleIds } = useMemo(() => {
+    void language;
+    const pinned: MediaItem[] = [];
+    const regular: MediaItem[] = [];
+    const visibleIds: string[] = [];
+    const search = query.trim();
+    for (const item of items ?? []) {
+      if ((filter.kind !== "all" && item.kind !== filter.kind)
+        || (filter.favorites && !item.favorite) || (filter.pinned && !item.pinned)
+        || (filter.source && item.appName !== filter.source)) continue;
+      if (search && !matchesSearchEntry(
         item.createdAt,
         [item.appName, item.fileName, appIdSearchName(item.appId)],
-        query,
+        search,
         undefined,
-        ocrMatch ? ocrMatch(item.id) : undefined,
-      )));
-    if (filter.largest) return matching.sort((a,b) => b.sizeBytes - a.sizeBytes);
-    return [...matching.filter((item) => item.pinned), ...matching.filter((item) => !item.pinned)];
-  }, [items, query, filter, textMatches]);
-  const groups = useMemo(() => {
-    void language;
-    if (filter.largest) return filtered.length ? [{ key: "largest", label: t("大文件优先"), items: filtered }] : [];
-    const pinned = filtered.filter((item) => item.pinned);
-    const days = groupByDay(pinned.length ? filtered.filter((item) => !item.pinned) : filtered, (item) => item.createdAt);
-    return pinned.length ? [{key:"pinned",label:t("已置顶"),items:pinned},...days] : days;
-  }, [filtered, language, filter.largest, t]);
+        textMatches ? (token) => textMatches.get(token)?.has(item.id) ?? false : undefined,
+      )) continue;
+      if (item.managed !== false) visibleIds.push(item.id);
+      (item.pinned && !filter.largest ? pinned : regular).push(item);
+    }
+    if (filter.largest) {
+      regular.sort((a, b) => b.sizeBytes - a.sizeBytes);
+      const groups = regular.length ? [{ key: "largest", label: t("大文件优先"), items: regular }] : [];
+      return { filtered: regular, groups, visibleIds };
+    }
+    const groups = groupByDay(regular, (item) => item.createdAt);
+    if (pinned.length) groups.unshift({ key: "pinned", label: t("已置顶"), items: pinned });
+    return { filtered: pinned.length ? pinned.concat(regular) : regular, groups, visibleIds };
+  }, [items, query, filter, textMatches, language, t]);
 
   const hasGroups = items !== null && groups.length > 0;
   useEffect(() => {
@@ -653,12 +656,47 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
         () => setMediaFlags(item.kind, item.id, next.favorite, next.pinned),
         (records) => records.map((record) => record.id === item.id ? { ...record, ...next } : record),
       );
+      setHoverAnchor((current) => current?.item.id === item.id
+        ? { ...current, item: { ...current.item, ...next } } : current);
     } catch (error) { notify(errorText(error), "error"); }
   }
 
   function deleteItem(item: MediaItem) {
     setDeleteIds(selecting && selected.has(item.id) ? [...selected] : [item.id]);
   }
+
+  function pinItem(item: MediaItem) {
+    void pinSnapshot(item.id).catch((error) => notify(errorText(error), "error"));
+  }
+
+  const tileShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!active || selecting || previewId || confirming || contextMenu || event.defaultPrevented
+      || event.repeat || event.isComposing || event.altKey || event.shiftKey) return;
+    const key = event.key.toLowerCase();
+    const copy = event.ctrlKey || event.metaKey;
+    if (copy ? key !== "c" : !["f", "p", "delete", "backspace"].includes(key)) return;
+    const focused = document.activeElement;
+    const tile = focused?.closest<HTMLElement>(".tile-main[data-thumb-id]");
+    if ((!tile && focused !== document.body && !focused?.matches(".history-page .tb-btn, .history-filter-summary")) || document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')
+      || (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable]"))
+      || !window.getSelection()?.isCollapsed) return;
+    const hover = hoveredTargetRef.current;
+    const id = tile?.dataset.thumbId ?? (hover?.node.isConnected ? hover.id : null);
+    if (!id) return;
+    const item = filtered.find((record) => record.id === id);
+    if (!item || item.managed === false || ((copy || key === "p") && item.kind !== "snapshot")) return;
+    event.preventDefault();
+    if (copy) copyItem(item);
+    else if (key === "p") pinItem(item);
+    else if (key === "f") void flagItem(item, "favorite");
+    else deleteItem(item);
+  });
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (event: KeyboardEvent) => tileShortcut(event);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active]);
 
   const selectedBytes = useMemo(
     () => (items ?? []).filter((item) => selected.has(item.id)).reduce((sum, item) => sum + item.sizeBytes, 0),
@@ -667,7 +705,6 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
 
   const total = items?.length ?? 0;
   const selectableTotal = useMemo(() => (items ?? []).filter((item) => item.managed !== false).length, [items]);
-  const visibleIds = useMemo(() => filtered.filter((item) => item.managed !== false).map((item) => item.id), [filtered]);
   const previewRecords = filtered.length ? filtered : (items ?? []);
   const allDeleting = selectableTotal > 0 && deleteIds?.length === selectableTotal;
   const allVisibleSelected = visibleIds.length > 0 && selected.size >= visibleIds.length && visibleIds.every((id) => selected.has(id));
@@ -698,6 +735,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
         >
           <MediaTile
             item={item}
+            recordingDir={settings.recordingDir || settings.saveDir}
             boxWidth={box.width}
             boxHeight={box.height}
             selecting={selecting && item.managed !== false}
@@ -724,6 +762,8 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
       handleHoverMove,
       handleHoverEnd,
       reportMeta,
+      settings.recordingDir,
+      settings.saveDir,
     ],
   );
 
@@ -753,7 +793,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
       return (
         <p className="empty-line mw-empty-line">
           {query.trim() ? t("没有含「{query}」的历史记录。", { query: query.trim() }) : t("没有符合筛选条件的记录。")}
-          <button type="button" className="link" onClick={() => { setFilter(defaultFilter); updateQuery(""); }}>{t("清除筛选")}</button>
+          {query.trim() && <button type="button" className="link" onClick={() => { setFilter(defaultFilter); updateQuery(""); }}>{t("清除筛选")}</button>}
         </p>
       );
     }
@@ -894,7 +934,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
           {contextMenu.item.kind === "snapshot" && caps?.textRecognition?.available && (
             <MenuItem onSelect={() => menuAction(copyRecognized)}>{t("提取并复制文字")}</MenuItem>
           )}
-          {contextMenu.item.kind === "snapshot" && <MenuItem onSelect={() => menuAction((item) => void pinSnapshot(item.id).catch((e) => notify(errorText(e), "error")))}>{t("贴到桌面")}</MenuItem>}
+          {contextMenu.item.kind === "snapshot" && <MenuItem onSelect={() => menuAction(pinItem)}>{t("贴到桌面")}</MenuItem>}
           {contextMenu.item.managed !== false && <>
             <MenuSeparator />
             <MenuItem onSelect={() => menuAction((item) => void flagItem(item, "favorite"))}>{contextMenu.item.favorite ? t("取消收藏") : t("收藏")}</MenuItem>

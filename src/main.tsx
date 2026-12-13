@@ -7,10 +7,7 @@ import { viewTransition, watchSystemMotion } from "./lib/motion";
 import { installWheelPace } from "./lib/wheelScroll";
 import { applyDocumentLanguage, I18nProvider, resolveLanguage } from "./lib/i18n";
 import "./styles/variables.css";
-import "./styles.css";
-import "./styles/app.css";
-import "./styles/main-window.css";
-import "./styles/library.css";
+import "./styles/base.css";
 
 // Only load the window selected by the native label. A pin needs no gallery, pet or editor.
 const App = lazy(() => import("./App").then((module) => ({ default: module.App })));

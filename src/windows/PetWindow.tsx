@@ -1,3 +1,4 @@
+import "../styles/pet.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { availableMonitors, currentMonitor, getCurrentWindow, LogicalSize, PhysicalPosition, type Window } from "@tauri-apps/api/window";
 import { AppWindow, PawPrint } from "lucide-react";

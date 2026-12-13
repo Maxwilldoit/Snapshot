@@ -1,3 +1,5 @@
+import "../styles.css";
+import "../styles/quick-menu.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {

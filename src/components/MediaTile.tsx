@@ -1,15 +1,49 @@
-import { memo, useState } from "react";
-import { recordingUrl, thumbUrl } from "../lib/media";
+import { memo, useEffect, useRef, useState } from "react";
+import { Film, Star } from "lucide-react";
+import { requestRecordingCover } from "../lib/recordingCover";
+import { thumbUrl } from "../lib/media";
 import { formatDuration } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import type { MediaItem, RecordingMeta } from "../lib/mediaTimeline";
 
-/**
- * 历史拼图中的一格：按给定 boxWidth × boxHeight 完整铺满同行等高格位。
- * 缩略图表面保持纯粹无遮挡（仅录屏保留右下角时长），来源应用小图标与规格统一在悬停预览窗展示。
- */
+function RecordingCover({ cacheKey, id, onMeta }: {
+  cacheKey: string;
+  id: string;
+  onMeta?: (id: string, meta: RecordingMeta) => void;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [src, setSrc] = useState<string>();
+  useEffect(() => {
+    let url: string | undefined;
+    let cancel: (() => void) | undefined;
+    const load = () => {
+      cancel = requestRecordingCover(cacheKey, id, (cover) => {
+        if (!cover) return;
+        const { blob, ...meta } = cover;
+        url = URL.createObjectURL(blob);
+        setSrc(url);
+        onMeta?.(id, meta);
+      });
+    };
+    const observer = typeof IntersectionObserver !== "undefined" && new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer && observer.disconnect();
+      load();
+    }, { rootMargin: "240px" });
+    if (observer) observer.observe(ref.current!);
+    else load();
+    return () => {
+      if (observer) observer.disconnect();
+      cancel?.();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [cacheKey, id, onMeta]);
+  return src ? <img src={src} alt="" draggable={false} /> : <span className="tile-video-placeholder" ref={ref}><Film size={18} aria-hidden="true" /></span>;
+}
+
 export const MediaTile = memo(function MediaTile({
   item,
+  recordingDir,
   boxWidth,
   boxHeight,
   selecting = false,
@@ -22,6 +56,7 @@ export const MediaTile = memo(function MediaTile({
   onMeta,
 }: {
   item: MediaItem;
+  recordingDir?: string;
   boxWidth?: number;
   boxHeight?: number;
   selecting?: boolean;
@@ -36,6 +71,7 @@ export const MediaTile = memo(function MediaTile({
   const { t } = useI18n();
   const [failed, setFailed] = useState(false);
   const isRecording = item.kind === "recording";
+  const coverKey = isRecording ? JSON.stringify([recordingDir, item.id, item.fileName, item.sizeBytes, item.createdAt]) : "";
   const rawRatio = item.width > 0 && item.height > 0 ? item.width / item.height : 16 / 9;
   const narrow = rawRatio < 0.34 || (typeof boxWidth === "number" && boxWidth < 52);
   const label = item.appName;
@@ -60,7 +96,7 @@ export const MediaTile = memo(function MediaTile({
         className="tile-main"
         data-thumb-id={item.id}
         aria-label={selectable ? t("选择：{label}", { label }) : t(isRecording ? "播放：{label}" : "标注：{label}", { label })}
-        aria-keyshortcuts="Shift+F10"
+        aria-keyshortcuts={selecting || item.managed === false ? "Shift+F10" : isRecording ? "Shift+F10 F Delete Backspace" : "Shift+F10 F P Delete Backspace Control+C Meta+C"}
         aria-pressed={selectable ? selected : undefined}
         onClick={(event) => onOpen(item, event)}
         onPointerEnter={(event) => {
@@ -88,30 +124,13 @@ export const MediaTile = memo(function MediaTile({
       >
         <span className="tile-preview">
           {isRecording ? (
-            <video
-              src={`${recordingUrl(item.id)}#t=0.1`}
-              preload="metadata"
-              muted
-              playsInline
-              tabIndex={-1}
-              draggable={false}
-              onError={() => setFailed(true)}
-              onLoadedMetadata={(event) => {
-                const video = event.currentTarget;
-                if (video.videoWidth > 0 && video.videoHeight > 0) {
-                  onMeta?.(item.id, {
-                    width: video.videoWidth,
-                    height: video.videoHeight,
-                    durationMs: Number.isFinite(video.duration) ? Math.round(video.duration * 1000) : item.durationMs ?? 0,
-                  });
-                }
-              }}
-            />
+            <RecordingCover key={coverKey} cacheKey={coverKey} id={item.id} onMeta={onMeta} />
           ) : (
             !failed && (
               <img src={thumbUrl(item.id)} alt="" decoding="sync" draggable={false} onError={() => setFailed(true)} />
             )
           )}
+          {item.favorite && <span className="tile-favorite" role="img" aria-label={t("已收藏")}><Star size={12} fill="currentColor" /></span>}
           {isRecording && item.durationMs != null && (
             <span className="tile-duration mono">{formatDuration(item.durationMs)}</span>
           )}
