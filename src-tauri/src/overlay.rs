@@ -98,7 +98,8 @@ fn place(
     {
         let _ = display;
         os::set_window_bounds(window, position.x, position.y, size.width, size.height)
-            .map_err(std::io::Error::other)
+            .map_err(std::io::Error::other)?;
+        Ok(())
     }
     #[cfg(target_os = "linux")]
     {
