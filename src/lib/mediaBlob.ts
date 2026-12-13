@@ -21,7 +21,7 @@ function isWebmMedia(src: string, blob: Blob): boolean {
   return /^video\/webm\b/i.test(blob.type) || /(?:^|[./]|%2f)[^/?#]+\.webm(?:$|[?#])/i.test(src);
 }
 
-function readBlobAsDataUrl(blob: Blob): Promise<string> {
+export function readBlobAsDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);

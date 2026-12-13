@@ -71,7 +71,9 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent,
 };
-use xcap::{Monitor, Window};
+use xcap::Monitor;
+#[cfg(not(target_os = "macos"))]
+use xcap::Window;
 
 struct AppState {
     settings_path: PathBuf,
@@ -669,6 +671,7 @@ pub fn run() {
             pet::set_pet_frame_shift,
             #[cfg(target_os = "macos")]
             pet::set_pet_bounds,
+            #[cfg(target_os = "windows")]
             pet::set_pet_hitbox,
             pet::pet_animation_duration,
             pet::add_pet_assets,

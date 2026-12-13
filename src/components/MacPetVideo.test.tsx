@@ -3,6 +3,7 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MacPetVideo } from "./MacPetVideo";
 import { petVideoPixels } from "../lib/petVideoAlpha";
+import petStyles from "../styles/pet.css?raw";
 
 let contexts: Array<{
   canvas: HTMLCanvasElement;
@@ -51,8 +52,121 @@ function decoded(video: HTMLVideoElement, readyState = 2) {
   }
 }
 
+function mockMediaSource() {
+  const sources: Source[] = [];
+  class Source {
+    constructor() { sources.push(this); }
+    static isTypeSupported = (type: string) => type === "video/webm";
+    readyState = "open";
+    onsourceopen: (() => void) | null = null;
+    buffer = { appendBuffer: vi.fn(), onupdateend: null as (() => void) | null };
+    addSourceBuffer = vi.fn(() => this.buffer);
+    endOfStream = vi.fn();
+  }
+  vi.stubGlobal("MediaSource", Source);
+  vi.mocked(fetch).mockImplementation(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(5) } as Response));
+  return sources;
+}
+
 describe("MacPetVideo", () => {
-  it("uses origin-clean data URLs in packaged apps and releases videos on StrictMode cleanup", async () => {
+  it("composites both first frames and keeps them visible until both decoders resume", async () => {
+    mockMediaSource();
+    const create = document.createElement.bind(document);
+    const frames: Array<() => void> = [];
+    const cancel = vi.fn();
+    vi.spyOn(document, "createElement").mockImplementation((tag, options) => {
+      const element = create(tag, options);
+      if (element instanceof HTMLVideoElement) {
+        element.requestVideoFrameCallback = (callback) => frames.push(() => callback(0, {} as VideoFrameCallbackMetadata));
+        element.cancelVideoFrameCallback = cancel;
+      }
+      return element;
+    });
+    render(<style>{petStyles}</style>);
+    const ready = vi.fn();
+    const preview = (playing: boolean) => <div className="pet-frames">
+      <MacPetVideo {...props} playing={playing} onReady={ready} alt="Whale" />
+    </div>;
+    const { container, rerender, unmount } = render(preview(false));
+    await flush();
+    const [colour, alpha] = [...container.querySelectorAll("video")];
+    for (const video of [colour, alpha]) {
+      expect(getComputedStyle(video).display).toBe("none");
+      decoded(video);
+      fireEvent.loadedData(video);
+    }
+    frames[1]();
+    expect(ready).not.toHaveBeenCalled();
+    act(() => frames[0]());
+    expect(ready).toHaveBeenCalledExactlyOnceWith(colour);
+    expect(colour.getAttribute("aria-label")).toBe("Whale");
+    const visible = contexts.find((context) => context.canvas === container.querySelector("canvas"))!;
+    visible.putImageData.mockClear();
+    rerender(preview(true));
+    for (const video of [colour, alpha]) expect(getComputedStyle(video).display).not.toBe("none");
+    fireEvent.play(colour);
+    frames[2]();
+    expect(visible.putImageData).not.toHaveBeenCalled();
+    frames[3]();
+    expect(visible.putImageData).toHaveBeenCalledOnce();
+    unmount();
+    expect(cancel).toHaveBeenCalledWith(5);
+  });
+
+  it("shares bytes across rapid action switches and detaches each decoder independently", async () => {
+    const sources = mockMediaSource();
+    const ready = vi.fn();
+    const first = render(<StrictMode><MacPetVideo {...props} onReady={ready} /></StrictMode>);
+    await flush();
+    const [colour, alpha] = [...first.container.querySelectorAll("video")];
+    expect([colour.srcObject, alpha.srcObject]).toEqual(sources);
+    for (const source of sources) {
+      source.onsourceopen!();
+      expect(source.buffer.appendBuffer).toHaveBeenCalledOnce();
+      source.buffer.onupdateend!();
+      expect(source.endOfStream).toHaveBeenCalledOnce();
+    }
+    decoded(colour);
+    fireEvent.loadedData(colour);
+    fireEvent.loadedData(alpha);
+    expect(ready).not.toHaveBeenCalled();
+    decoded(alpha);
+    fireEvent.resize(alpha);
+    expect(ready).toHaveBeenCalledExactlyOnceWith(colour);
+    first.unmount();
+    expect([colour.srcObject, alpha.srcObject]).toEqual([null, null]);
+
+    const second = render(<MacPetVideo {...props} />);
+    await flush();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    sources[2].onsourceopen!();
+    expect(sources[2].buffer.appendBuffer.mock.calls[0][0]).toBe(sources[0].buffer.appendBuffer.mock.calls[0][0]);
+    second.container.remove();
+    sources[3].onsourceopen!();
+    expect(sources[3].addSourceBuffer).not.toHaveBeenCalled();
+    second.unmount();
+    expect(sources[2].buffer.onupdateend).toBeNull();
+    expect(sources[3].onsourceopen).toBeNull();
+  });
+
+  it("retries an unsupported MediaSource clip from the same bytes only once", async () => {
+    const sources = mockMediaSource();
+    const failed = vi.fn();
+    const { container } = render(<MacPetVideo {...props} onError={failed} />);
+    await flush();
+    const colour = container.querySelector("video")!;
+    sources[0].onsourceopen!();
+    fireEvent.error(colour);
+    await waitFor(() => expect(colour.src).toMatch(/^data:video\/webm;base64,/));
+    expect(sources[0].buffer.onupdateend).toBeNull();
+    expect(colour.srcObject).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(failed).not.toHaveBeenCalled();
+    fireEvent.error(colour);
+    expect(failed).toHaveBeenCalledOnce();
+  });
+
+  it("uses origin-clean data URLs without MediaSource and releases videos on StrictMode cleanup", async () => {
     const ready = vi.fn();
     const { container, unmount } = render(<StrictMode><MacPetVideo {...props} onReady={ready} /></StrictMode>);
     await flush();
@@ -241,7 +355,7 @@ describe("MacPetVideo", () => {
     expect(visible.putImageData).toHaveBeenCalledTimes(1);
   });
 
-  it("composites directly on GPU via WebGL without 2D getImageData readbacks and releases context on unmount", async () => {
+  it("shares one GPU context across animations and keeps each layer's bitmap until the next frame", async () => {
     const loseContext = vi.fn();
     const texImage2D = vi.fn();
     const drawArrays = vi.fn();
@@ -300,13 +414,21 @@ describe("MacPetVideo", () => {
       getExtension = (name: string) => (name === "WEBGL_lose_context" ? { loseContext } : null);
     }
     vi.stubGlobal("WebGLRenderingContext", FakeWebGLRenderingContext);
+    const firstContext = new FakeWebGLRenderingContext();
+    const open = vi.fn(() => new FakeWebGLRenderingContext()).mockReturnValueOnce(firstContext);
+    const publish = vi.fn();
+    vi.stubGlobal("OffscreenCanvas", class {
+      getContext = open;
+      transferToImageBitmap = () => ({});
+    });
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement, kind: string) {
-      if (kind === "webgl") return new FakeWebGLRenderingContext() as unknown as CanvasRenderingContext2D;
+      if (kind === "bitmaprenderer") return { transferFromImageBitmap: publish } as unknown as ImageBitmapRenderingContext;
       return null;
     });
 
     const ready = vi.fn();
     const { container, unmount } = render(<MacPetVideo {...props} onReady={ready} />);
+    const next = render(<MacPetVideo {...props} hidden />);
     await flush();
     const [colour, alpha] = [...container.querySelectorAll("video")];
     decoded(colour);
@@ -317,9 +439,25 @@ describe("MacPetVideo", () => {
     expect(ready).toHaveBeenCalledExactlyOnceWith(colour);
     expect(texImage2D).toHaveBeenCalledTimes(2);
     expect(drawArrays).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledOnce();
     expect(contexts).toHaveLength(0);
 
     unmount();
+    expect(loseContext).not.toHaveBeenCalled();
+    firstContext.isContextLost = () => true;
+    const [nextColour, nextAlpha] = [...next.container.querySelectorAll("video")];
+    decoded(nextColour);
+    decoded(nextAlpha);
+    fireEvent.loadedData(nextColour);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(publish).toHaveBeenCalledTimes(2);
+    next.rerender(<MacPetVideo {...props} key="new-action" />);
+    await flush();
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(loseContext).not.toHaveBeenCalled();
+    next.unmount();
+    await flush();
     expect(loseContext).toHaveBeenCalledTimes(1);
   });
 });

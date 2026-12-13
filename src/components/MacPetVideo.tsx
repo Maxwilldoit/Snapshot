@@ -1,58 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { attachMacPetVideo } from "../lib/macPetVideoSource";
 import { applyPetAlpha, registerPetAlpha } from "../lib/petVideoAlpha";
 import type { PetMediaProps } from "./PetMedia";
 
 const interrupted = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
-
-const DATA_URL_CACHE_LIMIT = 48;
-let cachedFetch: typeof fetch | null = null;
-const dataUrlCache = new Map<string, Promise<string>>();
-
-export function preloadMacPetVideoData(src: string, alphaSrc: string) {
-  void loadVideoDataUrl(src).catch(() => {});
-  void loadVideoDataUrl(alphaSrc).catch(() => {});
-}
-
-/**
- * 复用已解码为 data: 的视频字节：拖拽左右转向与连续碰撞切换会频繁重建 <MacPetVideo>，
- * 共享同一份进行中或已完成的请求可避免对 WKURLSchemeTask 反复发起/取消并发请求。
- */
-function loadVideoDataUrl(url: string): Promise<string> {
-  if (cachedFetch !== fetch) {
-    cachedFetch = fetch;
-    dataUrlCache.clear();
-  }
-  const existing = dataUrlCache.get(url);
-  if (existing) {
-    dataUrlCache.delete(url);
-    dataUrlCache.set(url, existing);
-    return existing;
-  }
-  const pending = fetch(url)
-    .then((response) => {
-      if (!response.ok) throw new Error(`Pet video: ${response.status}`);
-      return response.blob();
-    })
-    .then(
-      (blob) =>
-        new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result as string);
-          reader.onerror = () => reject(reader.error ?? new Error("Pet video read failed"));
-          reader.readAsDataURL(blob);
-        }),
-    )
-    .catch((error) => {
-      if (dataUrlCache.get(url) === pending) dataUrlCache.delete(url);
-      throw error;
-    });
-  if (dataUrlCache.size >= DATA_URL_CACHE_LIMIT) {
-    const oldest = dataUrlCache.keys().next().value;
-    if (oldest !== undefined) dataUrlCache.delete(oldest);
-  }
-  dataUrlCache.set(url, pending);
-  return pending;
-}
 
 type PetVideoCompositor = {
   draw: (colour: HTMLVideoElement, alpha: HTMLVideoElement, width: number, height: number) => void;
@@ -104,19 +55,14 @@ function createTexture(gl: WebGLRenderingContext, unit: number): WebGLTexture | 
   return texture;
 }
 
-/**
- * Composite colour + grayscale alpha directly on the GPU via WebGL so playing
- * 30–60fps WebM companions during high-rate dragging/throwing never stalls the
- * main thread on dual getImageData readbacks or megabyte pixel loops.
- */
-function createWebGLCompositor(canvas: HTMLCanvasElement): PetVideoCompositor | null {
-  if (typeof WebGLRenderingContext === "undefined") return null;
-  let raw: RenderingContext | null = null;
+function createWebGLCompositor() {
+  if (typeof OffscreenCanvas === "undefined" || typeof WebGLRenderingContext === "undefined") return null;
+  const canvas = new OffscreenCanvas(1, 1);
+  let raw: WebGLRenderingContext | null;
   try {
     raw = canvas.getContext("webgl", {
       alpha: true,
       premultipliedAlpha: true,
-      preserveDrawingBuffer: true,
       antialias: false,
       depth: false,
       stencil: false,
@@ -170,8 +116,8 @@ function createWebGLCompositor(canvas: HTMLCanvasElement): PetVideoCompositor | 
   gl.uniform1i(gl.getUniformLocation(program, "u_mask"), 1);
 
   return {
-    draw(colour, alpha, width, height) {
-      if (gl.isContextLost()) return;
+    lost: () => gl.isContextLost(),
+    draw(colour: HTMLVideoElement, alpha: HTMLVideoElement, width: number, height: number) {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, colourTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, colour);
@@ -184,6 +130,7 @@ function createWebGLCompositor(canvas: HTMLCanvasElement): PetVideoCompositor | 
       }
       gl.viewport(0, 0, width, height);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      return canvas.transferToImageBitmap();
     },
     dispose() {
       if (!gl.isContextLost()) {
@@ -193,6 +140,40 @@ function createWebGLCompositor(canvas: HTMLCanvasElement): PetVideoCompositor | 
         gl.deleteProgram(program);
         gl.getExtension("WEBGL_lose_context")?.loseContext();
       }
+    },
+  };
+}
+
+// One GPU context per WebView. WebKit evicts older contexts during rapid action
+// switches, including preloaded hits. Each layer keeps its last complete bitmap.
+let gpu: ReturnType<typeof createWebGLCompositor> = null;
+let layers = 0;
+
+function createCompositor(canvas: HTMLCanvasElement): PetVideoCompositor | null {
+  gpu ??= createWebGLCompositor();
+  if (!gpu) return createCanvas2DCompositor(canvas);
+  const display = canvas.getContext("bitmaprenderer");
+  if (!display) {
+    if (!layers) {
+      gpu.dispose();
+      gpu = null;
+    }
+    return createCanvas2DCompositor(canvas);
+  }
+  layers++;
+  return {
+    draw(colour, alpha, width, height) {
+      if (gpu?.lost()) gpu = createWebGLCompositor();
+      if (!gpu) throw new Error("Pet WebGL context unavailable");
+      display.transferFromImageBitmap(gpu.draw(colour, alpha, width, height));
+    },
+    dispose() {
+      // A keyed preview replacement mounts in the same React commit.
+      if (--layers === 0) queueMicrotask(() => {
+        if (layers) return;
+        gpu?.dispose();
+        gpu = null;
+      });
     },
   };
 }
@@ -238,26 +219,27 @@ export function MacPetVideo({
   const colourRef = useRef<HTMLVideoElement>(null);
   const alphaRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const callbacks = useRef({ onReady, onEnded, onError });
-  callbacks.current = { onReady, onEnded, onError };
-  const playback = useRef({ hidden, playing, loop });
-  playback.current = { hidden, playing, loop };
-  const nativeOnlyRef = useRef(false);
+  const active = !hidden && playing;
+  const playback = useRef({ active, onReady, onError });
+  playback.current = { active, onReady, onError };
   const [opaque, setOpaque] = useState(false);
+  const [preloading, setPreloading] = useState(!active);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const colour = colourRef.current;
     const alpha = alphaRef.current;
     const canvas = canvasRef.current;
     if (!colour || !alpha || !canvas) return;
-    const compositor = createWebGLCompositor(canvas) ?? createCanvas2DCompositor(canvas);
-    if (!compositor) { callbacks.current.onError?.(); return; }
+    const compositor = createCompositor(canvas);
+    if (!compositor) { playback.current.onError?.(); return; }
     const unregister = registerPetAlpha(colour, canvas);
     let disposed = false;
     let nativeOnly = false;
-    nativeOnlyRef.current = false;
     let reported = false;
     let frame: number | null = null;
+    let pendingColour: number | undefined;
+    let pendingAlpha: number | undefined;
+    const waitingForPair = () => pendingColour !== undefined || pendingAlpha !== undefined;
     let animation: number | null = null;
     let lastDraw = -Infinity;
     let lastAlphaSeekAt = -Infinity;
@@ -269,19 +251,20 @@ export function MacPetVideo({
       }
     };
     const ready = () => {
-      if (reported || disposed) return;
+      if (reported || disposed || !colour.videoWidth || !colour.videoHeight) return;
       reported = true;
-      callbacks.current.onReady?.(colour);
+      setPreloading(false);
+      playback.current.onReady?.(colour);
     };
-    const fail = (error?: unknown) => { if (!disposed && !interrupted(error)) callbacks.current.onError?.(); };
+    const fail = (error?: unknown) => { if (!disposed && !interrupted(error)) playback.current.onError?.(); };
     const draw = () => {
       if (disposed || colour.readyState < 2) return;
       // Hidden preloads/thumbnails still need their first frame. Once ready,
       // retain it while paused: a fading-out clip must not loop or repaint when
       // a late seek/frame callback arrives from either decoder.
-      if (reported && (playback.current.hidden || !playback.current.playing)) return;
+      if (reported && !playback.current.active) return;
       if (nativeOnly) { ready(); return; }
-      if (alpha.readyState < 2 || colour.seeking || alpha.seeking) return;
+      if (waitingForPair() || alpha.readyState < 2 || colour.seeking || alpha.seeking) return;
       const drift = colour.currentTime - alpha.currentTime;
       const absDrift = Math.abs(drift);
       if (colour.paused) {
@@ -331,7 +314,7 @@ export function MacPetVideo({
       }
     };
     const schedule = () => {
-      if (disposed || nativeOnly || colour.paused || frame !== null || animation !== null) return;
+      if (disposed || nativeOnly || waitingForPair() || colour.paused || frame !== null || animation !== null) return;
       if (typeof colour.requestVideoFrameCallback === "function") {
         frame = colour.requestVideoFrameCallback(() => { frame = null; draw(); schedule(); });
       } else {
@@ -360,12 +343,19 @@ export function MacPetVideo({
       draw();
       schedule();
     };
+    // On resume WebKit may report readyState 4 while either decoder still
+    // has no pixels. Keep the previous canvas until both frames are available.
+    const waitForPair = () => {
+      if (nativeOnly || waitingForPair()) return;
+      pendingColour = colour.requestVideoFrameCallback?.(() => { pendingColour = undefined; draw(); schedule(); });
+      pendingAlpha = alpha.requestVideoFrameCallback?.(() => { pendingAlpha = undefined; draw(); schedule(); });
+    };
+    const play = () => { waitForPair(); sync(); };
     const syncPlayback = () => sync(false);
     const syncSeek = () => sync(true);
     const nativeFallback = () => {
       // A regular, opaque WebM legitimately has no BlockAdditional plane.
       nativeOnly = true;
-      nativeOnlyRef.current = true;
       unregister();
       alpha.pause();
       setOpaque(true);
@@ -373,36 +363,30 @@ export function MacPetVideo({
     };
     const loaded = () => {
       syncPlayback();
-      if (!playback.current.hidden && playback.current.playing && colour.paused) void colour.play().catch(fail);
+      if (playback.current.active && colour.paused) void colour.play().catch(fail);
     };
     const listeners: Array<[EventTarget, string, () => void]> = [
       [colour, "loadeddata", loaded], [alpha, "loadeddata", syncPlayback],
-      [colour, "play", syncPlayback], [colour, "pause", syncPlayback],
+      [colour, "play", play], [colour, "pause", syncPlayback],
       [colour, "seeking", syncSeek], [colour, "seeked", syncSeek], [alpha, "seeked", draw],
-      [alpha, "error", nativeFallback], [colour, "error", fail],
+      // WebKit can publish the dimensions just after loadeddata, even for paused previews.
+      [colour, "resize", draw], [alpha, "resize", draw],
     ];
     for (const [target, event, listener] of listeners) target.addEventListener(event, listener);
-    // WebKit taints both media:// videos and blob:tauri:// videos in packaged
-    // apps. Data URLs remain origin-clean in both development and production.
-    const load = async (url: string, video: HTMLVideoElement) => {
-      const dataUrl = await loadVideoDataUrl(url);
-      if (!disposed) video.src = dataUrl;
-    };
-    void load(src, colour).catch(fail);
-    void load(alphaSrc, alpha).catch(() => { if (!disposed) nativeFallback(); });
+    waitForPair();
+    const releaseColour = attachMacPetVideo(colour, src, fail);
+    const releaseAlpha = attachMacPetVideo(alpha, alphaSrc, nativeFallback);
     return () => {
       disposed = true;
       unregister();
       compositor.dispose();
       for (const [target, event, listener] of listeners) target.removeEventListener(event, listener);
+      if (pendingColour !== undefined) colour.cancelVideoFrameCallback(pendingColour);
+      if (pendingAlpha !== undefined) alpha.cancelVideoFrameCallback(pendingAlpha);
       if (frame !== null) colour.cancelVideoFrameCallback(frame);
       if (animation !== null) cancelAnimationFrame(animation);
-      alpha.pause();
-      alpha.removeAttribute("src");
-      alpha.load();
-      colour.pause();
-      colour.removeAttribute("src");
-      colour.load();
+      releaseAlpha();
+      releaseColour();
     };
   }, [src, alphaSrc]);
 
@@ -411,25 +395,28 @@ export function MacPetVideo({
     const alpha = alphaRef.current;
     if (!video) return;
     let cancelled = false;
-    if (hidden || !playing) {
+    if (!active) {
       if (!video.paused) video.pause();
       if (alpha && !alpha.paused) alpha.pause();
-    } else if (video.getAttribute("src") && (loop || !video.ended)) {
+    } else if ((video.srcObject || video.getAttribute("src")) && (loop || !video.ended)) {
       void video.play().catch((error) => {
-        if (!cancelled && !interrupted(error)) callbacks.current.onError?.();
+        if (!cancelled && !interrupted(error)) playback.current.onError?.();
       });
-      if (!nativeOnlyRef.current && alpha && alpha.getAttribute("src") && (loop || !alpha.ended)) {
+      if (!opaque && alpha && (alpha.srcObject || alpha.getAttribute("src")) && (loop || !alpha.ended)) {
         void alpha.play().catch(() => {});
       }
     }
     return () => { cancelled = true; };
-  }, [hidden, playing, loop]);
+  }, [active, loop, opaque]);
 
+  // WebKit skips the first paused frame under visibility:hidden. Take both
+  // decoders out of layout only for the initial preload, never on each pause.
+  const preloadStyle = preloading ? { display: "none" } : undefined;
   return <>
     <video
       ref={colourRef}
       className={[className, !opaque && "pet-alpha-colour"].filter(Boolean).join(" ")}
-      style={style}
+      style={preloadStyle ?? style}
       crossOrigin="anonymous"
       muted loop={loop} playsInline preload="auto"
       disablePictureInPicture disableRemotePlayback
@@ -437,7 +424,7 @@ export function MacPetVideo({
       onEnded={(event) => onEnded?.(event.currentTarget)}
     />
     <video
-      ref={alphaRef} className="pet-alpha-mask"
+      ref={alphaRef} className="pet-alpha-mask" style={preloadStyle}
       crossOrigin="anonymous" muted loop={loop} playsInline preload="auto"
       disablePictureInPicture disableRemotePlayback aria-hidden="true"
     />

@@ -565,6 +565,36 @@ describe("桌宠：左右屏幕边界", () => {
     expect(position).toEqual({ x: -2, y: 682 });
   });
 
+  it("快速拖完才拿到屏幕信息时，落在最后位置且不能覆盖下一次拖动", async () => {
+    mediaBox();
+    let delayed: Promise<typeof monitor> | undefined;
+    const { container, position } = await renderPet(grok, {}, { x: 100, y: 100 }, monitor, {}, {
+      readMonitor: () => delayed ?? monitor,
+    });
+    await elapse(32);
+    const start = { ...position };
+    let release!: (value: typeof monitor) => void;
+    const quickDrag = async () => {
+      delayed = new Promise((resolve) => { release = resolve; });
+      await startDrag(container);
+      await dragTo(135, 110);
+      await endDrag();
+      delayed = undefined;
+    };
+    await quickDrag();
+    expect(position).toEqual(start);
+    await act(async () => { release(monitor); });
+    expect(position).toEqual({ x: start.x + 35, y: start.y + 10 });
+
+    await quickDrag();
+    await startDrag(container);
+    await dragTo(80, 100);
+    expect(position.x).toBe(start.x + 15);
+    await act(async () => { release(monitor); });
+    expect(position.x).toBe(start.x + 15);
+    await endDrag();
+  });
+
   it("上一轮松手的边界查询晚到时，不会打断新一轮拖拽", async () => {
     mediaBox();
     let delayed: Promise<typeof monitor> | undefined;
@@ -683,6 +713,35 @@ describe("桌宠：空闲行为", () => {
 });
 
 describe("桌宠：拖动时走路", () => {
+  it("越过起拖阈值立即移窗，同一帧的后续移动只提交最新位置", async () => {
+    const { container, calls, position } = await renderPet(grok, {}, { x: 100, y: 100 }, null, {}, {
+      userAgent: "Macintosh; Mac OS X",
+    });
+    await elapse(40);
+    const start = { ...position };
+    const moves = () => calls.filter((name) => name === "plugin:window|set_position").length;
+    const initialMoves = moves();
+    fireEvent.pointerDown(container.querySelector(".pet-window")!, {
+      button: 0, clientX: 10, clientY: 10, screenX: 100, screenY: 100, pointerId: 1,
+    });
+    await dragTo(112, 100, 0);
+    expect(position.x).toBe(start.x + 12);
+    expect(moves()).toBe(initialMoves + 1);
+    await dragTo(119, 100, 0);
+    await dragTo(131, 100, 0);
+    expect(moves()).toBe(initialMoves + 1);
+    await elapse(16);
+    expect(position.x).toBe(start.x + 31);
+    expect(moves()).toBe(initialMoves + 2);
+    await endDrag();
+    expect(calls).not.toContain("set_pet_hitbox");
+  });
+
+  it("Windows 仍会更新桌宠的原生点击范围", async () => {
+    const { calls } = await renderPet();
+    expect(calls).toContain("set_pet_hitbox");
+  });
+
   it("往右拖显示向右走，往左拖显示向左走，松手立即回到原来的动作", async () => {
     const { container } = await renderPet();
     await startDrag(container, 100, 100);
