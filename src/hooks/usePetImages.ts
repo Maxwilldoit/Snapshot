@@ -28,7 +28,7 @@ export function petImageFrame(
 ): PetImageFrame {
   const src = walk && entry ? petWalkUrl(assetId, entry) : petUrl(assetId, entry);
   return {
-    key: JSON.stringify([assetId, entry, walk, flip, pulse]),
+    key: JSON.stringify([assetId, entry, walk, walk ? flip : false, pulse]),
     assetId,
     entry,
     src,
@@ -48,7 +48,9 @@ export function usePetImages(target: PetImageFrame | null, preload: PetImageFram
   const fadeTimer = useRef<number | undefined>(undefined);
   latestTarget.current = target;
   const ready = useRef(new Map<string, PetMediaElement>());
-  const displayed = active?.assetId === target?.assetId ? active : null;
+  const displayed: PetImageFrame | null = active && target && active.assetId === target.assetId
+    ? (active.key === target.key && active.flip !== target.flip ? { ...active, flip: target.flip } : active)
+    : null;
   const leaving = previous && previous.assetId === target?.assetId && previous.key !== displayed?.key
     ? previous
     : null;
@@ -65,7 +67,7 @@ export function usePetImages(target: PetImageFrame | null, preload: PetImageFram
   function show(frame: PetImageFrame) {
     const current = activeRef.current;
     if (current?.key === frame.key) {
-      if (current.loop !== frame.loop || current.instant !== frame.instant) {
+      if (current.loop !== frame.loop || current.instant !== frame.instant || current.flip !== frame.flip) {
         activeRef.current = frame;
         setActive(frame);
       }
