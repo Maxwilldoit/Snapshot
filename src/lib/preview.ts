@@ -278,12 +278,11 @@ function moveToTrash(ids: string[], kind: TrashEntry["kind"]) {
     const moved = snapshots.filter((record) => ids.includes(record.id));
     trashEntries.unshift(...moved.map((record) => ({ id: `trash-${++trashSequence}`, trashedAt, kind, record } as const)));
     snapshots = snapshots.filter((record) => !ids.includes(record.id));
-    return structuredClone(snapshots);
+    return;
   }
   const moved = recordings.filter((record) => ids.includes(record.id));
   trashEntries.unshift(...moved.map((record) => ({ id: `trash-${++trashSequence}`, trashedAt, kind, record } as const)));
   recordings = recordings.filter((record) => !ids.includes(record.id));
-  return structuredClone(recordings);
 }
 
 /** 改设置的命令在预览里也要「生效」，页面才能照常来回切换 */

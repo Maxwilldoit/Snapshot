@@ -926,12 +926,9 @@ fn register_then(
     Ok(())
 }
 
-/// 删掉选中的几段，返回删完后的列表。正在录的那段不删。
+/// 删除已登记的录像。列表由 recordings-changed 触发刷新。
 #[tauri::command]
-pub(crate) async fn delete_recordings(
-    app: AppHandle,
-    ids: Vec<String>,
-) -> Result<Vec<RecordingRecord>, String> {
+pub(crate) async fn delete_recordings(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
     on_worker(app, move |app, state| {
         let dirs = ActiveRecordingDirs::resolve(state)?;
         let changed = {
@@ -947,7 +944,7 @@ pub(crate) async fn delete_recordings(
         if changed {
             let _ = app.emit("recordings-changed", ());
         }
-        Ok(list_recordings_now(state))
+        Ok(())
     })
     .await
 }

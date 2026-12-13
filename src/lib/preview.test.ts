@@ -112,9 +112,10 @@ describe("录屏浏览器演示", () => {
       const { recordingUrl } = await import("./media");
       expect(recordingUrl(list[0].id)).toMatch(/^data:video\/mp4;base64,/);
 
-      const kept = await backend.deleteRecordings([list[0].id]);
+      await backend.deleteRecordings([list[0].id]);
+      const kept = await backend.listRecordings();
       expect(kept.map((record) => record.id)).toEqual(list.slice(1).map((record) => record.id));
-      expect(await backend.listRecordings()).toHaveLength(2);
+      expect(kept).toHaveLength(2);
     } finally {
       window.history.replaceState(null, "", "/");
     }
