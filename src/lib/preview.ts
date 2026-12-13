@@ -141,7 +141,7 @@ let settings: Settings = {
         { id: "pet-sit", name: "坐姿三花", path: "pets/pet-sit.gif", entry: "sit.gif", animations: ["sit.gif"], importedAt: minutesAgo(5000) },
         { id: "pet-question", name: "问号三花", path: "pets/pet-question.gif", entry: "q.gif", animations: ["q.gif"], importedAt: minutesAgo(4000) },
         { id: "pet-chubby", name: "胖三花", path: "pets/pet-chubby.gif", entry: "c.gif", animations: ["c.gif"], importedAt: minutesAgo(3000) },
-        { id: "pet-clawd", name: "clawd", path: "C:\\Users\\max\\Downloads\\clawd.zip", entry: "idle.gif", animations: ["idle.gif"], importedAt: minutesAgo(2000), missing: true },
+        { id: "pet-clawd", name: "clawd", path: "C:\\Users\\demo\\Downloads\\clawd.zip", entry: "idle.gif", animations: ["idle.gif"], importedAt: minutesAgo(2000), missing: true },
       ]
     : [],
   petScale: 100,

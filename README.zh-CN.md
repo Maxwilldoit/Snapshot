@@ -1,41 +1,168 @@
-# 应用快照
+<p align="center">
+  <img src="src-tauri/icons/128x128@2x.png" alt="应用快照 Snapshot" width="112" />
+</p>
 
-[![Check](https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml/badge.svg)](https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml)
+<h1 align="center">应用快照 · Snapshot</h1>
 
-简体中文 | [English](README.md)
+<p align="center">
+  跨平台桌面截图、窗口录屏与图文工作台，支持 Windows、macOS 与 Linux。<br />
+  每次截图即刻写入剪贴板并归档本地历史，串联隐私打码标注、桌面悬浮贴图、本机文字检索、剪贴板历史与 Prompt 库。
+</p>
 
-一个轻量、顺手的桌面截图和录屏小工具，附带一只在桌面上陪你干活的小伴侣。
+<p align="center">
+  <a href="#下载安装">下载安装</a> ·
+  <a href="#真实工作流">真实工作流</a> ·
+  <a href="#操作速查">操作速查</a> ·
+  <a href="#桌面伴侣与开放素材">桌面伴侣</a> ·
+  <a href="#平台能力对照">平台支持</a> ·
+  <a href="#从源码构建">源码构建</a>
+</p>
 
-截完图自动进剪贴板、自动留一份在历史里，想标注、翻旧图或者录一段窗口操作都能一步到位；顺手还塞进了 Prompt 润色和常用 Prompt 库。用 Tauri 2 + React 和三端原生能力写的，支持 Windows、macOS 和 Linux，中英文和浅色/深色主题自动跟系统走。
+<p align="center">简体中文 · <a href="README.md">English</a></p>
 
-## 应用界面
+<p align="center">
+  <a href="https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml"><img src="https://github.com/Maxwilldoit/Snapshot/actions/workflows/check.yml/badge.svg" alt="CI Check" /></a>
+  <a href="https://github.com/Maxwilldoit/Snapshot/releases"><img src="https://img.shields.io/github/v/release/Maxwilldoit/Snapshot?label=release&logo=github" alt="Latest Release" /></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-007aff" alt="Windows | macOS | Linux" />
+  <img src="https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust-dea584?logo=rust" alt="Tauri 2 + Rust" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-2ea44f" alt="GPL-3.0-or-later" /></a>
+</p>
 
 <table>
   <tr>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/zh-CN/history.png" alt="历史记录照片墙"><br>
-      <sub>历史记录：截图和录屏按天排在一起</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/zh-CN/companion.png" alt="桌面伴侣设置页与玛奇玛像素"><br>
-      <sub>桌面伴侣：调大小、试动作、开自由走动和重力</sub>
-    </td>
+    <th align="center" width="50%">浅色模式</th>
+    <th align="center" width="50%">深色模式</th>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/zh-CN/capture.png" alt="截图与录制设置页"><br>
-      <sub>截图与录制：图片格式、快门声、保存目录和录音开关</sub>
+      <img src="docs/screenshots/zh-CN/history.png" alt="应用快照历史记录页（浅色主题）" />
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/zh-CN/shortcuts.png" alt="全局快捷键设置页"><br>
-      <sub>快捷键：常用操作随手改</sub>
+      <img src="docs/screenshots/zh-CN/history-dark.png" alt="应用快照历史记录页（深色主题）" />
     </td>
   </tr>
 </table>
 
-## 桌宠动作预览（玛奇玛 · 像素）
+<p align="center">
+  <sub>界面语言与浅色 / 深色外观自动跟随系统设置。所有截图、录像、缩略图与文字索引均保存在本机磁盘，不上传云端。</sub>
+</p>
 
-这套像素版玛奇玛来自配套的 [Pets 素材库](https://github.com/Maxwilldoit/Pets/blob/main/catalog/README.md)，在应用里点一下就能装上。平时放在桌面上，点她会轮流做动作，拖着走会自动切到走路动画，截图成功、失败或者正在录屏时也会给出对应的反馈表情。
+---
+
+## 为什么做应用快照
+
+日常开发、排障、写文档或做设计走查时，系统自带截图往往卡在两个极端：**只进剪贴板不落盘**（再复制一段命令就把刚截的现场覆盖丢了），或者**满桌面乱堆 `Screenshot-*.png`**（事后想找某张报错图无从翻起）。
+
+**应用快照（Snapshot）** 把高频桌面图文操作收拢成一条零打断的本机链路：
+
+- **截完即用，永不丢现场**：无论是窗口截图、区域框选还是全屏截图，松手瞬间**同时写入系统剪贴板并原子归档至本地「历史」**，无需弹窗点“另存为”。
+- **发图前十秒完成脱敏**：内置轻量标注器，马赛克涂掉 `Bearer` 密钥、荧光笔标出超时报错、画笔圈出根因，保存后原图自动归入回收站并清除旧文字索引。
+- **对照资料不必来回切窗**：把接口指标、验收清单或设计稿贴在桌面最上层，按 `L` 一键开启半透明鼠标穿透，视线对照的同时鼠标直接操作底层编辑器。
+- **跨会话找图、找命令、找提示词**：本地离线 OCR 让你直接搜图片里的文字；防重复剪贴板与独立 Prompt 库让高频终端命令和审查模板随取随用。
+
+---
+
+## 真实工作流
+
+### 1. 呼之即来、对照不切窗：快捷菜单与桌面穿透贴图
+
+写代码对照设计令牌、核对监控曲线或按验收清单逐项排查时，频繁 `Cmd/Alt + Tab` 最容易打断思路。右键桌面伴侣（或按 `⌥Space` / `Alt+Space`）即可在鼠标旁呼出快捷菜单；将任意截图「贴到桌面」后，滚轮平滑缩放（跨混合 DPI 显示器不跳变）、`Option/Alt + 滚轮` 调透明度、按 `L` 切入**半透明点击穿透**，让参考图悬在手边而不挡鼠标点击。
+
+<p align="center">
+  <img src="docs/screenshots/zh-CN/desktop-workflow.png" alt="桌面工作流：悬浮穿透贴图、桌面伴侣与右键快捷菜单" width="960" />
+</p>
+
+- **框选即分流**：区域框选或微调选区时，直接按 `P` 贴到桌面、按 `M` 进入标注，或在支持离线识别的设备上按 `T` 提取图中文字到剪贴板（原图依然稳妥归档在历史中）。
+- **像素级复位与随时解锁**：在贴图上双击或按 `1` / `0` 立即恢复 1:1 原始物理像素尺寸；穿透锁定的贴图可在快捷菜单或系统托盘一键「解锁全部贴图」。
+
+---
+
+### 2. 发图前先脱敏：密钥打码、重点高亮与安全归档
+
+向 Issue、工单或群聊粘贴接口报错、日志堆栈和后台截图前，用「标注」直接完成敏感信息脱敏与重点标注：
+
+<p align="center">
+  <img src="docs/screenshots/zh-CN/annotate.png" alt="标注窗口：马赛克打码 Bearer 密钥、荧光笔高亮报错行、红笔圈注配置项" width="960" />
+</p>
+
+- **五项高频工具直达**：选择（`V` / `1`）、画笔（`P` / `2`）、荧光笔（`H` / `3`）、马赛克（`M` / `4`）与非破坏式裁剪（`C` / `5`，始终基于原图坐标收紧取景框，裁完仍可撤销或二次重裁）。
+- **防泄漏归档闭环**：`Cmd/Ctrl + C` 复制当前画面并继续编辑，`Cmd/Ctrl + Enter` 保存并复制。保存修改后，**未打码原图自动移入回收站、旧 OCR 文字索引同步失效、桌面上的旧原图贴图自动关闭**，收藏与置顶标记无缝继承到脱敏后的新图。
+
+---
+
+### 3. 单窗口录屏与离线搜图：复现过程与历史资料一处沉淀
+
+复现偶发交互 Bug 或记录终端验收结果时，无需录制整块屏幕暴露无关通知——直接选择单个目标窗口录制标准 **MP4**，并跟当日截图一起按天混排在等高时间线中：
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/zh-CN/capture.png" alt="截图与录制设置：图像格式、离线文字索引与音频开关" /><br />
+      <sub><b>截图与录制</b> — PNG / JPEG / WebP、本机 OCR 索引开关、系统声音与麦克风</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/zh-CN/shortcuts.png" alt="全局快捷键设置：十项常用动作绑定与冲突提示" /><br />
+      <sub><b>全局快捷键</b> — 覆盖截图、录屏、贴图与 Prompt，支持冲突检测与托盘临时暂停</sub>
+    </td>
+  </tr>
+</table>
+
+- **窗口级纯净录屏**：可选同时录制系统声音与麦克风；默认保存至 `下载/Snapshot/Recordings`（自定义截图目录时自动归入其下 `Recordings` 子目录，显式指定的录像目录始终优先），重名文件自动追加序号。
+- **本机离线文字识别与检索**：右键任意截图选「提取并复制文字」即可单张识别；开启「搜索截图中的文字」（默认关闭）后，应用在后台通过 macOS 原生 **Vision** 或 Windows / Linux 本机 **Tesseract** 逐张建立本地索引，关闭开关即刻清空索引。
+- **组合筛选与空间治理**：在「历史」中按类型、来源应用、收藏、置顶或文件大小连续组合筛选，支持悬停预览、一键查看缩略图 / 索引 / 回收站空间占用及清理缩略图缓存。
+
+---
+
+### 4. 命令片段与提示词复用：防干扰剪贴板与 Prompt 工作台
+
+把每天反复复制的构建命令、排查 SQL 以及打磨好的 AI 提示词留在顺手的位置，同时避开截图刷屏与密码泄漏风险：
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/zh-CN/clipboard.png" alt="剪贴板历史：终端命令、监控图表与查询语句按天归档" /><br />
+      <sub><b>剪贴板历史</b> — 自动忽略密码管理器隐私标记，应用自身截图不重复刷屏</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/zh-CN/prompts.png" alt="Prompt 库：高频代码审查、报错排查与 PR 整理模板" /><br />
+      <sub><b>Prompt 库与润色</b> — 独立保存常用模板（<code>⇧⌘P</code> / <code>Ctrl+Shift+P</code>），支持接入 OpenAI 兼容接口润色草稿</sub>
+    </td>
+  </tr>
+</table>
+
+- **干净的剪贴板流**：记录日常文本与外部图片，自动跳过应用快照自己刚截下的图片，避免历史页与剪贴板双份冗余。
+- **系统凭据库保护密钥**：在 Prompt 页接入任意 OpenAI 兼容接口（或本机 Ollama 等免密服务）对口语草稿进行指令化润色；API Key 仅保存在系统级凭据库（macOS 钥匙串 / Windows 凭据管理器 / Linux Secret Service），更换接口地址时强制重新校验或清除旧密钥，防止密钥发往错误域名。
+
+---
+
+## 操作速查
+
+| 环节 | 高效按键与手势 |
+|---|---|
+| **区域框选与微调** | 拖动时按住 `Space` 平移选框；按住 `Shift` 松手进入微调：方向键调右下终点，`Option/Alt + 方向键` 调左上起点，叠加 `Shift` 按 10px 步进；框选或微调中按 `P` 直接贴图、`M` 标注、`T` 提取文字，`Enter` 完成，`Esc` 取消 |
+| **历史时间线浏览** | 悬停或键盘聚焦条目后：按 `F` 切换收藏，截图按 `Cmd/Ctrl + C` 复制、按 `P` 贴到桌面，按 `Delete` / `Backspace` 移入回收站；筛选菜单内按 `←` / `Backspace` 返回上级 |
+| **标注窗口** | `1`–`5` 或 `V` / `P` / `H` / `M` / `C` 切换工具；`Cmd/Ctrl + Z` 撤销；`Cmd/Ctrl + C` 复制并继续编辑，`Cmd/Ctrl + S` 保存，`Cmd/Ctrl + Enter` 保存并复制 |
+| **桌面悬浮贴图** | 拖拽移动，滚轮缩放，`Option/Alt + 滚轮` 调不透明度，双击或按 `1` / `0` 还原 1:1 物理像素，按 `L` 切换半透明鼠标穿透，`Esc` 关闭，右键调出完整操作菜单 |
+
+---
+
+## 桌面伴侣与开放素材
+
+桌面伴侣默认采用极简的**当前活跃应用图标**模式，安静停靠在桌边充当右键快捷菜单锚点（Windows 与 Linux 下双击还可呼出应用启动台）。如果你喜欢更有活力的桌面氛围，可以从内置 [Pets 素材库](https://github.com/Maxwilldoit/Pets/blob/main/catalog/README.md) 一键安装角色包，或直接将手头的 GIF、透明 VP9 WebM、ZIP 素材包拖进主窗口：
+
+<p align="center">
+  <img src="docs/screenshots/zh-CN/companion.png" alt="桌面伴侣设置页：动作预览、全局尺寸与单素材基准缩放、自由走动与重力开关" width="960" />
+</p>
+
+- **零门槛自制素材**：单个动画即一个动作；文件名含 `idle`/`待机` 自动设为默认姿态，含 `walk`/`run`/`move`/`走`/`跑` 自动识别为行走动作（单侧方向自动镜像另一侧）。GIF 导入时自动抠除连通画布边缘的纯色背景并保留人物内部色彩；导入时按可见像素自动归一化基准尺寸，多画布动作可通过 `pet.json` 统一脚底锚点（单文件上限 50 MB，ZIP 上限 100 MB，详见 [Pets 素材作者指南](https://github.com/Maxwilldoit/Pets/blob/main/catalog/README.md#给素材作者按事件设计动作)）。
+
+<details>
+<summary><strong>展开预览内置素材库角色：玛奇玛（像素状态反馈）与大肥鱼（百余段互动物理动画）</strong></summary>
+<br />
+
+#### 玛奇玛 · 像素（状态反馈伴侣）
+
+来自配套 [Pets 素材库](https://github.com/Maxwilldoit/Pets/blob/main/catalog/README.md)，应用内一键安装。点击轮换日常动作，拖拽自动切换行走方向，并针对截图成功、失败、录制中与已暂停提供即时表情反馈：
 
 <table>
   <tr>
@@ -48,7 +175,7 @@
     <td align="center"><img src="docs/screenshots/makima/jump.gif" width="104" alt="跳跃"><br><sub>跳跃</sub></td>
     <td align="center"><img src="docs/screenshots/makima/walk-left.gif" width="104" alt="向左走"><br><sub>向左走</sub></td>
     <td align="center"><img src="docs/screenshots/makima/walk-right.gif" width="104" alt="向右走"><br><sub>向右走</sub></td>
-    <td align="center" valign="middle"><sub>下面四个是截图/录屏时的状态反馈 ↓</sub></td>
+    <td align="center" valign="middle"><sub>状态反馈动作 ↓</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/makima/feedback-success.gif" width="104" alt="成功"><br><sub>成功</sub></td>
@@ -58,12 +185,12 @@
   </tr>
 </table>
 
-## 桌宠动作预览（大肥鱼）
+#### 大肥鱼（物理抛掷与日常小剧场伴侣）
 
-来自社区开源项目 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) 的「大肥鱼」同样收录在内置 [Pets 素材库](https://github.com/Maxwilldoit/Pets/blob/main/catalog/README.md) 中，从素材库导入时会一并载入它的专属鼠标物理与动作逻辑（右键仍保持应用快照自身的快捷菜单）：
+适配自社区开源项目 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)，从素材库导入后自动启用专属左键物理互动（右键仍保留应用快照快捷菜单）：
 
-- **纯左键鼠标互动（仅对大肥鱼生效）**：单击触发日常逗弄（带 Q 弹挤压反馈，飞行途中单击可空中接住）；按住快速甩出触发惯性抛掷、屏幕边缘反弹与落地挤压；快速双击且第二下按住回拉触发弹弓反向发射；快速双击原地松手哄睡（睡着时保持安静，单击即可叫醒）。
-- **百余段非互动日常动画**：开启自由走动与随机动作后，写代码、奏乐、跳舞、吃美食与节气小剧场等非互动透明 WebM 动画会在空闲时自然衔接播放。
+- **左键鼠标物理互动**：单击触发 Q 弹挤压反馈（半空单击可接住）；拖拽快速甩出触发惯性抛掷、屏幕边缘反弹与落地挤压；快速双击且第二下按住回拉触发弹弓发射；原地双击哄睡（休眠期间保持安静，单击唤醒）。
+- **百余段日常透明动画**：开启自由走动与随机动作后，写代码、小提琴演奏、宅舞、美食与节气场景在空闲时自然衔接。
 
 <table>
   <tr>
@@ -80,138 +207,107 @@
   </tr>
 </table>
 
-> **形象出处与授权声明**：动画与交互参数源自 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)（代码 MIT）。「大肥鱼」（鲸鱼娘）为社区二创形象，**非 DeepSeek 官方形象**；原型「溟月」出自 B 站 [@上善无形](https://space.bilibili.com/4456176)，DeepSeek 版（女仆鲸鱼娘）设计出自 B 站 [@ZipZipPipe](https://space.bilibili.com/4168597)。该角色形象及展示动画遵循 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)（署名 · 非商业性使用 · 相同方式共享，[声明原文](https://www.bilibili.com/opus/1247156596114456581)），**不可用于任何商业用途**。
+</details>
 
-## 平时能拿它干嘛
+> **大肥鱼形象出处与授权声明**：动作编排与物理交互参数源自 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)（代码部分遵循 MIT 协议）。「大肥鱼」（鲸鱼娘）为社区二创形象（**非** DeepSeek 官方形象）：原型「溟月」由 Bilibili [@上善无形](https://space.bilibili.com/4456176) 创作，DeepSeek 女仆鲸鱼娘设计出自 Bilibili [@ZipZipPipe](https://space.bilibili.com/4168597)。该角色形象及展示动画遵循 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)（署名-非商业性使用-相同方式共享，[原作者声明](https://www.bilibili.com/opus/1247156596114456581)），**严禁用于任何商业用途**。
 
-- 右键桌宠可以截窗口、框选区域或截全屏。截图会自动复制并存入历史。Linux X11 还支持滚动长截图。
-- 选一个窗口录制 MP4，可选系统声音和麦克风。默认保存到 `下载/Snapshot/Recordings`。自定义截图目录后，录像放在该目录的 `Recordings` 子目录。单独指定的录像目录始终优先。重名文件自动加序号，无法确认归属的旧录像只允许播放和定位。
-- 截图和录屏在「历史」里按天排列。悬停预览，左键标注截图，右键收藏、置顶或贴到桌面。搜索框支持应用、文件名和日期，旁边的筛选菜单可以按类型、来源、收藏和置顶状态组合筛选，也能查看空间占用、按大小排序或清理缩略图。
-- Windows、macOS 和配有 xclip 的 Linux X11 / XWayland 支持剪贴板历史。已保存的截图不会重复进入剪贴板历史。
-- 在「Prompt」中配置 OpenAI 兼容接口。更换接口地址需重新输入 Key，使用免密服务前可以删除旧 Key。Key 保存在系统凭据库。润色历史支持单条删除和清空，Prompt 库单独保存。按 `Ctrl/Cmd+Shift+P` 可打开 Prompt 库。
-- **一只不吵人的桌面伴侣**：默认显示你当前在用的应用图标，也可以把 GIF、WebM 或素材 ZIP 直接拖进窗口，或者从内置素材库挑现成的。能自己在屏幕边溜达、发呆时随机做动作、拖起来松手会带着重力落回任务栏上沿。右键呼出快捷菜单；Windows 和 Linux 双击还能打开应用启动台。
-- **快捷键和托盘**：全局快捷键随时改，临时不想误触可以在系统托盘里一键暂停（配置不会丢）；开机启动也在托盘里开关。
+---
 
-### 截图之后
+## 平台能力对照
 
-1. 在桌宠右键菜单选「区域截图」。在鼠标所在屏幕上拖动，松手完成。拖动时按住空格可平移整个选框。按住 `Shift` 松手进入微调，可拖动角点或框内。方向键调终点，`Option/Alt + 方向键` 调起点，加 `Shift` 每次移动 10 个原图像素。`Enter` 完成，`Esc` 取消。
-   拖动或微调时也可直接按 `P` 贴到桌面、`M` 打开标注，或在支持文字识别的设备上按 `T` 提取文字。每次截图都会复制并保存到历史。`T` 识别成功后把剪贴板内容换成文字，历史里的原图不变。
-2. 从桌宠菜单选「标注最近截图」。`Cmd/Ctrl+C` 复制并继续编辑，`Cmd/Ctrl+S` 保存，`Cmd/Ctrl+Enter` 保存并复制。保存修改后原图进入回收站，编辑版继承收藏和置顶，旧文字索引失效，原图贴图关闭。
-3. 右键历史截图选「贴到桌面」。拖动调整位置，滚轮缩放，`Option/Alt + 滚轮` 调整透明度。双击、按 `1` 或 `0` 恢复原始像素大小。右键可复制、提取文字、标注或关闭，`Esc` 也可关闭。
-   按 `L` 进入半透明穿透状态，点击会落在下方窗口。在桌宠右键菜单或系统托盘选「解锁全部贴图」恢复操作。隐藏全部贴图后再次显示也会解锁，重新贴出同一张截图会单独解锁它。退出应用时所有贴图关闭。
-4. 右键选「提取并复制文字」可在本机识别单张图片。需要搜索图中文字时，在「截图与录制」中打开「搜索截图中的文字」。该选项默认关闭，开启后逐张识别已有和新增截图，将识别文字缓存在本机。关闭时清除索引。
-
-在历史页可连续勾选筛选条件，按 `←` 或 `Backspace` 返回上级，点条件旁的 × 清除筛选。悬停或聚焦单个条目后，`F` 切换收藏，`Delete` 或 `Backspace` 打开删除确认。截图还支持 `Cmd/Ctrl+C` 复制和 `P` 贴到桌面。
-
-新增快捷键默认未绑定。在「快捷键」中可以分别指定区域截图、标注最近截图、贴出最近截图和切换贴图显示。移入回收站的文件仍占用磁盘空间，确认不需要后再清空。
-
-## 各平台支持情况
-
-| 功能 | Windows | macOS | Linux |
+| 功能模块 | Windows | macOS | Linux |
 |---|:-:|:-:|:-:|
 | 窗口截图 / 全屏截图 | ✓ | ✓ | ✓ |
-| 区域截图 | ✓ | ✓ | 仅 X11 |
-| 图中文字识别及搜索 | Tesseract | Vision | Tesseract |
+| 区域框选截图 | ✓ | ✓ | X11 |
+| 滚动长截图 | — | — | X11 |
+| 本机离线文字识别与图中文字搜索 | Tesseract | Apple Vision | Tesseract |
 | 窗口录屏（MP4） | ✓ | ✓ | ✓ |
-| 录系统声音与麦克风 | ✓ | 麦克风需 macOS 15+ | ✓ |
-| 滚动长截图 | — | — | 仅 X11 |
-| 历史、标注、Prompt 润色与 Prompt 库、桌面伴侣 | ✓ | ✓ | ✓ |
-| 剪贴板历史 | ✓ | ✓ | X11 / XWayland 与 xclip |
-| 应用启动台 | ✓ | — | ✓ |
-| 开机启动 | ✓ | ✓ | ✓ |
-| 全局快捷键 | ✓ | ✓ | 取决于桌面环境 |
+| 系统声音与麦克风录制 | ✓ | 麦克风需 macOS 15+ | ✓ |
+| 历史时间线、标注脱敏、桌面贴图、Prompt 库、桌面伴侣 | ✓ | ✓ | ✓ |
+| 剪贴板历史 | ✓ | ✓ | X11 / XWayland（需 `xclip`） |
+| 双击伴侣打开应用启动台 | ✓ | — | ✓ |
+| 开机自启与系统托盘控制 | ✓ | ✓ | ✓ |
+| 全局快捷键 | ✓ | ✓ | 取决于桌面会话环境 |
 
-不支持的系统能力会自动隐藏，不会报错卡壳。
+当前系统会话不支持的选项会在界面中自动收起，不会弹出无效入口或报错阻断主流程。macOS 直接调用系统内置 Vision 完成离线识别；Windows 与 Linux 在 `PATH` 中安装 `tesseract`（含 `chi_sim`、`chi_tra` 或 `eng` 语言包）后重启应用即可启用本机文字识别。
 
-macOS 使用内置 Vision。Windows 和 Linux 需要在 PATH 中提供 `tesseract`，并安装 `chi_sim`、`chi_tra` 或 `eng` 语言包，重启应用后生效。文字识别在本机完成。
+---
 
 ## 下载安装
 
-直接去 [Releases](https://github.com/Maxwilldoit/Snapshot/releases) 下对应安装包就行：
+前往 [GitHub Releases](https://github.com/Maxwilldoit/Snapshot/releases) 下载对应平台安装包：
 
-| 系统 | 下载哪个 |
+| 操作系统 | 安装包格式 |
 |---|---|
-| Windows 10 / 11 | x64 或 ARM64 安装程序 |
-| macOS 14+ | Universal ZIP（Apple Silicon 和 Intel 通用） |
-| Ubuntu 22.04+ / Debian 12+ | x86_64 或 aarch64 `.deb` |
-| 其它 Linux 发行版 | x86_64 或 aarch64 AppImage（需 glibc 2.35+） |
+| **Windows 10 / 11** | `x64` / `ARM64` 安装程序（Windows 10 若缺少 WebView2 会自动引导安装） |
+| **macOS 14+** | Universal `.zip`（原生兼容 Apple Silicon 与 Intel） |
+| **Ubuntu 22.04+ / Debian 12+** | `x86_64` / `aarch64` `.deb` 软件包 |
+| **其它 Linux 发行版** | `x86_64` / `aarch64` `.AppImage`（需 `glibc 2.35+`） |
 
-### 首次打开的小提示
+### 首次运行与权限说明
 
-目前安装包还没买正式签名和公证：
-- **macOS**：第一次打开如果系统拦住了，按住 `Control` 点应用图标选「打开」就行。截图和录屏需要开启「屏幕录制」权限，还原最小化窗口需要「辅助功能」，录人声需要「麦克风」。缺权限时窗口选择器会直接给你跳转按钮，勾完回来点「重新读取」（要是已经勾过还是读不到，彻底退出重开一次即可）。
-- **Windows**：SmartScreen 弹蓝框时点「更多信息 → 仍要运行」。Win10 机器如果缺 WebView2，安装器会自动下。
+当前开源构建包暂未附带商业代码签名与公证：
+
+- **macOS**：首次启动请按住 `Control` 点击应用图标并选择**「打开」**。列举窗口、截图与录屏需授予**「屏幕录制」**权限，还原最小化窗口需**「辅助功能」**权限，录制人声需**「麦克风」**权限。缺少权限时窗口选择器内会提供直达系统设置的跳转按钮，授权后点击**「重新读取」**（或退出重开应用）即可生效。
+- **Windows**：若弹出 SmartScreen 提示，点击**「更多信息 → 仍要运行」**即可完成安装。
 
 <details>
-<summary>macOS 更新版本后权限失效怎么办？</summary>
+<summary><strong>macOS 覆盖更新后仍反复提示需要「屏幕录制」权限？</strong></summary>
+<br />
 
-如果更新覆盖了旧版本、重启后系统还一直要屏幕录制权限，多半是旧版临时签名和系统里存的授权记录对不上了。打开 **系统设置 → 隐私与安全性 → 屏幕录制**，选中旧的「应用快照」点 **−** 删掉，再点 **+** 把 `/Applications/snapshot.app` 重新加进去勾上，然后彻底退出重开应用即可（不用动其它软件的权限）。
+覆盖替换应用包后，系统保存的旧版临时签名记录可能与新版不匹配。打开 **系统设置 → 隐私与安全性 → 屏幕录制**，选中旧的「应用快照 / Snapshot」条目点击 **−** 移除，再点击 **+** 重新添加 `/Applications/snapshot.app` 并开启开关，彻底退出并重开应用即可恢复（无需重置其它软件的权限）。
 
 </details>
 
 <details>
-<summary>Linux 运行依赖（按需安装）</summary>
+<summary><strong>Linux 按需可选运行时工具</strong></summary>
+<br />
 
-Linux 的部分功能需要安装下列工具。
+按实际使用的功能按需安装对应系统工具：
 
-| 工具 | 干嘛用的 |
+| 工具 | 对应能力 |
 |---|---|
-| `xclip` | 读取 X11 剪贴板的隐私标记 |
-| `ffmpeg` | 窗口录屏，以及带鼠标指针的静态截图 |
-| `pactl` | 通过 PulseAudio / PipeWire-Pulse 录系统声音和麦克风 |
-| `xdotool` | 还原最小化窗口、滚动长截图 |
-| `tesseract` | 本机图片文字识别（需安装 `eng`、`chi_sim` 或 `chi_tra` 语言包） |
-| StatusNotifierHost | 系统托盘图标（GNOME 需要装 AppIndicator 扩展） |
+| `xclip` | 读取 X11 / XWayland 剪贴板及密码管理器隐私标记 |
+| `ffmpeg` | 窗口录屏及包含鼠标指针的静态截图 |
+| `pactl` | 通过 PulseAudio / PipeWire-Pulse 采集系统声音与麦克风 |
+| `xdotool` | 还原最小化窗口与 X11 滚动长截图 |
+| `tesseract` | 本机离线图片 OCR（建议安装 `chi_sim`、`chi_tra`、`eng` 语言包） |
+| `StatusNotifierHost` | 系统托盘图标支持（GNOME 桌面需启用 AppIndicator 扩展） |
 
-构建依赖清单见 [scripts/linux/install-deps.sh](scripts/linux/install-deps.sh)。
+Debian / Ubuntu 完整构建与运行依赖脚本见 [`scripts/linux/install-deps.sh`](scripts/linux/install-deps.sh)。
 
 </details>
 
-## 自己做桌面伴侣素材
-
-手头有喜欢的 GIF 或透明 WebM，直接拖进窗口就能用，规则很简单：
-
-- 一个动画文件就是一个动作；文件名带 `idle` 或 `待机` 的会被当成默认站姿。
-- 文件名带 `walk`、`run`、`move`、`走`、`跑` 的会被当成走路动作；加上 `left`/`左` 或 `right`/`右` 区分方向（只给一个方向的话，另一边会自动镜像）。
-- GIF 导入时会自动抠掉连着画布边缘的背景色，人物身上的白色（比如白衬衫）会好好留着；WebM 请自带透明通道（推荐 VP9 + alpha）。
-- 单个动画不超过 50 MB，ZIP 压缩包不超过 100 MB。
-- 导入后会自动按实际画面大小帮你适配好默认尺寸，不会被大图里的透明留白撑歪；如果要调大小，可以在伴侣页里单独微调基准尺寸。
-- 不同动作画布尺寸不一致时，可以放一个 `pet.json` 统一脚底锚点和基准画布，格式见 [Pets 素材作者指南](https://github.com/Maxwilldoit/Pets/blob/main/catalog/README.md#给素材作者按事件设计动作)。
+---
 
 ## 从源码构建
 
-使用项目指定的 [Node 版本](.nvmrc) 和 [Rust 工具链](rust-toolchain.toml)，安装对应平台的 [Tauri 构建依赖](https://v2.tauri.app/start/prerequisites/)。macOS 还需要 Swift 编译 ScreenCaptureKit 录屏组件。Debian / Ubuntu 可以直接跑 `sudo bash scripts/linux/install-deps.sh` 一键装齐依赖。
+请使用仓库锁定的 [Node.js 版本](.nvmrc)（Node 22+）与 [Rust 工具链](rust-toolchain.toml)，并安装对应平台的 [Tauri 2 前置依赖](https://v2.tauri.app/start/prerequisites/)（macOS 另需 Swift 工具链以编译原生 ScreenCaptureKit 录屏组件；Debian / Ubuntu 可直接执行 `sudo bash scripts/linux/install-deps.sh`）：
 
 ```bash
 nvm use
 npm ci
-npm run tauri dev      # 本地跑起来调试
-npm run tauri build    # 打正式安装包
+npm run tauri dev      # 启动桌面端开发环境
+npm run tauri build    # 构建平台发布安装包
 ```
 
 <details>
-<summary>常用检查、macOS 本地签名与发布流程</summary>
+<summary><strong>质量门禁检查、浏览器预览与 macOS 本地开发签名</strong></summary>
+<br />
 
-### 常用检查
-
-本地完整检查使用 `npm run check`。各项检查的入口见 [package.json](package.json)。
-
-只调 UI 可以跑 `npm run dev`（地址后面加 `?demo` 会装一套演示数据），不用动真实数据；真机截图、录屏和权限相关改动还是要跑桌面端实测。
-
-### macOS 本地签名
-
-本机跑 `build` / `bundle` 时，脚本会自动找钥匙串里唯一有效的 **Apple Development** 证书来签名，这样每次重新编译覆盖安装不用反复重给屏幕录制权限。如果有多个证书，可以用 `APPLE_SIGNING_IDENTITY="证书名或指纹" npm run tauri build` 指定（不要事后再 `codesign --sign -` 覆盖掉）；CI 或显式传 `APPLE_SIGNING_IDENTITY=-` 会打 ad-hoc 包。
-
-### 发布流程
-
-推送 `v*` 标签即可准备草稿 Release。打包平台和验证步骤见[发布工作流](.github/workflows/release.yml)。
+- **全量检查**：运行 `npm run check` 依次执行前端单元测试、中英文翻译全覆盖校验、架构与 IPC 契约审计、生产构建、Knip 死代码扫描以及 Rust `cargo fmt` / `clippy` / `test`。细分命令见 [`package.json`](package.json)。
+- **无副作用界面预览**：运行 `npm run dev`（可在地址后附加 `?demo` 或 `?demo&os=macos`）即可在浏览器中通过内存假后端快速调试 UI，不读写本机真实应用数据。
+- **macOS 本地持久化授权签名**：本地执行构建时会自动检索钥匙串中唯一有效的 **Apple Development** 证书完成签名，避免每次重新编译后重复授予屏幕录制权限；多证书环境下可通过 `APPLE_SIGNING_IDENTITY="证书名或指纹" npm run tauri build` 显式指定（请勿在构建后再用 `codesign --sign -` 覆盖）。
+- **版本发布**：推送 `v*` 标签触发 [Release 工作流](.github/workflows/release.yml) 构建四平台产物并生成草稿 Release。
 
 </details>
+
+---
 
 ## 开源协议
 
 Copyright (C) 2026 Snapshot contributors.
 
-本项目程序源码采用 [GNU 通用公共许可证第 3 版或更新版本](LICENSE)（GPL-3.0-or-later）开源。如果你修改并分发了本软件，请按 GPL 协议一并公开修改后的源码。
+本项目程序源代码基于 [GNU General Public License v3.0 or later](LICENSE)（`GPL-3.0-or-later`）开源发布；分发修改版本时须按 GPL 协议同步公开对应源码。
 
-第三方代码与独立展示素材声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)：其中适配自 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) 的动作配置与抛掷物理逻辑遵循 MIT 协议；`docs/screenshots/dsh-pet/` 下的「大肥鱼」预览动画及对应素材库资源属于独立第三方二创作品，遵循 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)（仅限非商业用途），不纳入 GPL 商业使用授权范围。
+第三方代码与独立媒体素材授权详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)：其中适配自 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) 的动作状态机与抛掷物理逻辑遵循 MIT 协议；`docs/screenshots/dsh-pet/` 下的「大肥鱼」预览动图及对应素材库资源属于独立第三方创作作品，遵循 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)（仅限非商业用途），不纳入程序源码的 GPL 商业使用授权范围。
