@@ -6,7 +6,7 @@
 use super::{actions, on_worker, os, settings, AppState};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
+use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct InstalledApp {
@@ -242,8 +242,18 @@ pub(crate) fn preload(app: AppHandle) {
         let state = app.state::<AppState>();
         let apps = state.launch_catalog.refresh(os::installed_apps);
         let scale = app
-            .get_webview_window("launchpad")
-            .and_then(|window| window.scale_factor().ok())
+            .available_monitors()
+            .ok()
+            .and_then(|monitors| {
+                monitors
+                    .into_iter()
+                    .map(|monitor| monitor.scale_factor())
+                    .max_by(f64::total_cmp)
+            })
+            .or_else(|| {
+                app.get_webview_window("launchpad")
+                    .and_then(|window| window.scale_factor().ok())
+            })
             .unwrap_or(1.0);
         let size = (88.0 * scale).ceil().clamp(16.0, 256.0) as u32;
         // 只预热首批图标，避免启动时为全部应用集中读取图标。
@@ -296,20 +306,26 @@ pub(crate) fn icon_bytes_for_name(state: &AppState, name: &str, size: u32) -> Op
     icon_bytes(state, &entry.id, size).ok()
 }
 
-fn monitor_for(window: &tauri::WebviewWindow, x: f64, y: f64) -> Option<tauri::Monitor> {
-    let scale = window.scale_factor().unwrap_or(1.0);
-    let (sx, sy) = (x * scale, y * scale);
-    let monitors = window.available_monitors().ok()?;
-    monitors
-        .into_iter()
-        .find(|monitor| {
-            let origin = monitor.position();
-            let size = monitor.size();
-            sx >= origin.x as f64
-                && sx < (origin.x + size.width as i32) as f64
-                && sy >= origin.y as f64
-                && sy < (origin.y + size.height as i32) as f64
-        })
+fn monitor_for(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    x: f64,
+    y: f64,
+) -> Option<tauri::Monitor> {
+    if let Ok(monitors) = window.available_monitors() {
+        if let Some((sx, sy)) = actions::physical_pet_interaction_point(app, x, y) {
+            let rects: Vec<(f64, f64, f64, f64)> = monitors
+                .iter()
+                .map(actions::physical_monitor_rect)
+                .collect();
+            if let Some(index) = actions::nearest_monitor_index(&rects, sx, sy) {
+                return monitors.into_iter().nth(index);
+            }
+        }
+    }
+    app.get_webview_window("pet")
+        .and_then(|pet| pet.current_monitor().ok().flatten())
+        .or_else(|| window.current_monitor().ok().flatten())
         .or_else(|| window.primary_monitor().ok().flatten())
 }
 
@@ -320,11 +336,19 @@ pub(crate) fn show_launchpad(app: AppHandle, x: f64, y: f64) -> Result<(), Strin
     let window = app
         .get_webview_window("launchpad")
         .ok_or_else(|| "启动台窗口不存在".to_string())?;
-    if let Some(monitor) = monitor_for(&window, x, y) {
+    if let Some(monitor) = monitor_for(&app, &window, x, y) {
         let origin = monitor.position();
         let size = monitor.size();
-        let _ = window.set_position(PhysicalPosition::new(origin.x, origin.y));
-        let _ = window.set_size(PhysicalSize::new(size.width, size.height));
+        #[cfg(target_os = "windows")]
+        let _ = os::set_window_bounds(&window, origin.x, origin.y, size.width, size.height);
+        #[cfg(target_os = "linux")]
+        {
+            let scale = monitor.scale_factor();
+            if os::global_coordinates_available() {
+                let _ = window.set_position(origin.to_logical::<f64>(scale));
+            }
+            let _ = window.set_size(size.to_logical::<f64>(scale));
+        }
     }
     if let Some(pet) = app.get_webview_window("pet") {
         let _ = pet.set_always_on_top(false);

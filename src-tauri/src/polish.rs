@@ -4,7 +4,11 @@ use regex::Regex;
 use serde::Deserialize;
 use std::sync::LazyLock;
 
-const KEYRING_SERVICE: &str = "com.appsnapshot.snapshot";
+const KEYRING_SERVICE: &str = if cfg!(debug_assertions) {
+    "com.appsnapshot.snapshot.dev"
+} else {
+    "com.appsnapshot.snapshot"
+};
 const KEYRING_USER: &str = "polish-api-key";
 
 /// 待润色草稿的长度上限（字符）
@@ -98,6 +102,28 @@ fn keyring_entry() -> Result<keyring::Entry, String> {
     keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(format_keyring_error)
 }
 
+// Keep URL and key together in the system vault so even a restored settings backup
+// cannot silently redirect a newly saved credential. Existing keys are single-line.
+fn key_for_url(secret: String, url: &str) -> Result<String, String> {
+    match secret.split_once('\n') {
+        Some((owner, key)) if same_base_url(owner, url) => Ok(key.to_owned()),
+        Some(_) => Err("接口地址改了，请重新填写 API Key".into()),
+        None => Ok(secret),
+    }
+}
+
+fn read_secret() -> Result<Option<String>, String> {
+    match keyring_entry()?.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(format_keyring_error(e)),
+    }
+}
+
+fn saved_key(url: &str) -> Result<String, String> {
+    key_for_url(read_secret()?.ok_or("无法读取已保存的 API Key")?, url)
+}
+
 pub(crate) fn has_api_key() -> bool {
     keyring_entry()
         .and_then(|entry| entry.get_password().map_err(format_keyring_error))
@@ -114,19 +140,51 @@ pub(crate) async fn save_prompt_settings(
         if !input.base_url.trim().is_empty() {
             validate_base_url(&input.base_url)?;
         }
-        if let Some(key) = input.api_key.as_ref().filter(|key| !key.trim().is_empty()) {
-            keyring_entry()?
-                .set_password(key.trim())
-                .map_err(format_keyring_error)?;
-        }
         let mut settings = state.settings.lock();
-        settings.base_url = input.base_url.trim().into();
-        settings.model = input.model.trim().into();
-        settings.templates = input.templates;
-        settings.active_template_id = input.active_template_id;
-        settings.has_api_key = has_api_key();
-        persist_settings(&state.settings_path, &settings)?;
-        let result = settings.clone();
+        let mut next = settings.clone();
+        let url = input.base_url.trim();
+        let new_key = input
+            .api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        let address_changed =
+            !same_base_url(&settings.base_url, url) && settings.base_url.trim() != url;
+        let previous = if new_key.is_some() || (address_changed && !settings.base_url.is_empty()) {
+            read_secret()?
+        } else {
+            None
+        };
+        if address_changed && new_key.is_none() && (settings.has_api_key || previous.is_some()) {
+            return Err("接口地址改了，请重新填写 API Key".into());
+        }
+        next.base_url = url.into();
+        next.model = input.model.trim().into();
+        next.templates = input.templates;
+        next.active_template_id = input.active_template_id;
+        if let Some(key) = new_key {
+            if url.is_empty() || url.contains(['\n', '\r']) || key.contains(['\n', '\r']) {
+                return Err("Base URL 无效".into());
+            }
+            keyring_entry()?
+                .set_password(&format!("{url}\n{key}"))
+                .map_err(format_keyring_error)?;
+            next.has_api_key = true;
+        }
+        if let Err(error) = persist_settings(&state.settings_path, &next) {
+            if new_key.is_some() {
+                let entry = keyring_entry()?;
+                match previous {
+                    Some(secret) => entry.set_password(&secret),
+                    None => entry.delete_credential(),
+                }
+                .map_err(format_keyring_error)?;
+            }
+            return Err(error);
+        }
+        *settings = next.clone();
+        drop(settings);
+        let result = next;
         emit_settings(app, &result);
         Ok(result)
     })
@@ -137,11 +195,11 @@ pub(crate) async fn save_prompt_settings(
 #[tauri::command]
 pub(crate) async fn clear_api_key(app: AppHandle) -> Result<Settings, String> {
     on_worker(app, move |app, state| {
+        let mut settings = state.settings.lock();
         match keyring_entry()?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => {}
             Err(error) => return Err(format_keyring_error(error)),
         }
-        let mut settings = state.settings.lock();
         settings.has_api_key = false;
         let result = settings.clone();
         emit_settings(app, &result);
@@ -221,12 +279,11 @@ pub(crate) async fn fetch_models(
     let endpoint = make_models_endpoint(&base_url)?;
     let key = {
         let settings = state.settings.lock();
-        models_key(api_key, &settings.base_url, settings.has_api_key, &base_url)?
-    };
-    let key = match key {
-        Some(ModelsKey::Typed(key)) => Some(key),
-        Some(ModelsKey::Saved) => keyring_entry()?.get_password().ok(),
-        None => None,
+        match models_key(api_key, &settings.base_url, settings.has_api_key, &base_url)? {
+            Some(ModelsKey::Typed(key)) => Some(key),
+            Some(ModelsKey::Saved) => Some(saved_key(&base_url)?),
+            None => None,
+        }
     };
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -302,11 +359,7 @@ async fn run_polish(
         return Err("尚未配置润色服务，请先在 Prompt 页面完成配置".into());
     }
     let api_key = if settings.has_api_key {
-        Some(
-            keyring_entry()?
-                .get_password()
-                .map_err(|_| "无法读取已保存的 API Key".to_string())?,
-        )
+        Some(saved_key(&settings.base_url)?)
     } else {
         None
     };
@@ -460,8 +513,8 @@ fn validate_base_url(base_url: &str) -> Result<&str, String> {
 }
 
 fn same_base_url(saved: &str, requested: &str) -> bool {
-    let normalize = |value: &str| value.trim().trim_end_matches('/').to_ascii_lowercase();
-    !saved.trim().is_empty() && normalize(saved) == normalize(requested)
+    let normalize = |value: &str| reqwest::Url::parse(value.trim().trim_end_matches('/')).ok();
+    normalize(saved).is_some_and(|url| Some(url) == normalize(requested))
 }
 
 fn has_version_suffix(path: &str) -> bool {
@@ -550,6 +603,17 @@ mod tests {
             Ok(None)
         ));
         assert!(models_key(None, "", true, saved).is_err());
+    }
+
+    #[test]
+    fn vault_entry_survives_url_formatting_but_not_a_provider_or_path_change() {
+        let secret = "https://EXAMPLE.com/Team/\nabc";
+        assert_eq!(
+            key_for_url(secret.into(), "https://example.com/Team").unwrap(),
+            "abc"
+        );
+        assert!(key_for_url(secret.into(), "https://example.com/team").is_err());
+        assert!(key_for_url(secret.into(), "https://other.example/Team").is_err());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! 润色历史：每次成功润色后保存原文、结果、规则和时间。
 //!
 //! 和截图历史一样只从本机界面读取；正文可能很长，所以单独放一个可丢弃的
-//! JSON 文件，不塞进设置里的活动列表。记录会一直保留。
+//! JSON 文件，不塞进设置里的活动列表。用户可逐条删除或清空。
 
 use super::*;
 use serde::Deserialize;
@@ -30,6 +30,18 @@ impl PromptHistory {
             entries,
             counter: 0,
         }
+    }
+
+    fn remove(&mut self, ids: &[String]) -> Result<(), String> {
+        let ids: std::collections::HashSet<_> = ids.iter().collect();
+        let kept: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|e| !ids.contains(&e.id))
+            .collect();
+        storage::write_pruned_json(&self.path, &kept)?;
+        self.entries.retain(|e| !ids.contains(&e.id));
+        Ok(())
     }
 
     fn push(
@@ -81,6 +93,16 @@ pub(crate) fn list_prompt_history(state: State<'_, AppState>) -> Vec<PromptHisto
     state.prompt_history.lock().entries.clone()
 }
 
+#[tauri::command]
+pub(crate) async fn delete_prompt_history(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
+    on_worker(app, move |app, state| {
+        state.prompt_history.lock().remove(&ids)?;
+        let _ = app.emit("prompt-history-changed", ());
+        Ok(())
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +142,17 @@ mod tests {
         assert_eq!(restored.entries[0].polished, "润色二");
         assert_eq!(restored.entries[0].template, "规则二");
         assert!(restored.entries[0].created_at > 0);
+    }
+
+    #[test]
+    fn deletion_survives_corrupt_primary() {
+        let dir = TestDir::new();
+        let path = dir.0.join("prompt-history.json");
+        let mut history = PromptHistory::load(path.clone());
+        let entry = history.push("private", "secret", "rule").unwrap();
+        history.remove(&[entry.id]).unwrap();
+        fs::write(&path, "{").unwrap();
+        assert!(PromptHistory::load(path).entries.is_empty());
     }
 
     #[test]

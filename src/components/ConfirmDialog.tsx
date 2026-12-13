@@ -24,18 +24,20 @@ export function ConfirmDialog({
   const { t } = useI18n();
   useEffect(() => {
     confirmRef.current?.focus();
+  }, []);
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        onCancel();
+        if (!busy) onCancel();
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onCancel]);
+  }, [busy, onCancel]);
 
   return createPortal(
-    <div className={`dialog-backdrop ${leaving ? "is-leaving" : ""}`} onClick={onCancel}>
+    <div className={`dialog-backdrop ${leaving ? "is-leaving" : ""}`} onClick={() => !busy && onCancel()}>
       <div
         className="dialog"
         role="alertdialog"

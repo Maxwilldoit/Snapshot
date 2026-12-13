@@ -1,0 +1,152 @@
+.region-view,
+.pin-view {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+.region-view {
+  cursor: crosshair;
+  background: #111;
+}
+.region-view canvas,
+.pin-view img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  -webkit-user-drag: none;
+}
+.pin-view { border-radius: 3px; }
+.pin-view::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 35%), inset 0 0 0 1px rgb(255 255 255 / 46%);
+  pointer-events: none;
+}
+.pin-view.is-locked { pointer-events: none; }
+.pin-view.is-locked::after { opacity: 0.55; }
+.pin-view img {
+  object-fit: contain;
+  cursor: grab;
+}
+.region-view canvas,
+.region-view div {
+  pointer-events: none;
+}
+.region-dim {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 29%);
+}
+.region-outline {
+  position: absolute;
+  box-shadow:
+    0 0 0 1px white,
+    0 0 0 2px rgb(0 0 0 / 52%),
+    0 0 0 200vmax rgb(0 0 0 / 42%);
+}
+.region-size,
+.region-guide,
+.pin-controls {
+  position: absolute;
+  color: white;
+  background: rgb(26 26 28 / 86%);
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.region-size, .region-guide {
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 22%), 0 1px 5px rgb(0 0 0 / 18%);
+  line-height: 16px;
+  white-space: nowrap;
+}
+.region-size { font-family: var(--font-mono); }
+.region-outline.is-adjusting { pointer-events: auto; cursor: move; }
+.region-outline i {
+  position: absolute; top: 0; left: 0;
+  width: 12px; height: 12px;
+  transform: translate(-50%, -50%);
+  cursor: nwse-resize;
+}
+.region-outline i::after {
+  content: "";
+  display: block;
+  margin: 2px;
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 52%), 0 1px 3px rgb(0 0 0 / 25%);
+}
+.region-outline [data-corner$="e"] { left: 100%; }
+.region-outline [data-corner^="s"] { top: 100%; }
+.region-outline [data-corner="ne"], .region-outline [data-corner="sw"] { cursor: nesw-resize; }
+.region-guide div + div { margin-top: 4px; color: rgb(255 255 255 / 82%); }
+.region-guide {
+  text-align: center;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 40px;
+  padding: 8px 14px;
+}
+.pin-controls {
+  z-index: 1;
+  top: 5px;
+  right: 5px;
+  padding: 2px;
+  display: flex;
+  opacity: 0;
+  transition: opacity var(--t-fade);
+}
+.pin-view:hover .pin-controls,
+.pin-controls:focus-within {
+  opacity: 1;
+}
+.pin-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  height: 24px;
+  width: 24px;
+  border: 0;
+  color: white;
+  background: transparent;
+  border-radius: 5px;
+}
+.pin-controls button:hover {
+  background: rgb(255 255 255 / 20%);
+}
+.pin-controls svg {
+  width: 14px;
+  height: 14px;
+}
+@media (max-width: 56px), (max-height: 32px) {
+  .pin-controls {
+    top: 0;
+    right: 0;
+    padding: 0;
+  }
+  .pin-controls button {
+    width: min(24px, 50vw);
+    height: min(24px, 100vh);
+  }
+  .pin-controls svg {
+    max-width: 100%;
+    max-height: 100%;
+  }
+}
+@media (max-width: 56px) and (orientation: portrait) {
+  .pin-controls {
+    flex-direction: column;
+  }
+  .pin-controls button {
+    width: min(24px, 100vw);
+    height: min(24px, 50vh);
+  }
+}

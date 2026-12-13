@@ -1,3 +1,4 @@
+import { emit } from "@tauri-apps/api/event";
 import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import type { PetAsset, PetCatalogAsset, PlatformCapabilities, PromptHistoryEntry, RecordingRecord, SavedPrompt, Settings, SnapshotRecord, TrashEntry } from "../types";
@@ -19,6 +20,7 @@ const parsedDemoCount = Number.parseInt(params.get("demo") ?? "", 10);
 const demoSnapshotCount =
   Number.isFinite(parsedDemoCount) && parsedDemoCount > 0 ? Math.max(1, parsedDemoCount - 3) : 186;
 const windowLabel = params.get("window") ?? "main";
+const petBounds = { x: 0, y: 0, width: 80, height: 80 };
 
 const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
 
@@ -152,6 +154,10 @@ let settings: Settings = {
   shortcutPickWindow: false,
   shortcuts: [
     { action: "snapshot", accelerator: demo ? "CommandOrControl+Shift+A" : null },
+    { action: "region", accelerator: null },
+    { action: "markup", accelerator: null },
+    { action: "pin", accelerator: null },
+    { action: "pins", accelerator: null },
     { action: "fullscreen", accelerator: demo ? "CommandOrControl+Shift+F" : null },
     { action: "record", accelerator: demo ? "CommandOrControl+Alt+R" : null },
     { action: "polish", accelerator: null },
@@ -200,7 +206,7 @@ let recordings: RecordingRecord[] = demo
     ]
   : [];
 
-const promptHistory: PromptHistoryEntry[] = demo
+let promptHistory: PromptHistoryEntry[] = demo
   ? [
       {
         id: "prompt-demo-1",
@@ -249,7 +255,9 @@ const capabilities: PlatformCapabilities = {
   autostart: { available: true },
   ...(previewOs === "linux" ? { scrolling: { available: true } } : {}),
   includeCursor: { available: true },
-  clipboardHistory: { available: previewOs !== "windows" },
+  textRecognition: { available: true },
+  region: { available: true },
+  clipboardHistory: { available: true },
 };
 
 let clipboardHistory = demo
@@ -260,9 +268,9 @@ let clipboardHistory = demo
     ]
   : [];
 
-const idleRecording = { active: false, target: null, startedAt: null };
+const idleRecording = { phase: "idle", target: null, startedAt: null };
 const defaultSnapshotDir = () => (demo ? "D:\\Dropbox\\工作\\2026\\截图归档\\应用快照\\原始文件" : "~/Pictures/Snapshot");
-const defaultRecordingDir = "~/Downloads";
+const defaultRecordingDir = "~/Downloads/Snapshot/Recordings";
 let trashEntries: TrashEntry[] = [];
 let trashSequence = 0;
 
@@ -272,12 +280,11 @@ function moveToTrash(ids: string[], kind: TrashEntry["kind"]) {
     const moved = snapshots.filter((record) => ids.includes(record.id));
     trashEntries.unshift(...moved.map((record) => ({ id: `trash-${++trashSequence}`, trashedAt, kind, record } as const)));
     snapshots = snapshots.filter((record) => !ids.includes(record.id));
-    return structuredClone(snapshots);
+    return;
   }
   const moved = recordings.filter((record) => ids.includes(record.id));
   trashEntries.unshift(...moved.map((record) => ({ id: `trash-${++trashSequence}`, trashedAt, kind, record } as const)));
   recordings = recordings.filter((record) => !ids.includes(record.id));
-  return structuredClone(recordings);
 }
 
 /** 改设置的命令在预览里也要「生效」，页面才能照常来回切换 */
@@ -286,10 +293,33 @@ function update(patch: Partial<Settings>): Settings {
   return structuredClone(settings);
 }
 
+let regionUrl = "";
+let lockedPins: string[] = [];
 async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
   // 入参形状由 backend.ts 那一侧的类型保证，这里只是假后端，不再重复校验
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const args = (payload ?? {}) as Record<string, any>;
+  if (windowLabel === "pet") {
+    // The preview uses one virtual screen, independent of the user's desktop.
+    switch (command) {
+      case "plugin:window|scale_factor": return 1;
+      case "plugin:window|outer_position": return { x: petBounds.x, y: petBounds.y };
+      case "plugin:window|outer_size": return { width: petBounds.width, height: petBounds.height };
+      case "plugin:window|set_position": Object.assign(petBounds, args.value.position); return;
+      case "plugin:window|set_size": Object.assign(petBounds, args.value.size); return;
+      case "plugin:window|current_monitor":
+      case "plugin:window|available_monitors": {
+        const area = { position: { x: 0, y: 0 }, size: { width: window.innerWidth, height: window.innerHeight } };
+        const monitor = { ...area, name: "Preview", scaleFactor: 1, workArea: area };
+        return command === "plugin:window|current_monitor" ? monitor : [monitor];
+      }
+      case "set_pet_bounds": {
+        const { x, y, width, height, shiftX, shiftY, canvas } = args;
+        Object.assign(petBounds, { x, y, width, height });
+        return canvas ? { x: canvas.left - shiftX, y: canvas.top - shiftY } : { x: 0, y: 0 };
+      }
+    }
+  }
   switch (command) {
     case "load_settings":
       return structuredClone(settings);
@@ -381,10 +411,40 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       return ["gpt-4.1", "gpt-4.1-mini", "gpt-4o-mini"];
     case "get_previous_app":
       return { id: null, pid: null, name: "上一个应用", title: "等待切换应用" };
+    case "overlay_status": {
+      const pinned = windowLabel.startsWith("pin-");
+      return { pinned, visible: pinned, locked: lockedPins };
+    }
+    case "set_pin_locked":
+      lockedPins = args.locked ? [windowLabel] : [];
+      await emit("overlays-changed", { pinned: true, visible: true, locked: lockedPins });
+      return;
+    case "current_region": {
+      const record = snapshots[0];
+      if (!record) return null;
+      const { width, height } = record;
+      const image = new Image();
+      image.src = demoSnapshotImage(record);
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(image, 0, 0);
+      if (regionUrl) URL.revokeObjectURL(regionUrl);
+      regionUrl = URL.createObjectURL(new Blob([ctx.getImageData(0, 0, width, height).data]));
+      return { id: 1, width, height, text: true };
+    }
+    case "cancel_region": case "finish_region":
+      URL.revokeObjectURL(regionUrl);
+      return;
+    case "pin_snapshot": case "show_overlay": return;
     case "capture_window":
     case "run_action":
       return "预览模式下不会读取系统窗口";
-    case "toggle_recording":
+    case "open_recording_location":
+    case "start_recording":
+    case "stop_recording":
     case "get_recording_status":
       return idleRecording;
     case "polish_clipboard":
@@ -399,15 +459,39 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       return settings.saveDir || defaultSnapshotDir();
     case "open_recordings_dir":
     case "get_recording_dir":
-      return settings.recordingDir || defaultRecordingDir;
+      return settings.recordingDir || (settings.saveDir ? settings.saveDir + "/Recordings" : defaultRecordingDir);
     case "set_app_language":
       return undefined;
     case "launchpad_state":
       return { apps: [], order: [], folders: [] };
+    case "set_media_flags": {
+      const record = (args.kind === "snapshot" ? snapshots : recordings).find((item) => item.id === args.id);
+      if (record) { record.favorite = args.favorite; record.pinned = args.pinned; }
+      return;
+    }
+    case "copy_image_text": return;
+    case "search_image_text": {
+      const query = String(args.query).trim().toLowerCase();
+      if (!query) return {};
+      const terms = [...new Set(query.split(/\s+/))];
+      const keys = terms.length > 1 && terms.length <= 8 ? [query, ...terms] : [query];
+      return Object.fromEntries(keys.map((key) => {
+        const parts = key.split(/\s+/);
+        return [key, snapshots.filter((item) => {
+          const text = (item.appName + " " + item.width + " × " + item.height).toLowerCase();
+          return parts.every((part) => text.includes(part));
+        }).map((item) => item.id)];
+      }));
+    }
+    case "history_storage": return {trash:trashEntries.reduce((sum, item) => sum + item.record.sizeBytes, 0), thumbnails: 0, ocr: 0};
+    case "clear_thumbnails": return;
     case "list_snapshots":
       return structuredClone(snapshots);
     case "list_recordings":
       return structuredClone(recordings);
+    case "delete_prompt_history":
+      promptHistory = promptHistory.filter((item) => !(args.ids as string[]).includes(item.id));
+      return;
     case "list_prompt_history":
       return structuredClone(promptHistory);
     case "list_clipboard_history":
@@ -479,8 +563,8 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       const record = snapshots[0];
       return record ? { id: 1, title: record.appName, imageData: demoSnapshotImage(record) } : null;
     }
-    case "annotate_save_copy":
-      return "已存入历史记录";
+    case "commit_markup":
+      return null;
     case "list_capturable_windows":
       return demo
         ? [
@@ -508,6 +592,7 @@ export function installPreviewBackend() {
   internals.convertFileSrc = (path, protocol) => {
     const [kind, id] = path.split("/");
     if (protocol === "media") {
+      if (kind === "region") return regionUrl;
       if (kind === "snapshot" || kind === "thumb") {
         if (id.startsWith("snap-")) {
           const idx = Number.parseInt(id.slice(5), 10);

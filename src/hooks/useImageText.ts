@@ -1,0 +1,40 @@
+import { useEffect, useState } from "react";
+import { onTextIndexChanged, searchImageText } from "../lib/backend";
+import { errorText, useApp } from "../app/context";
+
+export function useImageText(query: string, enabled: boolean) {
+  const { notify } = useApp();
+  const [result, setResult] = useState<{ query: string; byToken: Map<string, Set<string>> } | null>(null);
+  useEffect(() => {
+    setResult(null);
+    const lower = query.trim().toLowerCase();
+    if (!enabled || !lower) return;
+    let revision = 0;
+    let alive = true;
+    let timer = 0;
+    const schedule = () => {
+      if (!alive) return;
+      window.clearTimeout(timer);
+      const mine = ++revision;
+      timer = window.setTimeout(() => {
+        void searchImageText(lower)
+          .then((matches) => {
+            if (!alive || revision !== mine) return;
+            const byToken = new Map(Object.entries(matches).map(([key, ids]) => [key, new Set(ids)]));
+            setResult({ query, byToken });
+          })
+          .catch((error) => {
+            if (alive && revision === mine) notify(errorText(error), "error");
+          });
+      }, 180);
+    };
+    schedule();
+    const pending = onTextIndexChanged(schedule);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      void pending.then((off) => off()).catch(() => {});
+    };
+  }, [query, enabled, notify]);
+  return enabled && result?.query === query ? result.byToken : undefined;
+}

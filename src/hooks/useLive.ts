@@ -5,23 +5,11 @@ import {
 } from "../lib/backend";
 import type { RecordingStatus } from "../types";
 
-/** 订阅一个 Tauri 事件；卸载时取消 */
-function useTauriListener(subscribe: () => Promise<() => void>) {
-  useEffect(() => {
-    const pending = subscribe();
-    return () => {
-      void pending.then((unlisten) => unlisten()).catch(() => {});
-    };
-    // 只订阅一次：回调里用的都是 setState
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-}
-
-const idle: RecordingStatus = { active: false, target: null, startedAt: null };
+const idle: RecordingStatus = { phase: "idle", target: null, startedAt: null };
 
 function sameRecordingStatus(left: RecordingStatus, right: RecordingStatus): boolean {
   return (
-    left.active === right.active &&
+    left.phase === right.phase &&
     left.target === right.target &&
     left.startedAt === right.startedAt &&
     left.message === right.message
@@ -31,19 +19,29 @@ function sameRecordingStatus(left: RecordingStatus, right: RecordingStatus): boo
 export function useRecordingStatus() {
   const [status, setStatus] = useState<RecordingStatus>(idle);
   useEffect(() => {
-    getRecordingStatus()
-      .then((value) => {
-        const next = value ?? idle;
-        setStatus((current) => (sameRecordingStatus(current, next) ? current : next));
-      })
-      .catch(() => {});
-  }, []);
-  useTauriListener(() =>
-    onRecordingChanged((value) => {
+    let active = true;
+    let observedEvent = false;
+    function update(value: RecordingStatus) {
+      if (!active) return;
       const next = value ?? idle;
       setStatus((current) => (sameRecordingStatus(current, next) ? current : next));
-    }),
-  );
+    }
+    const listener = onRecordingChanged((value) => {
+      observedEvent = true;
+      update(value);
+    });
+    void listener.then(() => {
+      if (active && !observedEvent) {
+        return getRecordingStatus().then((value) => {
+          if (!observedEvent) update(value);
+        });
+      }
+    }).catch(() => {});
+    return () => {
+      active = false;
+      void listener.then((off) => off()).catch(() => {});
+    };
+  }, []);
   return status;
 }
 

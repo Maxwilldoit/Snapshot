@@ -8,6 +8,8 @@ use serde::Serialize;
 pub(crate) struct PlatformCapabilities {
     pub(crate) os: String,
     pub(crate) display_server: String,
+    pub(crate) text_recognition: CapabilityStatus,
+    pub(crate) region: CapabilityStatus,
     pub(crate) recording: CapabilityStatus,
     pub(crate) recording_system_audio: CapabilityStatus,
     pub(crate) recording_microphone: CapabilityStatus,
@@ -16,7 +18,7 @@ pub(crate) struct PlatformCapabilities {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) scrolling: Option<CapabilityStatus>,
     pub(crate) include_cursor: CapabilityStatus,
-    /// 剪贴板历史：macOS 与 Linux 支持；Windows 不下发可用
+    /// 平台可安全采样剪贴板时启用
     pub(crate) clipboard_history: CapabilityStatus,
 }
 
@@ -47,6 +49,9 @@ impl CapabilityStatus {
 }
 
 #[tauri::command]
-pub(crate) fn platform_capabilities() -> PlatformCapabilities {
-    os::capabilities()
+pub(crate) async fn platform_capabilities() -> Result<PlatformCapabilities, String> {
+    // Some probes launch a local helper. Never block the desktop event loop.
+    tauri::async_runtime::spawn_blocking(os::capabilities)
+        .await
+        .map_err(|error| error.to_string())
 }
