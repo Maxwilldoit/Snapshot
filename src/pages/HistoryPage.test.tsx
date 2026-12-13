@@ -210,6 +210,7 @@ describe("history opens markup directly and previews uncompressed media on hover
       if (command === "pin_snapshot") pin(invokeArgs(args).id);
     });
     fireEvent.contextMenu(await screen.findByRole("button", { name: "标注：Alpha" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["多选", "复制", "贴到桌面", "收藏", "置顶", "删除"]);
     expect(screen.queryByRole("menuitem", { name: "标注" })).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "贴到桌面" }));
     await waitFor(() => expect(pin).toHaveBeenCalledWith("1"));
