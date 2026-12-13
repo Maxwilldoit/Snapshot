@@ -193,13 +193,13 @@ export const openRecordingsDir = () => invoke<string>("open_recordings_dir");
 export const getRecordingDir = () => invoke<string>("get_recording_dir");
 
 /** 删掉选中的若干张；「全选再删」就是清空。返回删完后的列表 */
-export const deleteSnapshots = (ids: string[]) => invoke<SnapshotRecord[]>("delete_snapshots", { ids });
+export const deleteSnapshots = (ids: string[]) => invoke<void>("delete_snapshots", { ids });
 
 /** 历史页的录像：后端扫保存目录，新的在前；正在录的那段不在内 */
 export const listRecordings = () => invoke<RecordingRecord[]>("list_recordings");
 
 /** 删掉选中的几段录像，返回删完后的列表 */
-export const deleteRecordings = (ids: string[]) => invoke<RecordingRecord[]>("delete_recordings", { ids });
+export const deleteRecordings = (ids: string[]) => invoke<void>("delete_recordings", { ids });
 
 export const listTrash = () => invoke<TrashEntry[]>("list_trash");
 export const restoreTrash = (id: string) => invoke<void>("restore_trash", { id });

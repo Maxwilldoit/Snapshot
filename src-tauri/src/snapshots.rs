@@ -412,18 +412,11 @@ pub(crate) fn read_thumbnail(state: &AppState, id: &str) -> Result<Vec<u8>, Stri
 }
 
 #[tauri::command]
-pub(crate) async fn delete_snapshots(
-    app: AppHandle,
-    ids: Vec<String>,
-) -> Result<Vec<SnapshotRecord>, String> {
+pub(crate) async fn delete_snapshots(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
     on_worker(app, move |app, state| delete_snapshots_now(app, state, ids)).await
 }
 
-fn delete_snapshots_now(
-    app: &AppHandle,
-    state: &AppState,
-    ids: Vec<String>,
-) -> Result<Vec<SnapshotRecord>, String> {
+fn delete_snapshots_now(app: &AppHandle, state: &AppState, ids: Vec<String>) -> Result<(), String> {
     let dir = history_dir(state);
     let index_path = dir.join("index.json");
     let _trash_guard = state.trash_lock.lock();
@@ -438,7 +431,7 @@ fn delete_snapshots_now(
         remove_thumbnail_files(state, &record.id);
     }
     let _ = app.emit("snapshots-changed", ());
-    Ok(kept)
+    Ok(())
 }
 
 fn update_snapshot_history(
