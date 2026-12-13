@@ -199,105 +199,6 @@ pub(crate) fn ui_text(zh: &'static str, en: &'static str) -> &'static str {
     }
 }
 
-/// 桌宠窗口左上角的 y 上限：窗口底边最多贴到工作区底边，也就是任务栏上沿。
-fn pet_top_limit(work_area_bottom: i32, window_height: i32) -> i32 {
-    work_area_bottom - window_height.max(0)
-}
-
-/// 前端按显示器短边缩放；每个素材的 baseScale 只在 localStorage 中，取其上限 200%。
-/// 输入和结果均为物理像素，不再乘显示器的 DPI 缩放系数。
-fn max_pet_side(monitor_size: PhysicalSize<u32>, pet_scale: u32) -> i64 {
-    (f64::from(monitor_size.width.min(monitor_size.height))
-        * 0.19
-        * (f64::from(pet_scale) / 100.0)
-        * 2.0)
-        .ceil() as i64
-}
-
-fn can_restore_pet_position(
-    saved: &settings::PetPosition,
-    monitor_origin: PhysicalPosition<i32>,
-    monitor_size: PhysicalSize<u32>,
-    window_height: i32,
-    pet_scale: u32,
-) -> bool {
-    // 横向只要求保守最大方窗与屏幕相交，允许可见 body 贴边时透明外圈在屏幕外。
-    // 纵向仍要求初始窗口完全在屏幕内；宽整数也避免旧配置的极端坐标相加溢出。
-    let x = i64::from(saved.x);
-    let y = i64::from(saved.y);
-    let left = i64::from(monitor_origin.x);
-    let top = i64::from(monitor_origin.y);
-    x < left + i64::from(monitor_size.width)
-        && x + max_pet_side(monitor_size, pet_scale) > left
-        && y >= top
-        && y + i64::from(window_height) <= top + i64::from(monitor_size.height)
-}
-
-#[derive(Clone, Copy)]
-struct PetMonitorGeometry {
-    origin: PhysicalPosition<i32>,
-    size: PhysicalSize<u32>,
-    work_origin: PhysicalPosition<i32>,
-    work_size: PhysicalSize<u32>,
-    scale: f64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct InitialPetPlacement {
-    physical_position: PhysicalPosition<i32>,
-    physical_size: PhysicalSize<u32>,
-    logical_position: tauri::LogicalPosition<f64>,
-}
-
-fn resolve_initial_pet_placement(
-    saved: Option<&settings::PetPosition>,
-    monitors: &[PetMonitorGeometry],
-    primary_index: Option<usize>,
-    logical_size: (f64, f64),
-    pet_scale: u32,
-) -> Option<InitialPetPlacement> {
-    let (logical_width, logical_height) = logical_size;
-    let build = |x: i32, y: i32, scale: f64| {
-        let scale = scale.max(0.1);
-        let physical_position = PhysicalPosition::new(x, y);
-        let physical_size = PhysicalSize::new(
-            (logical_width * scale).round().max(1.0) as u32,
-            (logical_height * scale).round().max(1.0) as u32,
-        );
-        let logical_position = physical_position.to_logical::<f64>(scale);
-        InitialPetPlacement {
-            physical_position,
-            physical_size,
-            logical_position,
-        }
-    };
-    if let Some(saved) = saved {
-        if let Some(found) = monitors.iter().find_map(|monitor| {
-            let scale = monitor.scale.max(0.1);
-            let height = (logical_height * scale).round().max(1.0) as i32;
-            if !can_restore_pet_position(saved, monitor.origin, monitor.size, height, pet_scale) {
-                return None;
-            }
-            // 旧配置允许存到任务栏下面；启动时先把底边收回到工作区内。
-            let bottom = monitor.work_origin.y + monitor.work_size.height as i32;
-            Some(build(
-                saved.x,
-                saved.y.min(pet_top_limit(bottom, height)),
-                scale,
-            ))
-        }) {
-            return Some(found);
-        }
-    }
-    let primary = monitors.get(primary_index?)?;
-    let scale = primary.scale.max(0.1);
-    let width = (logical_width * scale).round().max(1.0) as i32;
-    let height = (logical_height * scale).round().max(1.0) as i32;
-    let x = primary.origin.x + primary.size.width as i32 - width - 32;
-    let y = primary.origin.y + (primary.size.height as i32 - height) / 2;
-    Some(build(x, y, scale))
-}
-
 fn should_show_main_window(started_at_login: bool, tray_available: bool) -> bool {
     !started_at_login || !tray_available
 }
@@ -382,6 +283,8 @@ pub fn run() {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    let can_place_pet = os::global_coordinates_available();
     tauri::Builder::default()
         // 必须第一个注册：WebView2 的用户数据目录是独占锁，
         // 第二个实例抢不到就会静默退出（用户看到的是"双击没反应"）。
@@ -448,49 +351,9 @@ pub fn run() {
             let settings = state.settings.lock().clone();
             let tracker = state.tracker.clone();
             if let Some(window) = app.get_webview_window("pet") {
-                let window_scale = window.scale_factor().unwrap_or(1.0).max(0.1);
-                let logical_size = window
-                    .outer_size()
-                    .ok()
-                    .filter(|size| size.width > 0 && size.height > 0)
-                    .map(|size| {
-                        (
-                            f64::from(size.width) / window_scale,
-                            f64::from(size.height) / window_scale,
-                        )
-                    })
-                    .unwrap_or((80.0, 80.0));
-                let to_geom = |m: &tauri::Monitor| {
-                    let area = m.work_area();
-                    PetMonitorGeometry {
-                        origin: *m.position(),
-                        size: *m.size(),
-                        work_origin: area.position,
-                        work_size: area.size,
-                        scale: m.scale_factor(),
-                    }
-                };
-                let mut monitors: Vec<PetMonitorGeometry> = window
-                    .available_monitors()
-                    .unwrap_or_default()
-                    .iter()
-                    .map(to_geom)
-                    .collect();
-                let primary_geom = window.primary_monitor().ok().flatten().map(|m| to_geom(&m));
-                let primary_index = primary_geom.and_then(|primary| {
-                    monitors
-                        .iter()
-                        .position(|m| m.origin == primary.origin && m.size == primary.size)
-                        .or_else(|| {
-                            monitors.push(primary);
-                            Some(monitors.len() - 1)
-                        })
-                });
-                if let Some(placement) = resolve_initial_pet_placement(
+                if let Some(placement) = pet_position::initial_placement(
+                    &window,
                     settings.pet_position.as_ref(),
-                    &monitors,
-                    primary_index,
-                    logical_size,
                     settings.pet_scale,
                 ) {
                     #[cfg(target_os = "windows")]
@@ -512,7 +375,7 @@ pub fn run() {
                     #[cfg(target_os = "linux")]
                     {
                         let _ = (placement.physical_position, placement.physical_size);
-                        if os::global_coordinates_available() {
+                        if can_place_pet {
                             let _ = window.set_position(placement.logical_position);
                         }
                     }
@@ -670,7 +533,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
+        .on_window_event(move |window, event| {
             // WebKit 可能重建内部滚动视图；聚焦时把弹性回弹再关一次。
             #[cfg(target_os = "macos")]
             if matches!(event, WindowEvent::Focused(true)) {
@@ -703,6 +566,10 @@ pub fn run() {
                 }
             } else if window.label() == "pet" {
                 if let WindowEvent::Moved(position) = event {
+                    #[cfg(target_os = "linux")]
+                    if !can_place_pet {
+                        return;
+                    }
                     // 边界由前端按可见内容/脚底锚点统一处理。这里若再按整个透明
                     // 方窗的高度限位，会把已落地的角色推离 Dock，并与拖动反复抢位置。
                     let app = window.app_handle().clone();
@@ -711,10 +578,10 @@ pub fn run() {
                             return;
                         };
                         let (shift_x, shift_y) = *state.pet_frame_shift.lock();
-                        let position = settings::PetPosition {
-                            x: position.x.saturating_sub(shift_x),
-                            y: position.y.saturating_sub(shift_y),
-                        };
+                        let position = settings::PetPosition::new(
+                            position.x.saturating_sub(shift_x),
+                            position.y.saturating_sub(shift_y),
+                        );
                         if !state
                             .pet_position_persistence
                             .record(position, std::time::Instant::now())
@@ -731,7 +598,17 @@ pub fn run() {
                             .next(std::time::Instant::now())
                         {
                             pet_position::NextSave::Wait(delay) => thread::sleep(delay),
-                            pet_position::NextSave::Save { position, revision } => {
+                            pet_position::NextSave::Save {
+                                mut position,
+                                revision,
+                            } => {
+                                // Query the actual display only after movement settles, outside both locks.
+                                if let Some(window) = app.get_webview_window("pet") {
+                                    position.remember_display(&window);
+                                }
+                                if !state.pet_position_persistence.is_current(revision) {
+                                    continue;
+                                }
                                 // 全部设置写入仍由同一把锁串行化，避免覆盖同时修改的偏好。
                                 // 原生 Moved 只碰内存队列，磁盘同步再慢也不会阻塞下一次移动。
                                 {
@@ -1001,156 +878,6 @@ mod pet_asset_tests {
             Some("CommandOrControl+Shift+P")
         );
         let _ = fs::remove_file(&path);
-    }
-
-    #[test]
-    fn pet_bottom_stops_at_work_area_edge() {
-        // 底部任务栏：工作区底边 1040，136px 高的桌宠最多把左上角放到 904。
-        assert_eq!(pet_top_limit(1040, 136), 904);
-        // 副屏在负坐标时同样按所在屏幕的工作区算。
-        assert_eq!(pet_top_limit(-80, 200), -280);
-        // 桌宠本身比工作区还高时，也优先守住底边，不让脚落到任务栏下面。
-        assert_eq!(pet_top_limit(600, 900), -300);
-    }
-
-    #[test]
-    fn restores_negative_pet_x_when_maximum_side_overlaps_monitor() {
-        let size = PhysicalSize::new(1920, 1080);
-        assert_eq!(max_pet_side(size, 100), 411);
-        // 初始 80px 方窗完全在屏幕左侧，最终方窗仍可让可见 body 贴住左边。
-        assert!(can_restore_pet_position(
-            &settings::PetPosition { x: -300, y: 400 },
-            PhysicalPosition::new(0, 0),
-            size,
-            80,
-            100,
-        ));
-    }
-
-    #[test]
-    fn restores_pet_x_when_transparent_right_edge_is_offscreen() {
-        // x 保持 1900，初始 80px 窗口的右侧超出屏幕也允许恢复。
-        assert!(can_restore_pet_position(
-            &settings::PetPosition { x: 1900, y: 400 },
-            PhysicalPosition::new(0, 0),
-            PhysicalSize::new(1920, 1080),
-            80,
-            100,
-        ));
-    }
-
-    #[test]
-    fn rejects_pet_positions_far_from_every_monitor() {
-        let monitors = [
-            (PhysicalPosition::new(0, 0), PhysicalSize::new(1920, 1080)),
-            (
-                PhysicalPosition::new(-2560, 0),
-                PhysicalSize::new(2560, 1440),
-            ),
-        ];
-        for (x, y) in [
-            (-10000, 400),
-            (10000, 400),
-            (400, -10000),
-            (400, 10000),
-            (i32::MIN, 400),
-            (i32::MAX, i32::MAX),
-        ] {
-            let saved = settings::PetPosition { x, y };
-            assert!(!monitors.iter().any(|(origin, size)| {
-                can_restore_pet_position(&saved, *origin, *size, 80, 100)
-            }));
-        }
-    }
-
-    #[test]
-    fn restores_pet_on_negative_origin_high_dpi_monitor_in_physical_pixels() {
-        // 200% DPI 的 4K 屏仍使用 3840×2160 物理尺寸，不除以或再乘 DPI。
-        let size = PhysicalSize::new(3840, 2160);
-        assert_eq!(max_pet_side(size, 100), 821);
-        assert_eq!(max_pet_side(size, 150), 1232);
-        assert!(can_restore_pet_position(
-            &settings::PetPosition { x: -4800, y: -2000 },
-            PhysicalPosition::new(-3840, -2160),
-            size,
-            160,
-            150,
-        ));
-    }
-
-    #[test]
-    fn pet_restore_requires_horizontal_overlap_and_keeps_vertical_safety() {
-        for (x, y, expected) in [
-            (-411, 400, false),
-            (-410, 400, true),
-            (1920, 400, false),
-            (400, -1, false),
-            (400, 1000, true),
-            (400, 1001, false),
-        ] {
-            assert_eq!(
-                can_restore_pet_position(
-                    &settings::PetPosition { x, y },
-                    PhysicalPosition::new(0, 0),
-                    PhysicalSize::new(1920, 1080),
-                    80,
-                    100,
-                ),
-                expected,
-                "position ({x}, {y})",
-            );
-        }
-    }
-
-    #[test]
-    fn mixed_dpi_secondary_pet_restore_uses_target_monitor_height_and_logical_position() {
-        let monitors = [
-            PetMonitorGeometry {
-                origin: PhysicalPosition::new(0, 0),
-                size: PhysicalSize::new(3024, 1964),
-                work_origin: PhysicalPosition::new(0, 50),
-                work_size: PhysicalSize::new(3024, 1814),
-                scale: 2.0,
-            },
-            PetMonitorGeometry {
-                origin: PhysicalPosition::new(1512, 0),
-                size: PhysicalSize::new(1920, 1080),
-                work_origin: PhysicalPosition::new(1512, 25),
-                work_size: PhysicalSize::new(1920, 1015),
-                scale: 1.0,
-            },
-            PetMonitorGeometry {
-                origin: PhysicalPosition::new(-1920, 0),
-                size: PhysicalSize::new(1920, 1080),
-                work_origin: PhysicalPosition::new(-1920, 0),
-                work_size: PhysicalSize::new(1920, 1040),
-                scale: 1.0,
-            },
-        ];
-        // Pet parked near the bottom of the 1x right secondary monitor (x = 3200, y = 1000, height = 80 -> 1000 + 80 <= 1080).
-        // Using the 2x primary outer height (160) would have falsely rejected 1000 + 160 > 1080.
-        let saved = settings::PetPosition { x: 3200, y: 1000 };
-        let restored =
-            resolve_initial_pet_placement(Some(&saved), &monitors, Some(0), (80.0, 80.0), 100)
-                .expect("应当在 1x 右副屏恢复");
-        // Clamped to work-area bottom (25 + 1015 - 80 = 960), with 1x logical position (3200, 960)
-        // rather than being halved by the 2x primary window scale to (1600, 480).
-        assert_eq!(restored.physical_position, PhysicalPosition::new(3200, 960));
-        assert_eq!(restored.physical_size, PhysicalSize::new(80, 80));
-        assert_eq!(
-            restored.logical_position,
-            tauri::LogicalPosition::new(3200.0, 960.0)
-        );
-
-        // Negative-origin 1x left secondary monitor similarly preserves (-1200, 960) logical coords.
-        let saved_left = settings::PetPosition { x: -1200, y: 1000 };
-        let restored_left =
-            resolve_initial_pet_placement(Some(&saved_left), &monitors, Some(0), (80.0, 80.0), 100)
-                .expect("应当在 1x 左副屏恢复");
-        assert_eq!(
-            restored_left.logical_position,
-            tauri::LogicalPosition::new(-1200.0, 960.0)
-        );
     }
 
     #[test]
