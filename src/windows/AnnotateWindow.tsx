@@ -1,3 +1,5 @@
+import "../styles/surface.css";
+import "../styles/annotate.css";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";

@@ -5,7 +5,7 @@ import type { PetAsset, PetLayout, Settings } from "../types";
 import { cropPetPlacement, mediaPlacement, petPlacement, petRenderCanvas, type PetRenderCanvas } from "../lib/petFrame";
 import { petWindowSize } from "../lib/petSize";
 import { setupTauriMock } from "../test/tauri";
-import petStyles from "../styles.css?raw";
+import petStyles from "../styles/pet.css?raw";
 import appStyles from "../styles/app.css?raw";
 
 vi.mock("../lib/petAutoScale", () => ({ measurePetScale: vi.fn().mockResolvedValue(null) }));

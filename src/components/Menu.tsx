@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 export function Menu({
   anchor,
   onClose,
+  onBack,
   label,
   align = "end",
   point,
@@ -16,6 +17,7 @@ export function Menu({
 }: {
   anchor: HTMLElement | null;
   onClose: () => void;
+  onBack?: () => void;
   label: string;
   align?: "start" | "end";
   point?: { x: number; y: number };
@@ -44,13 +46,23 @@ export function Menu({
 
   useEffect(() => {
     const first = ref.current?.querySelector<HTMLElement>("[role=menuitem]:not(:disabled), [role=menuitemcheckbox]:not(:disabled)");
-    first?.focus({ preventScroll: true });
+    const focus = (item?: HTMLElement | null) => {
+      item?.focus({ preventScroll: true });
+      item?.scrollIntoView?.({ block: "nearest" });
+    };
+    focus(ref.current?.querySelector<HTMLElement>("[data-menu-return]") ?? first);
     const onDown = (event: MouseEvent) => {
       const target = event.target as Node;
       if (ref.current?.contains(target) || anchor?.contains(target)) return;
       onClose();
     };
     const onKey = (event: KeyboardEvent) => {
+      if (onBack && (event.key === "ArrowLeft" || event.key === "Backspace")) {
+        event.preventDefault();
+        event.stopPropagation();
+        onBack();
+        return;
+      }
       if (event.key === "Escape" || event.key === "Tab") {
         event.preventDefault();
         event.stopPropagation();
@@ -64,7 +76,7 @@ export function Menu({
       event.preventDefault();
       const index = items.indexOf(document.activeElement as HTMLElement);
       const next = event.key === "ArrowDown" ? (index + 1) % items.length : (index - 1 + items.length) % items.length;
-      items[next].focus();
+      focus(items[next]);
     };
     const onScroll = (event: Event) => {
       if (!(event.target instanceof Node) || !ref.current?.contains(event.target)) onClose();
@@ -81,7 +93,7 @@ export function Menu({
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onClose);
     };
-  }, [anchor, onClose, point]);
+  }, [anchor, onClose, onBack, point]);
 
   return createPortal(
     <div
@@ -104,6 +116,8 @@ export function MenuItem({
   disabled = false,
   danger = false,
   trailing,
+  returnFocus,
+  submenu,
 }: {
   children: ReactNode;
   onSelect: () => void;
@@ -112,12 +126,22 @@ export function MenuItem({
   disabled?: boolean;
   danger?: boolean;
   trailing?: ReactNode;
+  returnFocus?: boolean;
+  submenu?: boolean;
 }) {
   return (
     <button
       type="button"
       role={checked === undefined ? "menuitem" : "menuitemcheckbox"}
       aria-checked={checked}
+      aria-haspopup={submenu ? "menu" : undefined}
+      data-menu-return={returnFocus || undefined}
+      onKeyDown={submenu ? (event) => {
+        if (event.key === "ArrowRight") {
+          event.preventDefault();
+          onSelect();
+        }
+      } : undefined}
       disabled={disabled}
       className={`mw-menu-item ${danger ? "is-danger" : ""}`}
       onClick={onSelect}

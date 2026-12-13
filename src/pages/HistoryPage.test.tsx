@@ -118,10 +118,13 @@ describe("history opens markup directly and previews uncompressed media on hover
     await user.click(screen.getByRole("menuitemcheckbox", { name: "仅收藏" }));
     expect(screen.queryByRole("button", { name: "标注：Alpha" })).toBeNull();
     expect(screen.getByRole("button", { name: "标注：Beta" })).toBeTruthy();
-    await user.click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
     await user.click(screen.getByRole("menuitem", { name: /来源应用/ }));
+    await user.keyboard("{ArrowLeft}");
+    expect(document.activeElement?.textContent).toContain("来源应用");
+    await user.keyboard("{ArrowRight}");
     await user.click(screen.getByRole("menuitemcheckbox", { name: "Beta" }));
-    await user.click(trigger);
+    expect(screen.getByRole("button", { name: "清除筛选" }).textContent).toContain("Beta");
     await user.click(screen.getByRole("menuitemcheckbox", { name: "仅录屏" }));
     await user.click(screen.getByRole("button", { name: "清除筛选" }));
     expect(screen.getByRole("button", { name: "标注：Alpha" })).toBeTruthy();
@@ -210,6 +213,33 @@ describe("history opens markup directly and previews uncompressed media on hover
     expect(screen.queryByRole("menuitem", { name: "标注" })).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "贴到桌面" }));
     await waitFor(() => expect(pin).toHaveBeenCalledWith("1"));
+  });
+
+  it("routes tile shortcuts to the hovered or focused item, never to an input or a modal", async () => {
+    const calls: string[] = [];
+    renderHistory((command, args) => {
+      if (["pin_snapshot", "set_media_flags", "copy_snapshot", "delete_snapshots"].includes(command))
+        calls.push(command + ":" + invokeArgs(args).id);
+      if (command === "copy_snapshot") return "已复制";
+    });
+    const tile = await screen.findByRole("button", { name: "标注：Alpha" });
+    fireEvent.pointerEnter(tile, { pointerType: "mouse" });
+    fireEvent.keyDown(window, { key: "p" });
+    fireEvent.keyDown(window, { key: "p", repeat: true });
+    fireEvent.keyDown(window, { key: "f" });
+    await waitFor(() => expect(document.querySelector(".tile-favorite")).toBeTruthy());
+    expect(document.querySelector(".preview-favorite")).toBeTruthy();
+    const input = screen.getByRole("textbox");
+    act(() => input.focus());
+    fireEvent.keyDown(input, { key: "Backspace" });
+    fireEvent.keyDown(input, { key: "c", ctrlKey: true });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    act(() => tile.focus());
+    fireEvent.keyDown(tile, { key: "c", metaKey: true });
+    fireEvent.keyDown(tile, { key: "Delete" });
+    await screen.findByRole("alertdialog");
+    fireEvent.keyDown(window, { key: "p" });
+    expect(calls).toEqual(["pin_snapshot:1", "set_media_flags:1", "copy_snapshot:1"]);
   });
 
   it("right-click copy targets that screenshot and deletion waits for confirmation", async () => {
@@ -632,9 +662,10 @@ describe("history mixes recordings into the timeline", () => {
       </AppContext.Provider>,
     );
 
-    // 录屏比两张截图都新，排在最前；封面是 video，截图仍是 img
+    // 列表不保留播放器，打开查看器才挂载 video。
     await screen.findByRole("button", { name: "播放：Gamma" });
-    expect(document.querySelector(".tile video")).toBeTruthy();
+    expect(document.querySelector(".tile video")).toBeNull();
+    expect(document.querySelector(".tile-video-placeholder")).toBeTruthy();
     expect(document.querySelectorAll(".tile-preview > img:not(.tile-app)").length).toBe(2);
     expect(screen.getByRole("button", { name: "标注：Alpha" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "播放：Gamma" }));

@@ -166,7 +166,7 @@ describe("截图标注：精简工具栏与独立笔刷", () => {
   });
 
   it("工具栏选中态不渲染胶囊底色滑块，也不铺背景阴影", async () => {
-    const styles = (await import("../styles.css?raw")).default;
+    const styles = (await import("../styles/annotate.css?raw")).default;
     await editor();
     render(<style>{styles}</style>);
     const group = screen.getByRole("group", { name: "标注工具" });
