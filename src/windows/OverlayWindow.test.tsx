@@ -41,12 +41,18 @@ async function regionFixture(options: { show?: Promise<void>; load?: Promise<voi
 async function windowFixture(
   label: string,
   size: { width: number; height: number } = { width: innerWidth * 2, height: innerHeight * 2 },
+  position = { x: 0, y: 0 },
 ) {
   const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
   setupTauriMock((command, args) => {
     calls.push({ command, args: invokeArgs(args) });
     if (command === "platform_capabilities") return { textRecognition: { available: true } };
     if (command === "plugin:menu|new") return [45, "pin-menu"];
+    if (command === "plugin:window|outer_position") return position;
+    if (command === "plugin:window|current_monitor") {
+      const area = { position: { x: 0, y: 0 }, size: { width: 2400, height: 1600 } };
+      return { ...area, workArea: area, scaleFactor: 2 };
+    }
   }, { currentWindow: label, shouldMockEvents: true });
   vi.resetModules();
   vi.stubGlobal("PointerEvent", MouseEvent);
@@ -168,6 +174,74 @@ describe("区域截图和桌面贴图", () => {
     fireEvent.mouseDown(image, { button: 0, clientX: 1 });
     fireEvent.mouseMove(image, { buttons: 1, clientX: 6 });
     expect(commands("plugin:window|start_dragging")).toHaveLength(1);
+  });
+
+  it("悬停在右侧扩窗，原始像素大小和锁定后的窗口均不包含工具条", async () => {
+    vi.stubGlobal("devicePixelRatio", 2);
+    vi.stubGlobal("innerWidth", 400);
+    vi.stubGlobal("innerHeight", 200);
+    const { surface, image, commands } = await windowFixture("pin-hover", { width: 1200, height: 600 });
+    const lastSize = () => commands("plugin:window|set_size").at(-1)?.args.value;
+    fireEvent.mouseEnter(image);
+    await waitFor(() => expect(surface.dataset.tools).toBe("right"));
+    expect(surface.style.width).toBe("400px");
+    expect(lastSize()).toMatchObject({ size: { width: 880, height: 400 } });
+    fireEvent.doubleClick(image);
+    expect(surface.style.width).toBe("600px");
+    expect(lastSize()).toMatchObject({ size: { width: 1280, height: 600 } });
+    fireEvent.click(screen.getByRole("button", { name: "锁定贴图" }));
+    expect(commands("set_pin_locked")[0].args).toEqual({ locked: true });
+    const { emit } = await import("@tauri-apps/api/event");
+    await act(async () => emit("overlays-changed", { pinned: true, visible: true, locked: ["pin-hover"] }));
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(lastSize()).toMatchObject({ size: { width: 1200, height: 600 } });
+  });
+
+  it.each([
+    [400, 200, 1580, 400],
+    [320, 24, 80, 320],
+    [24, 16, 80, 66],
+  ])("靠右或矮小的 %i × %i 贴图在下方展开，键盘离开后恢复原尺寸", async (width, height, x, expandedWidth) => {
+    vi.stubGlobal("devicePixelRatio", 2);
+    vi.stubGlobal("innerWidth", width);
+    vi.stubGlobal("innerHeight", height);
+    const { surface, commands } = await windowFixture("pin-edge", undefined, { x, y: 100 });
+    const lastSize = () => commands("plugin:window|set_size").at(-1)?.args.value;
+    await act(async () => screen.getByRole("button", { name: "锁定贴图" }).focus());
+    expect(surface.dataset.tools).toBe("bottom");
+    expect(lastSize()).toMatchObject({ size: { width: expandedWidth * 2, height: (height + 40) * 2 } });
+    const close = screen.getByRole("button", { name: "关闭" });
+    act(() => close.focus());
+    expect(surface.dataset.tools).toBe("bottom");
+    act(() => close.blur());
+    expect(surface.dataset.tools).toBeUndefined();
+    expect(lastSize()).toMatchObject({ size: { width: width * 2, height: height * 2 } });
+  });
+
+  it("鼠标快速掠过贴图时，迟到的屏幕位置不会重新展开工具条", async () => {
+    const { surface, image, commands } = await windowFixture("pin-pass");
+    await act(async () => {
+      fireEvent.mouseEnter(image);
+      fireEvent.mouseLeave(image);
+    });
+    expect(surface.dataset.tools).toBeUndefined();
+    expect(commands("plugin:window|set_size")).toHaveLength(0);
+  });
+
+  it("右下角没有空间时保留完整贴图和系统菜单", async () => {
+    vi.stubGlobal("devicePixelRatio", 2);
+    vi.stubGlobal("innerWidth", 400);
+    vi.stubGlobal("innerHeight", 200);
+    const { surface, image, commands } = await windowFixture("pin-corner", undefined, { x: 1600, y: 1200 });
+    await act(async () => fireEvent.mouseEnter(image));
+    expect(surface.dataset.tools).toBeUndefined();
+    expect(screen.queryByRole("button")).toBeNull();
+    fireEvent.contextMenu(image);
+    await waitFor(() => expect(commands("plugin:menu|popup")).toHaveLength(1));
+    fireEvent.keyDown(window, { key: "l" });
+    expect(commands("set_pin_locked")[0].args).toEqual({ locked: true });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(commands("plugin:window|close")).toHaveLength(1);
   });
 
   it("uses a single native context menu even for a narrow pin and targets the current image", async () => {
