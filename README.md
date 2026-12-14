@@ -54,14 +54,14 @@ While selecting a region, press `P` to pin to the desktop, `M` to open Markup, o
   <img src="docs/screenshots/en/region-capture.png" alt="Region capture fine-tuning overlay" width="920" />
 </p>
 
-Pins float above your workspace. Press `L` for **translucent click-through** so clicks pass straight to the editor underneath, and right-click the companion (or press `⌥Space` / `Alt+Space`) for the Quick Menu:
+Pins float above your workspace. Press `L` for **translucent click-through** so clicks pass straight to the editor underneath, and right-click the companion (or use the Quick Menu shortcut) anytime:
 
 <p align="center">
-  <img src="docs/screenshots/en/desktop-workflow.png" alt="Translucent click-through pin over History with Quick Menu" width="920" />
+  <img src="docs/screenshots/en/desktop-workflow.png" alt="Translucent click-through pin over an IDE with Quick Menu" width="920" />
 </p>
 
 - **Pixel fine-tuning**: Hold `Space` while dragging to pan; hold `Shift` on release to adjust via corner handles or arrow keys.
-- **Pin zoom & unlock**: Scroll to zoom, `Option/Alt + Scroll` for opacity, double-click for 1:1 physical pixels; unlock click-through pins from the Quick Menu or tray.
+- **Pin zoom & unlock**: Scroll to zoom, `Option/Alt + Scroll` for opacity, double-click for 1:1 physical pixels; hover a click-through pin's upper-right corner to unlock it, or unlock all from the Quick Menu or tray.
 
 ---
 
@@ -133,7 +133,7 @@ Keep recurring commands, copied images, and reusable AI prompts one shortcut awa
 | **Region Capture** | `Space` pan · hold `Shift` on release to fine-tune (arrows adjust end, `Option/Alt` adjusts start, `Shift` 10 px step) · `P` pin · `M` mark up · `T` copy text · `Enter` confirm · `Esc` cancel |
 | **History** | Hover for lossless preview · `F` favorite · `Cmd/Ctrl + C` copy · `P` pin · `Delete` / `Backspace` trash |
 | **Markup Window** | `1`–`5` (`V / P / H / M / C`) tools · `Cmd/Ctrl + Z` undo · `Cmd/Ctrl + C` copy · `Cmd/Ctrl + S` save · `Cmd/Ctrl + Enter` save & copy |
-| **Desktop Pins** | Scroll zoom · `Option/Alt + Scroll` opacity · double-click or `1 / 0` for 1:1 pixels · `L` click-through · right-click menu · `Esc` close |
+| **Desktop Pins** | Scroll zoom · `Option/Alt + Scroll` opacity · double-click or `1 / 0` for 1:1 pixels · `L` click-through (hover upper-right corner to unlock) · right-click menu · `Esc` close |
 
 ---
 
