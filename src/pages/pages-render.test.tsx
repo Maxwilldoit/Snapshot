@@ -348,9 +348,14 @@ describe("B2 拆页后逐页渲染", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("tooltip")).toBeNull();
     await user.keyboard("{ArrowLeft}");
+    expect(document.activeElement).toBe(row);
     const restore = within(row).getByRole("button", { name: "恢复 original.webp" });
     await user.tab();
     expect(document.activeElement).toBe(restore);
+    await user.keyboard("{ArrowRight}");
+    expect(within(row).queryByRole("button")).toBeNull();
+    expect(document.activeElement).toBe(row);
+    await user.keyboard("{ArrowLeft}");
     await user.keyboard("{Escape}");
     expect(within(row).queryByRole("button", { name: "恢复 original.webp" })).toBeNull();
     expect(document.activeElement).toBe(row);
@@ -429,6 +434,13 @@ describe("B2 拆页后逐页渲染", () => {
     const otherRow = screen.getByText("Terminal").closest("li")!;
     expect(within(row).queryByRole("button", { name: "永久删除 original.png" })).toBeNull();
     const at = (x: number, y: number) => ({ pointerId: 1, isPrimary: true, pointerType: "touch", button: 0, clientX: x, clientY: y });
+    function swipeBy(dx: number) {
+      fireEvent.pointerDown(row, at(120, 110));
+      fireEvent.pointerMove(row, at(120 + dx, 113));
+      fireEvent.pointerUp(row, at(120 + dx, 113));
+    }
+    swipeBy(67);
+    expect(within(row).queryByRole("button")).toBeNull();
     fireEvent.pointerDown(row, at(120, 110));
     fireEvent.pointerMove(row, at(126, 170));
     fireEvent.pointerUp(row, at(126, 170));
@@ -437,11 +449,13 @@ describe("B2 拆页后逐页渲染", () => {
     fireEvent.pointerMove(row, at(53, 113));
     fireEvent.pointerCancel(row, at(53, 113));
     expect(within(row).queryByRole("button", { name: "永久删除 original.png" })).toBeNull();
-    fireEvent.pointerDown(row, at(120, 110));
-    fireEvent.pointerMove(row, at(53, 113));
-    fireEvent.pointerUp(row, at(53, 113));
+    swipeBy(-67);
     expect(within(row).getByRole("button", { name: "恢复 original.png" })).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "永久删除 original.png" })).toBeTruthy();
     expect(within(otherRow).queryByRole("button", { name: "永久删除 Snapshot-recording.mp4" })).toBeNull();
+    swipeBy(67);
+    expect(within(row).queryByRole("button")).toBeNull();
+    swipeBy(-67);
     fireEvent.wheel(otherRow, { deltaX: 25 });
     fireEvent.wheel(otherRow, { deltaX: 25 });
     expect(within(otherRow).getByRole("button", { name: "永久删除 Snapshot-recording.mp4" })).toBeTruthy();
@@ -449,7 +463,8 @@ describe("B2 拆页后逐页渲染", () => {
     fireEvent.wheel(otherRow, { deltaX: -52 });
     expect(within(otherRow).queryByRole("button", { name: "永久删除 Snapshot-recording.mp4" })).toBeNull();
     fireEvent.keyDown(row, { key: "ArrowLeft" });
-    fireEvent.click(screen.getByRole("button", { name: "永久删除 original.png" }));    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "永久删除 original.png" }));
+    expect(screen.queryByRole("tooltip")).toBeNull();
     await user.keyboard("{Escape}");
     expect(purged).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "永久删除 original.png" })).toBe(document.activeElement);
