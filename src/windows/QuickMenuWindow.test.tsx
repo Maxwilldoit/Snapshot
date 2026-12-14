@@ -139,19 +139,19 @@ describe("快捷菜单：截取自身主窗口", () => {
     expect(calls.some((call) => call.command === "run_action")).toBe(false);
   });
 
-  it("键盘从窗口截图依次移到区域截图和窗口录屏", async () => {
+  it("默认选中窗口录屏，方向键按快捷键页的顺序移到窗口截图、区域截图", async () => {
     const { calls, user } = await renderPalette((command) => {
       if (command === "platform_capabilities") return { os: "macos", displayServer: "desktop", recording: { available: true }, region: { available: true } };
     });
     const region = await screen.findByRole("option", { name: "区域截图" });
     expect(screen.queryByRole("option", { name: "全屏截图" })).toBeNull();
-    screen.getByRole("option", { name: "窗口截图" }).focus();
+    expect(screen.getByRole("option", { selected: true }).textContent).toBe("窗口录屏");
     await user.keyboard("{ArrowDown}");
-    expect(region.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("option", { selected: true }).textContent).toBe("窗口截图");
     await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("option", { name: /窗口录屏/ }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("option", { selected: true })).toBe(region);
     expect(screen.queryByRole("option", { name: /长截图/ })).toBeNull();
-    await user.keyboard("{ArrowUp}{Enter}");
+    await user.keyboard("{Enter}");
     expect(calls.find((call) => call.command === "run_action")?.payload).toEqual({ action: "region", targetId: null });
   });
 
@@ -167,11 +167,13 @@ describe("快捷菜单：截取自身主窗口", () => {
     });
     await screen.findByRole("option", { name: "长截图" });
     expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual([
-      "窗口截图", "区域截图", "长截图", "窗口录屏", "标注最近截图", "解锁全部贴图", "隐藏贴图", "Prompt 库", "润色 Prompt",
+      "窗口录屏", "窗口截图", "区域截图", "长截图", "标注最近截图", "解锁全部贴图", "隐藏贴图", "润色 Prompt", "Prompt 库",
     ]);
     expect(calls.some((call) => call.command === "get_shortcut_conflicts")).toBe(false);
     await act(async () => { await emit("recording-changed", { phase: "recording", target: "Code", startedAt: Date.now() }); });
-    expect(await screen.findByRole("option", { name: /^停止录制 · Code [0-9]+:[0-9]+$/ })).toHaveProperty("title", "停止录制 · Code");
+    const stop = await screen.findByRole("option", { name: /^停止录制 · Code [0-9]+:[0-9]+$/ });
+    expect(screen.getAllByRole("option")[0]).toBe(stop);
+    expect(stop).toHaveProperty("title", "停止录制 · Code");
   });
 
   it.each([false, true])("录屏不可用时隐藏开始入口，已有录制 active=%s 仍能停止", async (active) => {
@@ -188,7 +190,8 @@ describe("快捷菜单：截取自身主窗口", () => {
       expect(calls.filter((call) => call.command === "stop_recording")).toHaveLength(1);
     } else {
       expect(screen.queryByRole("option", { name: /停止录制/ })).toBeNull();
-      await user.keyboard("{ArrowDown}{ArrowDown}");
+      expect(screen.getByRole("option", { name: "窗口截图", selected: true })).toBeTruthy();
+      await user.keyboard("{ArrowUp}");
       expect(screen.getByRole("option", { name: "Prompt 库" }).getAttribute("aria-selected")).toBe("true");
     }
   });
@@ -581,7 +584,7 @@ describe("快捷菜单：窗口大小", () => {
     await screen.findByRole("option", { name: "长截图" });
     const rows = screen.getAllByRole("option");
     expect(rows.length).toBeGreaterThan(5);
-    expect(rows.at(-1)?.textContent).toBe("润色 Prompt");
+    expect(rows.at(-1)?.textContent).toBe("Prompt 库");
     const expectedHeight = rows.length * 32 + 8 + 24;
     const sizes = () => calls.filter((call) => call.command === "resize_quick_menu");
     await waitFor(() => expect(sizes().at(-1)?.payload).toMatchObject({ height: expectedHeight }));
