@@ -20,8 +20,9 @@ const OverlayWindow = lazy(() => import("./windows/OverlayWindow"));
 
 function mount() {
   const label = getCurrentWindow().label;
-  const overlay = label.startsWith("pin-") || label.startsWith("region-");
-  const usesTransparentSurface = label.startsWith("pin-") || label === "pet" || label === "quick-menu" || label === "launchpad";
+  const pin = label.startsWith("pin-") || label === "unlock-pin";
+  const overlay = pin || label.startsWith("region-");
+  const usesTransparentSurface = pin || label === "pet" || label === "quick-menu" || label === "launchpad";
   document.documentElement.classList.toggle("transparent-window", usesTransparentSurface);
   // 主窗口的新外观只挂在 data-window="main" 下，桌宠、快捷菜单等其它窗口不受影响
   document.documentElement.dataset.window = label;
