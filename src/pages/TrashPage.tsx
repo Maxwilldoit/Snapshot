@@ -172,6 +172,7 @@ export function TrashPage() {
           if (busy || pending) return;
           if (event.key === "ArrowLeft" || (event.target === event.currentTarget && (event.key === "Enter" || event.key === " "))) {
             event.preventDefault();
+            if (!open) event.currentTarget.focus();
             toggleActions(event.key === "ArrowLeft" || !open);
           } else if (open && (event.key === "ArrowRight" || event.key === "Escape")) {
             event.preventDefault();
@@ -186,7 +187,7 @@ export function TrashPage() {
               className="trash-thumb"
               role="img"
               aria-label={t("放大查看：{appName}", { appName: record.appName || record.fileName })}
-              tabIndex={busy ? -1 : 0}
+              tabIndex={busy || open ? -1 : 0}
               onPointerEnter={(event) => {
                 if (event.pointerType !== "touch") preview(event.currentTarget, event.clientX);
               }}
