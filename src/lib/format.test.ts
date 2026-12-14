@@ -35,6 +35,7 @@ describe("format helpers", () => {
   it("splits shortcut labels into keys", () => {
     expect(shortcutKeys(null)).toEqual([]);
     expect(shortcutKeys("CommandOrControl+Shift+K")).toEqual(["Ctrl", "Shift", "K"]);
+    expect(shortcutKeys("Super+Shift+K")).toEqual(["Super", "Shift", "K"]);
   });
 
   it("uses macOS modifier symbols in the system order on a Mac", () => {
@@ -43,6 +44,7 @@ describe("format helpers", () => {
       expect(shortcutKeys("CommandOrControl+Shift+P")).toEqual(["⇧", "⌘", "P"]);
       expect(shortcutKeys("CommandOrControl+Alt+Shift+2")).toEqual(["⌥", "⇧", "⌘", "2"]);
       expect(shortcutKeys("Control+Alt+K")).toEqual(["⌃", "⌥", "K"]);
+      expect(shortcutKeys("Control+CommandOrControl+S")).toEqual(["⌃", "⌘", "S"]);
     } finally {
       platform.mockRestore();
     }

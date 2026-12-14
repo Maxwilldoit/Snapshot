@@ -904,20 +904,30 @@ mod pet_asset_tests {
             .iter()
             .filter_map(|binding| Some((binding.action.as_str(), binding.accelerator.as_deref()?)))
             .collect();
-        assert_eq!(
-            assigned,
-            std::collections::HashMap::from([
-                ("record", "CommandOrControl+R"),
-                ("snapshot", "CommandOrControl+1"),
-                ("region", "CommandOrControl+2"),
-                ("markup", "CommandOrControl+3"),
-                ("pin", "CommandOrControl+Q"),
-                ("pins", "CommandOrControl+W"),
-                ("polish", "CommandOrControl+A"),
-                ("prompts", "CommandOrControl+S"),
-                ("palette", "CommandOrControl+D"),
-            ])
-        );
+        let prefix = if cfg!(target_os = "macos") {
+            "Control+"
+        } else {
+            "Alt+Shift+"
+        };
+        let expected: std::collections::HashMap<_, _> = [
+            ("record", "R"),
+            ("snapshot", "1"),
+            ("region", "2"),
+            ("markup", "3"),
+            ("pin", "Q"),
+            ("pins", "W"),
+            ("polish", "A"),
+            ("prompts", "S"),
+            ("palette", "D"),
+        ]
+        .into_iter()
+        .map(|(action, key)| (action, format!("{prefix}{key}")))
+        .collect();
+        let expected_refs: std::collections::HashMap<_, _> = expected
+            .iter()
+            .map(|(&action, value)| (action, value.as_str()))
+            .collect();
+        assert_eq!(assigned, expected_refs);
     }
 
     #[test]
@@ -926,13 +936,20 @@ mod pet_asset_tests {
             "snapshot-settings-prompt-shortcut-{}.json",
             std::process::id()
         ));
-        let legacy = r#"{
+        let prompts_default = if cfg!(target_os = "macos") {
+            "Control+S"
+        } else {
+            "Alt+Shift+S"
+        };
+        let legacy = format!(
+            r#"{{
             "baseUrl":"",
             "model":"",
             "templates":[],
             "activeTemplateId":"builtin-default",
-            "shortcuts":[{"action":"polish","accelerator":"CommandOrControl+S"}]
-        }"#;
+            "shortcuts":[{{"action":"polish","accelerator":"{prompts_default}"}}]
+        }}"#
+        );
         fs::write(&path, legacy).expect("写测试配置失败");
         let settings = settings::read_settings(&path);
         let prompts = settings
@@ -946,7 +963,7 @@ mod pet_asset_tests {
             .iter()
             .find(|item| item.action == "polish")
             .unwrap();
-        assert_eq!(polish.accelerator.as_deref(), Some("CommandOrControl+S"));
+        assert_eq!(polish.accelerator.as_deref(), Some(prompts_default));
         let _ = fs::remove_file(&path);
     }
 
