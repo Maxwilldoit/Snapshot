@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
-import { saveShortcuts } from "../lib/backend";
-import { normalizeKey } from "../lib/format";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { saveShortcuts, setShortcutCapture } from "../lib/backend";
+import { normalizeKey, shortcutKeys } from "../lib/format";
 import { Keys } from "../components/ui/Keys";
 import { Switch } from "../components/ui/Switch";
 import { usePreferences } from "../hooks/usePreferences";
@@ -24,7 +24,7 @@ const ACTION_LABELS: Record<ShortcutAction, { name: string }> = {
 };
 
 const GROUPS: Array<{ title: string; actions: ShortcutAction[] }> = [
-  { title: "截图与录制", actions: ["snapshot", "region", "scrolling", "record", "markup", "pin", "pins"] },
+  { title: "截图与录制", actions: ["record", "snapshot", "region", "scrolling", "markup", "pin", "pins"] },
   { title: "Prompt", actions: ["polish", "prompts", "palette"] },
 ];
 
@@ -54,6 +54,10 @@ function shortcutKey(event: KeyboardEvent | React.KeyboardEvent): string {
     return code;
   }
   return normalizeKey(event.key);
+}
+
+function shortcutIdentity(accelerator: string) {
+  return shortcutKeys(accelerator).map((key) => key.toLowerCase()).sort().join("+");
 }
 
 /** 改动直接交后端校验、注册和落盘；失败恢复旧绑定。 */
@@ -111,6 +115,7 @@ function ShortcutsPanel() {
   }
 
   function handleRecordingKeyDown(action: ShortcutAction, event: KeyboardEvent) {
+    if (recordingRef.current !== action) return;
     // 放行未带控制修饰键的 Tab / Shift+Tab，让键盘用户能够正常移出焦点触发 onBlur 提交清空或退出录制
     const modifiers = pressedModifiers(event);
     if (event.key === "Tab" && modifiers.every((mod) => mod === "Shift")) {
@@ -118,6 +123,7 @@ function ShortcutsPanel() {
     }
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat) return;
     if (event.key === "Escape") {
       stopRecording();
       return;
@@ -144,7 +150,11 @@ function ShortcutsPanel() {
       setPendingClear(null);
       return;
     }
-    const accelerator = [...modifiers, key].join("+");
+    acceptShortcut(action, [...modifiers, key].join("+"));
+  }
+
+  function acceptShortcut(action: ShortcutAction, accelerator: string) {
+    if (recordingRef.current !== action || shortcutsPaused) return;
     changeBinding(action, accelerator);
     setRejected(null);
     stopRecording();
@@ -160,9 +170,23 @@ function ShortcutsPanel() {
   keyDownRef.current = handleRecordingKeyDown;
   const keyUpRef = useRef(handleRecordingKeyUp);
   keyUpRef.current = handleRecordingKeyUp;
+  const acceptRef = useRef(acceptShortcut);
+  acceptRef.current = acceptShortcut;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!recording) return;
+    if (shortcutsPaused) {
+      stopRecording();
+      return;
+    }
+    let active = true;
+    void setShortcutCapture((accelerator) => {
+      if (active) acceptRef.current(recording, accelerator);
+    }).catch((error) => {
+      if (!active) return;
+      stopRecording();
+      notify(errorText(error), "error");
+    });
     const onPointerDown = (event: PointerEvent) => {
       const field = recordingFieldRef.current;
       if (field && event.target instanceof Node && field.contains(event.target)) return;
@@ -172,14 +196,18 @@ function ShortcutsPanel() {
     const onKeyDown = (event: KeyboardEvent) => keyDownRef.current(recording, event);
     const onKeyUp = (event: KeyboardEvent) => keyUpRef.current(recording, event);
     document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("blur", stopRecording);
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp, true);
     return () => {
+      active = false;
+      void setShortcutCapture(null).catch((error) => notify(errorText(error), "error"));
       document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("blur", stopRecording);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
     };
-  }, [recording]);
+  }, [recording, shortcutsPaused, notify]);
 
   function onRowKeyDown(action: ShortcutAction, event: React.KeyboardEvent<HTMLButtonElement>) {
     if (recording !== action && (event.key === "Enter" || event.key === " ")) {
@@ -210,7 +238,15 @@ function ShortcutsPanel() {
 
   function changeBinding(action: ShortcutAction, accelerator: string | null) {
     if (savingRef.current) return;
-    const next = shortcuts.map((item) => (item.action === action ? { ...item, accelerator } : item));
+    const key = accelerator && shortcutIdentity(accelerator);
+    // 两行一次提交，注册或保存失败时一起回退。
+    const next = shortcuts.map((item) => {
+      if (item.action === action) return { ...item, accelerator };
+      if (key && item.accelerator && shortcutIdentity(item.accelerator) === key) {
+        return { ...item, accelerator: null };
+      }
+      return item;
+    });
     void persist(next);
   }
 
