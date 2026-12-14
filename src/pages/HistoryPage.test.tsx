@@ -542,9 +542,20 @@ describe("history opens markup directly and previews uncompressed media on hover
       return undefined;
     }, { shouldMockEvents: true });
 
-    const ocrContext = {
+    const ocrContext: AppContextValue = {
       ...context,
-      settings: { ...context.settings, indexText: true },
+      caps: {
+        os: "macos",
+        displayServer: "AppKit",
+        recording: { available: true },
+        recordingSystemAudio: { available: true },
+        recordingMicrophone: { available: true },
+        autostart: { available: true },
+        includeCursor: { available: true },
+        textRecognition: { available: true },
+        region: { available: true },
+        clipboardHistory: { available: true },
+      },
     };
     render(<AppContext.Provider value={ocrContext}><HistoryPage /></AppContext.Provider>);
     await screen.findByRole("button", { name: "标注：Alpha" });

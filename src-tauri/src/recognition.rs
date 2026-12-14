@@ -1,5 +1,5 @@
-//! The on-demand copy action never enables indexing. Only committed images from
-//! the active History directory enter the serial, opt-in recognition queue.
+//! Committed images from the active History directory enter the serial local
+//! recognition queue automatically whenever OS text recognition is available.
 use super::*;
 use crate::snapshots::SnapshotRecord;
 use std::collections::VecDeque;
@@ -88,8 +88,8 @@ fn worker(app: AppHandle) {
         };
         {
             let mut index = state.text_index.lock();
-            // Deletion, replacement, disabling indexing or changing directories
-            // invalidates in-flight work even after the OS has begun recognition.
+            // Deletion, replacement or changing directories invalidates
+            // in-flight work even after the OS has begun recognition.
             if index.active.as_ref() != Some(&job.id)
                 || signature(&job.source).as_ref() != Some(&stamp)
             {
@@ -123,7 +123,6 @@ fn start(app: &AppHandle, index: &mut Index) {
 }
 
 pub(crate) fn reset(app: &AppHandle, state: &AppState) -> Result<(), String> {
-    let enabled = state.settings.lock().index_text;
     let dir = snapshots::history_dir(state);
     let _guard = state.snapshot_index_lock.lock();
     let mut index = state.text_index.lock();
@@ -131,10 +130,7 @@ pub(crate) fn reset(app: &AppHandle, state: &AppState) -> Result<(), String> {
     index.queue.clear();
     index.words.clear();
     index.directory = None;
-    if !enabled {
-        drop(_guard);
-        library::cache_files(&state.text_dir, "txt", true)?;
-    } else if os::text_recognition_available() {
+    if os::text_recognition_available() {
         index.directory = Some(dir.clone());
         index.queue.extend(
             snapshots::read_snapshot_index(&dir.join("index.json"))

@@ -80,13 +80,13 @@ Before pasting into an issue or chat, pixelate secrets with Mosaic and call out 
 
 ### 3. In-Image Text Search & Window Recording
 
-Enable **Search text in screenshots** (off by default) to index captures locally via Apple Vision on macOS or Tesseract on Windows and Linux, then search by any word inside an image:
+Captures are indexed locally in the background via Apple Vision on macOS or Tesseract on Windows and Linux — search History by any word inside an image:
 
 <p align="center">
   <img src="docs/screenshots/en/ocr-search.png" alt="Offline OCR search matching text inside a screenshot" width="900" />
 </p>
 
-- **On-demand OCR & hover preview**: Hover any thumbnail for a lossless preview, or right-click for **Copy Text from Image** without enabling background indexing.
+- **One-click OCR & hover preview**: Hover any thumbnail for a lossless preview, or right-click any capture or pin for **Copy Text from Image**.
 - **Single-window MP4 recording**: Record one target window without unrelated desktop popups, with optional system audio and microphone capture.
 - **Filters & global shortcuts**: Filter by type, source app, favorites, pinned items, or file size; bind everyday actions with conflict detection and tray pause:
 
@@ -94,7 +94,7 @@ Enable **Search text in screenshots** (off by default) to index captures locally
   <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/en/capture.png" alt="Capture and Recording settings" /><br />
-      <sub><b>Capture &amp; Recording</b> — formats, offline OCR, shutter sound &amp; audio</sub>
+      <sub><b>Capture &amp; Recording</b> — formats, save folders, shutter sound &amp; audio</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/en/shortcuts.png" alt="Global shortcuts settings" /><br />
