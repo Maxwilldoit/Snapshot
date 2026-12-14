@@ -255,8 +255,22 @@ export function auditRepository(rootDir = process.cwd()) {
     for (const label of capLabels) {
       if (!confLabels.has(label)) findings.push(`src-tauri/capabilities/default.json: retired window label '${label}' not in tauri.conf.json`);
     }
+    // On-demand overlays have no startup window. Require both the native
+    // label declaration and an exact entry in the overlay capability.
+    const overlayPath = path.join(rootDir, "src-tauri", "src", "overlay.rs");
+    const overlayCapPath = path.join(rootDir, "src-tauri", "capabilities", "overlays.json");
+    const overlayLabels = new Set();
+    if (fs.existsSync(overlayPath) && fs.existsSync(overlayCapPath)) {
+      const overlayCaps = JSON.parse(fs.readFileSync(overlayCapPath, "utf8")).windows ?? [];
+      const source = fs.readFileSync(overlayPath, "utf8").split("#[cfg(test)]")[0];
+      for (const [, label] of source.matchAll(/\bconst \w+_LABEL: &str = "([^"]+)";/g)) {
+        if (overlayCaps.includes(label)) overlayLabels.add(label);
+      }
+    }
     for (const label of mainWindowLabels) {
-      if (!confLabels.has(label)) findings.push(`src/main.tsx: retired window label '${label}' not in tauri.conf.json`);
+      if (!confLabels.has(label) && !overlayLabels.has(label)) {
+        findings.push(`src/main.tsx: retired window label '${label}' absent from startup windows or registered overlays`);
+      }
     }
     const annotateWin = confWindows.find((w) => w.label === "annotate");
     if (!annotateWin || annotateWin.alwaysOnTop !== false) {

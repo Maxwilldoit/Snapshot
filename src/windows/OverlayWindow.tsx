@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { currentMonitor, getCurrentWindow, PhysicalSize, LogicalPosition } from "@tauri-apps/api/window";
-import { Lock, X } from "lucide-react";
+import { Lock, LockOpen, X } from "lucide-react";
 import type { Menu } from "@tauri-apps/api/menu";
 import { message } from "@tauri-apps/plugin-dialog";
 import { errorText } from "../app/context";
@@ -233,7 +233,7 @@ function PinWindow() {
               type="button"
               onClick={() => void setPinLocked(true).catch(report)}
               aria-label={t("锁定贴图")}
-              title={t("锁定后鼠标穿透，可从桌宠或托盘解锁")}
+              title={t("锁定后鼠标穿透，移到贴图右上角可解锁")}
               aria-keyshortcuts="L"
             >
               <Lock aria-hidden="true" />
@@ -248,6 +248,24 @@ function PinWindow() {
   );
 }
 
+function UnlockPinButton() {
+  const { t } = useI18n();
+  const label = t("解锁这张贴图");
+  useWindowTitle(label);
+  return (
+    <button
+      type="button"
+      className="pin-unlock"
+      aria-label={label}
+      title={label}
+      onClick={() => void setPinLocked(false).catch(report)}
+    >
+      <LockOpen size={16} aria-hidden="true" />
+    </button>
+  );
+}
+
 export default function OverlayWindow() {
+  if (native.label === "unlock-pin") return <UnlockPinButton />;
   return native.label.startsWith("region-") ? <RegionWindow /> : <PinWindow />;
 }

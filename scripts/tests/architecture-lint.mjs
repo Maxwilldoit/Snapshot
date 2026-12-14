@@ -167,6 +167,25 @@ test("real repository passes all architecture, contract, schema, a11y, and CI ch
   assert.deepEqual(auditRepository(repoRoot), []);
 });
 
+test("on-demand overlay routes need both a native label and a matching capability", () => {
+  const dir = makeMinimalFixture(({ write }) => {
+    write("src/main.tsx", 'const valid = label === "annotate" || label === "unlock-pin";');
+    write("src-tauri/src/overlay.rs", 'const UNLOCK_LABEL: &str = "unlock-pin";');
+    write("src-tauri/capabilities/overlays.json", JSON.stringify({ windows: ["unlock-pin"] }));
+  });
+  try {
+    const issues = () => auditRepository(dir).filter((finding) => finding.includes("unlock-pin"));
+    assert.deepEqual(issues(), []);
+    fs.writeFileSync(path.join(dir, "src-tauri/capabilities/overlays.json"), '{"windows":["pin-*"]}');
+    assert.equal(issues().length, 1);
+    fs.writeFileSync(path.join(dir, "src-tauri/capabilities/overlays.json"), '{"windows":["unlock-pin"]}');
+    fs.writeFileSync(path.join(dir, "src-tauri/src/overlay.rs"), "");
+    assert.equal(issues().length, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("rejects new persisted struct fields without #[serde(default)] and retired Settings flags", () => {
   const dir = makeMinimalFixture(({ write }) => {
     write(

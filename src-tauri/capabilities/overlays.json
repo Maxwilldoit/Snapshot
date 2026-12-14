@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "image-overlays",
   "description": "Reusable region picker and pinned images",
-  "windows": ["region-picker", "pin-*"],
+  "windows": ["region-picker", "pin-*", "unlock-pin"],
   "permissions": [
     "core:default",
     "dialog:allow-message",

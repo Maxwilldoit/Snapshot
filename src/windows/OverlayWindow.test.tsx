@@ -264,6 +264,28 @@ describe("区域截图和桌面贴图", () => {
     expect(commands("plugin:menu|new")).toHaveLength(1);
   });
 
+  it("独立的解锁按钮只解除当前贴图的锁定，失败时可重试", async () => {
+    const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+    let fail = true;
+    setupTauriMock((command, args) => {
+      calls.push({ command, args: invokeArgs(args) });
+      if (command === "set_pin_locked" && fail) throw new Error("无法解锁贴图");
+    }, { currentWindow: "unlock-pin", shouldMockEvents: true });
+    vi.resetModules();
+    const { default: OverlayWindow } = await import("./OverlayWindow");
+    render(<OverlayWindow />);
+    const unlock = screen.getByRole("button", { name: "解锁这张贴图" });
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.queryByRole("img")).toBeNull();
+    fireEvent.click(unlock);
+    await waitFor(() => expect(calls.find((call) => call.command === "plugin:dialog|message")?.args.message).toContain("无法解锁贴图"));
+    fail = false;
+    fireEvent.click(unlock);
+    expect(calls.filter(({ command }) => command === "set_pin_locked").map(({ args }) => args))
+      .toEqual([{ locked: false }, { locked: false }]);
+    expect(calls.some(({ command }) => command === "run_action" || command === "show_overlay")).toBe(false);
+  });
+
   it("贴图锁定交给系统，穿透期间隐藏控件，外部解锁后恢复原透明度", async () => {
     const { surface, image, commands } = await windowFixture("pin-my-image");
     expect(image.src).toContain("my-image");
@@ -280,7 +302,7 @@ describe("区域截图和桌面贴图", () => {
     fireEvent.mouseMove(image, { buttons: 1, clientX: 14 });
     fireEvent.keyDown(window, { key: "1" });
     expect(commands("plugin:window|set_size")).toHaveLength(0);
-    await act(async () => emit("overlays-changed", { pinned: true, visible: true, locked: [] }));
+    await act(async () => emit("overlays-changed", { pinned: true, visible: true, locked: ["pin-other"] }));
     expect(image.style.opacity).toBe("0.7");
     expect(commands("plugin:window|start_dragging")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
