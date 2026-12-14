@@ -17,7 +17,7 @@
   display: block;
   -webkit-user-drag: none;
 }
-.pin-view { border-radius: 3px; }
+.pin-view { overflow: visible; border-radius: 3px; }
 .pin-view::after {
   content: "";
   position: absolute;
@@ -30,6 +30,7 @@
 .pin-view.is-locked::after { opacity: 0.55; }
 .pin-view img {
   object-fit: contain;
+  border-radius: inherit;
   cursor: grab;
 }
 .region-view canvas,
@@ -49,8 +50,7 @@
     0 0 0 200vmax rgb(0 0 0 / 42%);
 }
 .region-size,
-.region-guide,
-.pin-controls {
+.region-guide {
   position: absolute;
   color: white;
   background: rgb(26 26 28 / 86%);
@@ -58,8 +58,6 @@
   border-radius: 7px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-}
-.region-size, .region-guide {
   backdrop-filter: blur(18px) saturate(1.4);
   -webkit-backdrop-filter: blur(18px) saturate(1.4);
   box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 22%), 0 1px 5px rgb(0 0 0 / 18%);
@@ -94,59 +92,44 @@
   bottom: 40px;
   padding: 8px 14px;
 }
-.pin-controls {
-  z-index: 1;
-  top: 5px;
-  right: 5px;
-  padding: 2px;
-  display: flex;
+/* 外侧留出连续的悬停区，鼠标跨过图片和按钮间的空隙时不收起。 */
+.pin-rail {
+  position: absolute;
+  top: 0;
+  left: 100%;
+  padding: 3px 4px;
   opacity: 0;
-  transition: opacity var(--t-fade);
+  pointer-events: none;
+  transition: opacity var(--t-press) var(--ease-out);
 }
-.pin-view:hover .pin-controls,
-.pin-controls:focus-within {
-  opacity: 1;
-}
-.pin-controls button {
+.pin-view[data-tools] .pin-rail { opacity: 1; pointer-events: auto; }
+.pin-controls {
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, currentColor 20%, transparent),
+              0 1px 3px rgb(0 0 0 / 20%);
+}
+.pin-view[data-tools="bottom"] .pin-rail {
+  padding: 4px 3px;
+}
+.pin-view[data-tools="bottom"] .pin-controls { flex-direction: row; }
+.pin-controls button {
+  display: grid;
+  place-items: center;
   padding: 0;
-  height: 24px;
-  width: 24px;
+  height: 26px;
+  width: 26px;
   border: 0;
-  color: white;
   background: transparent;
-  border-radius: 5px;
+  border-radius: 7px;
+  transition: background-color var(--t-press), color var(--t-press);
 }
-.pin-controls button:hover {
-  background: rgb(255 255 255 / 20%);
-}
-.pin-controls svg {
-  width: 14px;
-  height: 14px;
-}
-@media (max-width: 56px), (max-height: 32px) {
-  .pin-controls {
-    top: 0;
-    right: 0;
-    padding: 0;
-  }
-  .pin-controls button {
-    width: min(24px, 50vw);
-    height: min(24px, 100vh);
-  }
-  .pin-controls svg {
-    max-width: 100%;
-    max-height: 100%;
-  }
-}
-@media (max-width: 56px) and (orientation: portrait) {
-  .pin-controls {
-    flex-direction: column;
-  }
-  .pin-controls button {
-    width: min(24px, 100vw);
-    height: min(24px, 50vh);
-  }
-}
+.pin-controls button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+.pin-controls button:last-child:hover { color: var(--signal); background: color-mix(in srgb, currentColor 11%, transparent); }
+.pin-controls button:focus-visible { outline-offset: -2px; }
+.pin-controls svg { width: 15px; height: 15px; }
