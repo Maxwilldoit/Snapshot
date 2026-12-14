@@ -88,7 +88,7 @@ Captures are indexed locally in the background via Apple Vision on macOS or Tess
 
 - **One-click OCR & hover preview**: Hover any thumbnail for a lossless preview, or right-click any capture or pin for **Copy Text from Image**.
 - **Single-window MP4 recording**: Record one target window without unrelated desktop popups, with optional system audio and microphone capture.
-- **Filters & global shortcuts**: Filter by type, source app, favorites, pinned items, or file size; bind everyday actions with conflict detection and tray pause:
+- **Filters & global shortcuts**: Filter by type, source app, favorites, pinned items, or file size; window capture and recording hotkeys open a target window picker (press the recording hotkey again to stop), with conflict detection and tray pause:
 
 <table>
   <tr>
@@ -132,8 +132,9 @@ Keep recurring commands, copied images, and reusable AI prompts one shortcut awa
 |---|---|
 | **Region Capture** | `Space` pan · hold `Shift` on release to fine-tune (arrows adjust end, `Option/Alt` adjusts start, `Shift` 10 px step) · `P` pin · `M` mark up · `T` copy text · `Enter` confirm · `Esc` cancel |
 | **History** | Hover for lossless preview · `F` favorite · `Cmd/Ctrl + C` copy · `P` pin · `Delete` / `Backspace` trash |
-| **Markup Window** | `1`–`5` (`V / P / H / M / C`) tools · `Cmd/Ctrl + Z` undo · `Cmd/Ctrl + C` copy · `Cmd/Ctrl + S` save · `Cmd/Ctrl + Enter` save & copy |
+| **Markup Window** | `1`–`5` (`V / P / H / M / C`) tools · `Cmd/Ctrl + Z` undo (`Shift` redo) · `Cmd/Ctrl + C` copy · `Cmd/Ctrl + S` save · `Cmd/Ctrl + Enter` save & copy |
 | **Desktop Pins** | Scroll zoom · `Option/Alt + Scroll` opacity · double-click or `1 / 0` for 1:1 pixels · `L` click-through (hover upper-right corner to unlock) · right-click menu · `Esc` close |
+| **Clipboard & Trash** | Click a clipboard row to copy · swipe left or press `←` for row delete / restore (`→` or `Esc` to close) |
 
 ---
 
