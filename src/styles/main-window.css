@@ -392,13 +392,33 @@ html[data-surface="app"] .mw .prompt-text pre { border: 0; border-radius: 6px; b
 html[data-surface="app"] .lightbox {
   inset: 0 0 0 var(--side-w); z-index: 30; background: var(--stage); color: var(--text1);
 }
-html[data-surface="app"] .photo-viewer {
-  background: color-mix(in srgb, var(--stage) calc(var(--viewer-backdrop, 1) * 100%), transparent);
+html[data-surface="app"] .mw .main > .lightbox {
+  position: absolute; inset: 0;
 }
-html[data-surface="app"] .lightbox.is-closing { background-color: transparent; }
-html[data-surface="app"] .photo-viewer.is-closing { background: color-mix(in srgb, var(--stage) calc(var(--viewer-backdrop, 1) * 100%), transparent); }
+html[data-surface="app"] .photo-viewer,
+html[data-surface="app"] .photo-viewer.is-closing {
+  background: transparent;
+}
+html[data-surface="app"] .lightbox.is-closing:not(.photo-viewer) { background-color: transparent; }
 html[data-surface="app"] .lightbox-head {
   gap: 10px; height: 52px; padding: 0 14px 0 12px; border-bottom: 0.5px solid var(--sep); background: var(--win);
+}
+html[data-surface="app"] .photo-viewer .lightbox-head {
+  opacity: 1;
+  background: color-mix(in srgb, var(--win) calc(var(--viewer-backdrop, 1) * 100%), transparent);
+  border-bottom-color: color-mix(in srgb, var(--sep) calc(var(--viewer-backdrop, 1) * 100%), transparent);
+}
+html[data-surface="app"] .photo-viewer .lightbox-head > * {
+  opacity: var(--viewer-backdrop, 1);
+}
+html[data-surface="app"] .photo-viewer :is(.lightbox-body, .lightbox-foot) {
+  background: color-mix(in srgb, var(--stage) calc(var(--viewer-backdrop, 1) * 100%), transparent);
+}
+html[data-surface="app"] .photo-viewer .lightbox-foot {
+  opacity: 1;
+}
+html[data-surface="app"] .photo-viewer .lightbox-foot > * {
+  opacity: var(--viewer-backdrop, 1);
 }
 html[data-surface="app"] .lightbox-back {
   height: 26px; gap: 6px; padding: 0 9px; border-radius: 6px; color: var(--text1); font-size: 13px;
@@ -410,7 +430,11 @@ html[data-surface="app"] .lightbox-count { color: var(--text3); font-size: 11px;
 html[data-surface="app"] .lightbox-arrow {
   flex: 0 0 56px; color: var(--text2); opacity: 0.7; transition: opacity 0.2s;
 }
+html[data-surface="app"] .photo-viewer .lightbox-arrow {
+  opacity: calc(var(--viewer-backdrop, 1) * 0.7); transition: none;
+}
 html[data-surface="app"] .lightbox-arrow:hover:not(:disabled) { background: none; opacity: 1; }
+html[data-surface="app"] .photo-viewer .lightbox-arrow:hover:not(:disabled) { opacity: var(--viewer-backdrop, 1); }
 html[data-surface="app"] .lightbox-arrow:disabled { color: transparent; }
 html[data-surface="app"] .lightbox-stage { padding: 14px 0 6px; }
 html[data-surface="app"] .photo-stage { padding: 0; margin: 14px 0 6px; }
