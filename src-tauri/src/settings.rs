@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
@@ -79,6 +80,7 @@ pub(crate) struct Settings {
     /// 用户把桌宠收起来了：选中的形象保留，只是不显示。旧配置缺省时视为显示。
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) pet_hidden: bool,
+    #[serde(default = "default_shortcut_bindings")]
     pub(crate) shortcuts: Vec<ShortcutBinding>,
     /// 只由用户手动切换；暂停时释放系统快捷键，但保留所有绑定。
     #[serde(default)]
@@ -170,33 +172,20 @@ impl Default for Settings {
     }
 }
 
-// 默认配置、读取旧设置和保存时共用同一份可绑定动作。
-const SHORTCUT_ACTIONS: &[&str] = &[
-    "snapshot",
-    "region",
-    "markup",
-    "pin",
-    "pins",
-    #[cfg(target_os = "linux")]
-    "scrolling",
-    "record",
-    "polish",
-    "prompts",
-    "palette",
-];
+// 原生应用和浏览器预览共用内置的快捷键表。只有 Linux 支持长截图。
+static DEFAULT_SHORTCUTS: LazyLock<Vec<ShortcutBinding>> = LazyLock::new(|| {
+    let mut bindings: Vec<ShortcutBinding> =
+        serde_json::from_str(include_str!("default-shortcuts.json")).expect("无效的内置快捷键表");
+    bindings.retain(|item| cfg!(target_os = "linux") || item.action != "scrolling");
+    bindings
+});
 
 fn default_shortcut_bindings() -> Vec<ShortcutBinding> {
-    SHORTCUT_ACTIONS
-        .iter()
-        .map(|action| ShortcutBinding {
-            action: action.to_string(),
-            accelerator: None,
-        })
-        .collect()
+    DEFAULT_SHORTCUTS.clone()
 }
 
 fn is_supported_action(action: &str) -> bool {
-    SHORTCUT_ACTIONS.contains(&action)
+    DEFAULT_SHORTCUTS.iter().any(|item| item.action == action)
 }
 
 /// 偏好设置的增量补丁：None 表示未发送，可空字段用 Value 区分"没传"和"显式置空"
@@ -233,13 +222,17 @@ pub(crate) fn read_settings(path: &PathBuf) -> Settings {
     settings
         .shortcuts
         .retain(|item| is_supported_action(&item.action));
-    for fallback in default_shortcut_bindings() {
+    // 已保存的配置只补齐动作，不占用新按键，也不恢复用户手动清空的绑定。
+    for fallback in DEFAULT_SHORTCUTS.iter() {
         if !settings
             .shortcuts
             .iter()
             .any(|item| item.action == fallback.action)
         {
-            settings.shortcuts.push(fallback);
+            settings.shortcuts.push(ShortcutBinding {
+                action: fallback.action.clone(),
+                accelerator: None,
+            });
         }
     }
     let mut backfilled_action_bounds = false;
@@ -895,6 +888,18 @@ mod tests {
         };
         assert!(!adopt_custom_sound(&mut missing, &sounds));
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn missing_shortcuts_use_defaults_without_resetting_other_settings() {
+        let mut saved = serde_json::to_value(Settings::default()).unwrap();
+        saved.as_object_mut().unwrap().remove("shortcuts");
+        saved["petScale"] = 85.into();
+        let settings: Settings = serde_json::from_value(saved).unwrap();
+        assert_eq!(settings.pet_scale, 85);
+        assert!(settings.shortcuts.iter().any(|item| {
+            item.action == "pin" && item.accelerator.as_deref() == Some("CommandOrControl+Q")
+        }));
     }
 
     #[test]

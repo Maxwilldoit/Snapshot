@@ -42,7 +42,7 @@ async function renderPalette(handle: (command: string, payload?: InvokeArgs) => 
 }
 
 describe("快捷菜单：截取自身主窗口", () => {
-  it.each([["区域截图", "region"], ["标注最近截图", "markup"], ["隐藏贴图", "pins"]])(
+  it.each([["区域截图", "region"], ["标注最近截图", "markup"], ["贴出最近截图", "pin"], ["隐藏贴图", "pins"]])(
     "通过桌宠执行%s时无须打开选窗列表", async (label, action) => {
       const { calls, user } = await renderPalette((command) => {
         if (command === "platform_capabilities") return { os: "macos", recording: { available: true }, region: { available: true } };
@@ -54,6 +54,21 @@ describe("快捷菜单：截取自身主窗口", () => {
       expect(calls.some((call) => call.command === "list_capturable_windows")).toBe(false);
     },
   );
+
+  it("没有贴图时也能从标注下方贴出最近截图，找不到截图时给出提示", async () => {
+    const { calls, user } = await renderPalette((command) => {
+      if (command === "overlay_status") return { pinned: false, visible: false, locked: [] };
+      if (command === "run_action") return Promise.reject("请先截一张图");
+    });
+    const markup = await screen.findByRole("option", { name: "标注最近截图" });
+    const pin = screen.getByRole("option", { name: "贴出最近截图" });
+    expect(markup.nextElementSibling).toBe(pin);
+    expect(screen.queryByRole("option", { name: "显示贴图" })).toBeNull();
+    markup.focus();
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(calls.find((call) => call.command === "run_action")?.payload).toEqual({ action: "pin", targetId: null });
+    expect((await screen.findByRole("status")).textContent).toBe("请先截一张图");
+  });
 
   it("打开菜单后录制状态随快捷键更新，停止操作绑定当前会话", async () => {
     const idle = { phase: "idle", target: null, startedAt: null };
@@ -159,7 +174,7 @@ describe("快捷菜单：截取自身主窗口", () => {
     const { calls } = await renderPalette((command) => {
       if (command === "platform_capabilities") return { os: "linux", displayServer: "X11", recording: { available: true }, region: { available: true }, scrolling: { available: true } };
       if (command === "load_settings") return {
-        shortcuts: ["snapshot", "region", "scrolling", "record", "markup", "pins", "prompts", "polish"]
+        shortcuts: ["snapshot", "region", "scrolling", "record", "markup", "pin", "pins", "prompts", "polish"]
           .map((action, index) => ({ action, accelerator: "Alt+Shift+" + index })),
       };
       if (command === "overlay_status") return { pinned: true, visible: true, locked: ["a"] };
@@ -167,7 +182,7 @@ describe("快捷菜单：截取自身主窗口", () => {
     });
     await screen.findByRole("option", { name: "长截图" });
     expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual([
-      "窗口录屏", "窗口截图", "区域截图", "长截图", "标注最近截图", "解锁全部贴图", "隐藏贴图", "润色 Prompt", "Prompt 库",
+      "窗口录屏", "窗口截图", "区域截图", "长截图", "标注最近截图", "贴出最近截图", "解锁全部贴图", "隐藏贴图", "润色 Prompt", "Prompt 库",
     ]);
     expect(calls.some((call) => call.command === "get_shortcut_conflicts")).toBe(false);
     await act(async () => { await emit("recording-changed", { phase: "recording", target: "Code", startedAt: Date.now() }); });

@@ -1,7 +1,8 @@
 import { emit } from "@tauri-apps/api/event";
 import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { InvokeArgs } from "@tauri-apps/api/core";
-import type { PetAsset, PetCatalogAsset, PlatformCapabilities, PromptHistoryEntry, RecordingRecord, SavedPrompt, Settings, SnapshotRecord, TrashEntry } from "../types";
+import type { PetAsset, PetCatalogAsset, PlatformCapabilities, PromptHistoryEntry, RecordingRecord, SavedPrompt, Settings, ShortcutAction, SnapshotRecord, TrashEntry } from "../types";
+import defaultShortcuts from "../../src-tauri/src/default-shortcuts.json";
 import { demoVideos } from "./demoVideos";
 import { getActiveLanguage, translate } from "./i18n";
 
@@ -113,6 +114,13 @@ const catalogFixtures: PetCatalogAsset[] = [
   },
 ];
 
+const demoShortcuts: Partial<Record<ShortcutAction, string>> = {
+  snapshot: "CommandOrControl+Shift+A",
+  record: "CommandOrControl+Alt+R",
+  prompts: "CommandOrControl+Shift+P",
+  palette: "Alt+Space",
+};
+
 let settings: Settings = {
   baseUrl: demo ? "https://api.deepseek.com/v1" : "",
   model: demo ? "deepseek-chat" : "",
@@ -151,18 +159,9 @@ let settings: Settings = {
   petGravity: true,
   petHidden: false,
   shortcutsPaused: false,
-  shortcuts: [
-    { action: "snapshot", accelerator: demo ? "CommandOrControl+Shift+A" : null },
-    { action: "region", accelerator: null },
-    { action: "markup", accelerator: null },
-    { action: "pin", accelerator: null },
-    { action: "pins", accelerator: null },
-    ...(previewOs === "linux" ? [{ action: "scrolling" as const, accelerator: null }] : []),
-    { action: "record", accelerator: demo ? "CommandOrControl+Alt+R" : null },
-    { action: "polish", accelerator: null },
-    { action: "prompts", accelerator: demo ? "CommandOrControl+Shift+P" : null },
-    { action: "palette", accelerator: demo ? "Alt+Space" : null },
-  ],
+  shortcuts: (defaultShortcuts as Settings["shortcuts"])
+    .filter(({ action }) => previewOs === "linux" || action !== "scrolling")
+    .map(({ action, accelerator }) => ({ action, accelerator: demo ? demoShortcuts[action] ?? null : accelerator })),
   snapshotFormat: "png",
   saveDir: demo ? "D:\\Dropbox\\工作\\2026\\截图归档\\应用快照\\原始文件" : "",
   recordingDir: "",
@@ -439,6 +438,7 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
     case "pin_snapshot": case "show_overlay": return;
     case "capture_window":
     case "run_action":
+      if (args.action === "pin" && !snapshots.length) throw new Error("请先截一张图");
       return "预览模式下不会读取系统窗口";
     case "open_recording_location":
     case "start_recording":
