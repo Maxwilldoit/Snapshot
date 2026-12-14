@@ -117,7 +117,7 @@
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/zh-CN/prompts.png" alt="Prompt 库" /><br />
-      <sub><b>Prompt 库与润色</b> — 常用模板管理（<code>⇧⌘P</code> / <code>Ctrl+Shift+P</code>）与草稿改写</sub>
+      <sub><b>Prompt 库与润色</b> — 管理常用模板、自定义打开快捷键和改写草稿</sub>
     </td>
   </tr>
 </table>

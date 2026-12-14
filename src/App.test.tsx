@@ -250,8 +250,8 @@ describe("global shortcuts", () => {
       if (command === "load_settings") return settings;
       if (command === "platform_capabilities") return capabilities;
       if (command === "get_shortcut_conflicts") return [];
-      // 后端才是校验方：重复、认不出、被占用都由它拒绝，页面只负责转述
-      if (command === "save_shortcuts") return Promise.reject("快捷键不能重复");
+      // 其他程序占用的键仍由系统注册结果决定。
+      if (command === "save_shortcuts") return Promise.reject("快捷键已被其他程序占用");
       return undefined;
     });
     const user = userEvent.setup();
@@ -262,7 +262,7 @@ describe("global shortcuts", () => {
     recordRow.focus();
     await user.keyboard("{Alt>}{Shift>}3{/Shift}{/Alt}");
 
-    expect(await screen.findByText("快捷键不能重复")).toBeTruthy();
+    expect(await screen.findByText("快捷键已被其他程序占用")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "快捷键：录屏，当前按键：未设置" })).toBeTruthy();
     const saved = calls.find((call) => call.command === "save_shortcuts");
     expect(invokeArgs(saved?.payload).shortcuts).toEqual([

@@ -1,27 +1,99 @@
 //! 全局快捷键。
 //!
-//! 注册放在 Rust 侧：按下后在这里直接执行动作，不经过网页往返；只在启动、保存
+//! 注册放在 Rust 侧：录入时把已注册的组合键交给设置页，平时直接执行动作。只在启动、保存
 //! 和手动暂停/恢复时改变注册。原先由主窗口网页注册，保存一次会连带触发好几轮设置更新，
 //! 几轮并发注册同一个键，应用自己和自己撞车，却被报成「被其他程序占用」。
 
 use super::settings::{Settings, ShortcutBinding};
 use super::*;
+use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-/// 插件本体。所有键共用一个回调：按下哪个键，就去设置里查它绑的是哪个动作。
+/// 每次录入使用独立的回传通道，不注销系统热键，也不修改托盘的暂停状态。
+pub(crate) struct ShortcutCapture {
+    channel: Channel<String>,
+    held: Option<Shortcut>,
+}
+
+#[tauri::command]
+pub(crate) fn set_shortcut_capture(
+    webview: tauri::Webview,
+    state: State<'_, AppState>,
+    channel: Option<JavaScriptChannelId>,
+) {
+    if webview.label() != "main" {
+        return;
+    }
+    let next = channel.map(|id| ShortcutCapture {
+        channel: id.channel_on(webview),
+        held: None,
+    });
+    let previous = std::mem::replace(&mut *state.shortcut_capture.lock(), next);
+    drop(previous);
+}
+
+enum Dispatch {
+    Run(String),
+    Capture(Channel<String>, String),
+}
+
+fn dispatch(
+    settings: &Settings,
+    capture: Option<&mut ShortcutCapture>,
+    key: &Shortcut,
+    event: ShortcutState,
+) -> Option<Dispatch> {
+    if settings.shortcuts_paused {
+        return None;
+    }
+    let binding = settings
+        .shortcuts
+        .iter()
+        .find(|binding| parse(binding).as_ref() == Some(key))?;
+    if let Some(capture) = capture {
+        // 等组合键松开才重新绑定，避免长按时的重复按下触发新功能。
+        if event == ShortcutState::Pressed {
+            capture.held.get_or_insert(*key);
+        } else if capture.held == Some(*key) {
+            capture.held = None;
+            return Some(Dispatch::Capture(
+                capture.channel.clone(),
+                binding.accelerator.clone()?,
+            ));
+        }
+        return None;
+    }
+    (event == ShortcutState::Pressed).then(|| Dispatch::Run(binding.action.clone()))
+}
+
 pub(crate) fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, shortcut, event| {
-            if !matches!(event.state, ShortcutState::Pressed) {
+            let Some(state) = app.try_state::<AppState>() else {
                 return;
-            }
-            let Some(action) = bound_action(app, shortcut) else {
-                return;
+            };
+            let result = dispatch(
+                &state.settings.lock(),
+                state.shortcut_capture.lock().as_mut(),
+                shortcut,
+                event.state,
+            );
+            let action = match result {
+                Some(Dispatch::Run(action)) => action,
+                Some(Dispatch::Capture(channel, accelerator)) => {
+                    if let Err(error) = channel.send(accelerator) {
+                        eprintln!("snapshot: could not deliver recorded shortcut: {error}");
+                    }
+                    return;
+                }
+                None => return,
             };
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
-                // 已进队列的按键也要遵守刚刚切换的暂停状态。
-                if app.state::<AppState>().settings.lock().shortcuts_paused {
+                // 已进队列的按键也要遵守刚刚切换的暂停和录入状态。
+                let state = app.state::<AppState>();
+                if state.settings.lock().shortcuts_paused || state.shortcut_capture.lock().is_some()
+                {
                     return;
                 }
                 if let Err(error) = actions::perform(&app, &action).await {
@@ -33,19 +105,6 @@ pub(crate) fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             });
         })
         .build()
-}
-
-fn bound_action(app: &AppHandle, pressed: &Shortcut) -> Option<String> {
-    let state = app.try_state::<AppState>()?;
-    let settings = state.settings.lock();
-    if settings.shortcuts_paused {
-        return None;
-    }
-    settings
-        .shortcuts
-        .iter()
-        .find(|binding| parse(binding).as_ref() == Some(pressed))
-        .map(|binding| binding.action.clone())
 }
 
 fn parse(binding: &ShortcutBinding) -> Option<Shortcut> {
@@ -376,6 +435,42 @@ mod tests {
             action: action.into(),
             accelerator: accelerator.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn editing_consumes_presses_and_reports_the_registered_key_once_on_release() {
+        let mut settings = Settings {
+            shortcuts: vec![
+                binding("snapshot", Some("Alt+Shift+2")),
+                binding("record", Some("Alt+R")),
+            ],
+            ..Default::default()
+        };
+        let key = "Shift+Alt+2".parse::<Shortcut>().unwrap();
+        let mut capture = ShortcutCapture {
+            channel: Channel::new(|_| Ok(())),
+            held: None,
+        };
+        use ShortcutState::{Pressed, Released};
+        assert!(dispatch(&settings, Some(&mut capture), &key, Released).is_none());
+        for _ in 0..3 {
+            assert!(dispatch(&settings, Some(&mut capture), &key, Pressed).is_none());
+        }
+        assert!(matches!(
+            dispatch(&settings, Some(&mut capture), &key, Released),
+            Some(Dispatch::Capture(_, value)) if value == "Alt+Shift+2"
+        ));
+        assert!(dispatch(&settings, Some(&mut capture), &key, Released).is_none());
+        assert!(dispatch(&settings, None, &key, Released).is_none());
+        settings.shortcuts[0].accelerator = None;
+        settings.shortcuts[1] = binding("record", Some("Alt+Shift+2"));
+        assert!(
+            matches!(dispatch(&settings, None, &key, Pressed), Some(Dispatch::Run(action)) if action == "record")
+        );
+        settings.shortcuts_paused = true;
+        assert!(dispatch(&settings, None, &key, Pressed).is_none());
+        assert!(dispatch(&settings, Some(&mut capture), &key, Pressed).is_none());
+        assert!(capture.held.is_none());
     }
 
     #[test]

@@ -194,7 +194,7 @@ fn default_shortcut_bindings() -> Vec<ShortcutBinding> {
         .iter()
         .map(|action| ShortcutBinding {
             action: action.to_string(),
-            accelerator: (*action == "prompts").then(|| "CommandOrControl+Shift+P".into()),
+            accelerator: None,
         })
         .collect()
 }
@@ -238,21 +238,12 @@ pub(crate) fn read_settings(path: &PathBuf) -> Settings {
     settings
         .shortcuts
         .retain(|item| is_supported_action(&item.action));
-    for mut fallback in default_shortcut_bindings() {
+    for fallback in default_shortcut_bindings() {
         if !settings
             .shortcuts
             .iter()
             .any(|item| item.action == fallback.action)
         {
-            // 不把新动作的默认键插到用户已经占用的同一个键上。
-            if fallback.accelerator.as_deref().is_some_and(|key| {
-                settings
-                    .shortcuts
-                    .iter()
-                    .any(|item| item.accelerator.as_deref() == Some(key))
-            }) {
-                fallback.accelerator = None;
-            }
             settings.shortcuts.push(fallback);
         }
     }
