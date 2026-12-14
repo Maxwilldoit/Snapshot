@@ -58,7 +58,7 @@ static RECORDING_FINALIZE_LOCK: Mutex<()> = Mutex::new(());
 static RECORDING_META_LOCK: Mutex<()> = Mutex::new(());
 
 impl Recorder {
-    pub(crate) fn is_busy(&self) -> bool {
+    fn is_busy(&self) -> bool {
         !matches!(self.session, Session::Idle)
     }
 
@@ -821,7 +821,7 @@ fn collect_recordings_in(
         record.app_name = entry
             .and_then(StoredRecordingMeta::app_name)
             .map(str::to_string)
-            .unwrap_or_else(|| ui_text("录屏", "Recording").into());
+            .unwrap_or_else(|| ui_text("窗口录屏", "Window Recording").into());
         record.app_id = os::reconcile_app_id(
             &record.app_name,
             entry.and_then(StoredRecordingMeta::app_id),

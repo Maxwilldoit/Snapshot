@@ -46,8 +46,7 @@
 }
 .palette-item.is-on, .palette-item:hover { background: #f2f4f7; }
 .palette-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-/* 右边的快捷键、录制时长不让位：宽度不够时先截左边的文字 */
-.palette-hint { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 8px; }
+.palette-duration { flex: none; }
 .palette-empty { margin: 8px 10px; }
 .palette-window { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .palette-icon { display: grid; place-items: center; flex: 0 0 auto; width: 16px; height: 16px; }

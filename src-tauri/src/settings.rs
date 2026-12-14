@@ -83,9 +83,6 @@ pub(crate) struct Settings {
     /// 只由用户手动切换；暂停时释放系统快捷键，但保留所有绑定。
     #[serde(default)]
     pub(crate) shortcuts_paused: bool,
-    /// 按「窗口截图」「录屏」快捷键时，在桌宠旁弹出窗口列表；关闭时沿用直接作用于上一个应用。
-    #[serde(default)]
-    pub(crate) shortcut_pick_window: bool,
     #[serde(default = "default_snapshot_format")]
     pub(crate) snapshot_format: String,
     #[serde(default)]
@@ -158,7 +155,6 @@ impl Default for Settings {
             pet_hidden: false,
             shortcuts: default_shortcut_bindings(),
             shortcuts_paused: false,
-            shortcut_pick_window: false,
             snapshot_format: default_snapshot_format(),
             save_dir: String::new(),
             recording_dir: String::new(),
@@ -221,7 +217,6 @@ pub(crate) struct PreferencesPatch {
     pub(crate) pet_wander: Option<bool>,
     pub(crate) pet_random_actions: Option<bool>,
     pub(crate) pet_gravity: Option<bool>,
-    pub(crate) shortcut_pick_window: Option<bool>,
 }
 
 pub(crate) fn read_settings(path: &PathBuf) -> Settings {
@@ -401,9 +396,6 @@ fn apply_patch_fields(target: &mut Settings, prefs: &PreferencesPatch) -> Result
     }
     if let Some(value) = prefs.pet_gravity {
         target.pet_gravity = value;
-    }
-    if let Some(value) = prefs.shortcut_pick_window {
-        target.shortcut_pick_window = value;
     }
     Ok(())
 }
@@ -906,20 +898,13 @@ mod tests {
     }
 
     #[test]
-    fn shortcut_pick_window_defaults_off_and_updates_via_patch() {
-        let mut settings = Settings::default();
-        assert!(!settings.shortcut_pick_window);
-        apply_patch_fields(
-            &mut settings,
-            &PreferencesPatch {
-                shortcut_pick_window: Some(true),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert!(settings.shortcut_pick_window);
-        let json = serde_json::to_string(&settings).unwrap();
-        let reloaded: Settings = serde_json::from_str(&json).unwrap();
-        assert!(reloaded.shortcut_pick_window);
+    fn reading_existing_settings_preserves_bindings_and_drops_obsolete_preferences() {
+        let mut saved = serde_json::to_value(Settings::default()).unwrap();
+        saved["shortcutPickWindow"] = true.into();
+        saved["shortcuts"][0]["accelerator"] = "Alt+R".into();
+        let settings: Settings = serde_json::from_value(saved).unwrap();
+        assert_eq!(settings.shortcuts[0].accelerator.as_deref(), Some("Alt+R"));
+        let serialized = serde_json::to_value(&settings).unwrap();
+        assert!(serialized.get("shortcutPickWindow").is_none());
     }
 }
