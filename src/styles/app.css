@@ -229,7 +229,7 @@
   animation: none; transition: none;
   background: color-mix(in srgb, var(--overlay) calc(var(--viewer-backdrop, 1) * 100%), transparent);
 }
-.photo-viewer .lightbox-head, .photo-viewer .lightbox-foot, .photo-viewer .lightbox-arrow { animation: none; opacity: var(--viewer-backdrop, 1); }
+.photo-viewer .lightbox-head, .photo-viewer .lightbox-foot, .photo-viewer .lightbox-arrow { animation: none; transition: none; opacity: var(--viewer-backdrop, 1); }
 .photo-stage {
   position: relative; display: block; overflow: hidden; padding: 0;
   overscroll-behavior: none; touch-action: none; user-select: none; -webkit-user-select: none;
@@ -241,9 +241,9 @@
   position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform;
   max-width: none; max-height: none;
 }
-/* 关的时候：图缩回缩略图，底色和四周的字同时退掉 */
-.lightbox.is-closing { background-color: transparent; }
-.lightbox.is-closing .lightbox-head, .lightbox.is-closing .lightbox-foot, .lightbox.is-closing .lightbox-arrow { opacity: 0; transition: opacity var(--t-exit) var(--ease-exit); }
+/* 关的时候：图缩回缩略图，底色和四周的字同时退掉（photo-viewer 由 --viewer-backdrop 逐帧驱动，不走 CSS 过渡） */
+.lightbox.is-closing:not(.photo-viewer) { background-color: transparent; }
+.lightbox.is-closing:not(.photo-viewer) :is(.lightbox-head, .lightbox-foot, .lightbox-arrow) { opacity: 0; transition: opacity var(--t-exit) var(--ease-exit); }
 .lightbox-head, .lightbox-foot, .lightbox-arrow { animation: fade-in var(--t-open) var(--ease-out) 80ms both; }
 .lightbox-head { display: flex; align-items: center; gap: 20px; height: 40px; padding: 0 20px; flex: 0 0 auto; }
 .lightbox-back { display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--overlay-ink); }

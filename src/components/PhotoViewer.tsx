@@ -200,6 +200,9 @@ export function PhotoViewer({
   });
 
   const currentBackdropOf = (engine: Engine) => {
+    if (closingRef.current && engine.phase.kind !== "quicklook") {
+      return 0;
+    }
     let opacity = 1;
     if (engine.dismissing) {
       const shrink = clamp((1 - engine.cur.scale) / (1 - DISMISS_SCALE), 0, 1);
@@ -472,6 +475,11 @@ export function PhotoViewer({
     if (closingRef.current) return;
     closingRef.current = true;
     setIsClosing(true);
+    for (const node of mediaRefs.current.values()) {
+      if (node instanceof HTMLVideoElement && !node.paused) {
+        try { node.pause(); } catch { /* unsupported in non-media test environments */ }
+      }
+    }
     const engine = engineRef.current;
     const startBackdrop = currentBackdropOf(engine);
     stopAnimation();
@@ -933,6 +941,8 @@ export function PhotoViewer({
   if (!record) return null;
 
   const width = (stageWidth || engineRef.current.view.w) + PAGE_GAP;
+  // 优先挂载在主窗口不透明且带圆角裁切的 .mw .main 隔离合成层内，避免在 macOS 透明毛玻璃窗口的 body 顶层拆装 video/3D 图层引起整窗闪烁
+  const portalTarget = (typeof document !== "undefined" && document.querySelector<HTMLElement>(".mw .main")) || document.body;
 
   return createPortal(
     <div
@@ -1020,6 +1030,6 @@ export function PhotoViewer({
         </div>
       )}
     </div>,
-    document.body,
+    portalTarget,
   );
 }
