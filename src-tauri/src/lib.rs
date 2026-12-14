@@ -349,12 +349,10 @@ pub fn run() {
         .setup(move |app| {
             clipboard::keep_alive();
             clipboard_history::start(app.handle().clone());
-            if app.state::<AppState>().settings.lock().index_text {
-                let handle = app.handle().clone();
-                thread::spawn(move || {
-                    let _ = recognition::reset(&handle, &handle.state::<AppState>());
-                });
-            }
+            let ocr_handle = app.handle().clone();
+            thread::spawn(move || {
+                let _ = recognition::reset(&ocr_handle, &ocr_handle.state::<AppState>());
+            });
             INTERFACE_ENGLISH.store(system_locale_is_english(), Ordering::Relaxed);
             let state = app.state::<AppState>();
             let settings = state.settings.lock().clone();

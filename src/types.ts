@@ -160,7 +160,6 @@ export type PetEvent =
 export type PetPersistentState = "recording" | "shortcuts-paused";
 
 export interface Settings {
-  indexText?: boolean;
   baseUrl: string;
   model: string;
   hasApiKey: boolean;

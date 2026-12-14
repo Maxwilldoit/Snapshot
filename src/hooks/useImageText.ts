@@ -20,7 +20,7 @@ export function useImageText(query: string, enabled: boolean) {
         void searchImageText(lower)
           .then((matches) => {
             if (!alive || revision !== mine) return;
-            const byToken = new Map(Object.entries(matches).map(([key, ids]) => [key, new Set(ids)]));
+            const byToken = new Map(Object.entries(matches ?? {}).map(([key, ids]) => [key, new Set(ids)]));
             setResult({ query, byToken });
           })
           .catch((error) => {

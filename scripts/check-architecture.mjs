@@ -21,6 +21,8 @@ const RETIRED_SETTINGS_FIELDS = new Set([
   "clipboardAutoClear",
   "clipboard_history",
   "clipboardHistory",
+  "index_text",
+  "indexText",
 ]);
 
 const REQUIRED_CI_RUNNERS = ["ubuntu-24.04", "ubuntu-22.04", "windows-latest", "macos-latest"];
