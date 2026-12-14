@@ -42,7 +42,7 @@ async function renderPalette(handle: (command: string, payload?: InvokeArgs) => 
 }
 
 describe("快捷菜单：截取自身主窗口", () => {
-  it.each([["区域截图", "region"], ["标注最近截图", "markup"], ["隐藏全部贴图", "pins"]])(
+  it.each([["区域截图", "region"], ["标注最近截图", "markup"], ["隐藏贴图", "pins"]])(
     "通过桌宠执行%s时无须打开选窗列表", async (label, action) => {
       const { calls, user } = await renderPalette((command) => {
         if (command === "platform_capabilities") return { os: "macos", recording: { available: true }, region: { available: true } };
@@ -573,11 +573,24 @@ describe("快捷菜单：窗口大小", () => {
     expect(sizes().at(-1)?.payload).toMatchObject({ height: expectedHeight });
   });
 
+  it("隐藏后改为显示贴图，保留同一个贴图切换动作", async () => {
+    const { calls, user } = await renderPalette((command) => {
+      if (command === "overlay_status") return { pinned: true, visible: true, locked: [] };
+    });
+    await screen.findByRole("option", { name: "隐藏贴图" });
+    await act(async () => {
+      await emit("overlays-changed", { pinned: true, visible: false, locked: ["pin-1", "pin-2"] });
+    });
+    expect(screen.queryByRole("option", { name: "隐藏贴图" })).toBeNull();
+    await user.click(await screen.findByRole("option", { name: "显示贴图" }));
+    expect(calls.find((call) => call.command === "run_action")?.payload).toEqual({ action: "pins", targetId: null });
+  });
+
   it("only shows unlock while at least one pin is click-through", async () => {
     const { calls, user } = await renderPalette((command) => {
       if (command === "overlay_status") return { pinned: true, visible: true, locked: [] };
     });
-    await screen.findByRole("option", { name: "隐藏全部贴图" });
+    await screen.findByRole("option", { name: "隐藏贴图" });
     expect(screen.queryByRole("option", { name: "解锁全部贴图" })).toBeNull();
     await act(async () => { await emit("overlays-changed", { pinned: true, visible: true, locked: ["pin-2"] }); });
     await user.click(await screen.findByRole("option", { name: "解锁全部贴图" }));
@@ -599,7 +612,7 @@ describe("快捷菜单：窗口大小", () => {
       if (command === "overlay_status") return pinned ? { pinned: true, visible: true } : new Promise(() => {});
       return undefined;
     });
-    await screen.findByRole("option", { name: "隐藏全部贴图" });
+    await screen.findByRole("option", { name: "隐藏贴图" });
     const rowsWithPin = screen.getAllByRole("option").length;
     pinned = false;
     await act(async () => {
