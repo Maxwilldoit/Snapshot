@@ -560,7 +560,7 @@ pub(crate) async fn latest(app: AppHandle) -> Result<String, String> {
             .into_iter()
             .find(|r| dir.join(&r.file_name).is_file())
             .map(|r| r.id)
-            .ok_or_else(|| "找不到这条快照".to_string())
+            .ok_or_else(|| "请先截一张图".to_string())
     })
     .await
 }
