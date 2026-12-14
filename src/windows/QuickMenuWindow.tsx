@@ -497,7 +497,7 @@ export function QuickMenuWindow() {
       },
       {
         id: "pins",
-        label: t(overlays?.visible ? "隐藏全部贴图" : "显示全部贴图"),
+        label: t(overlays?.visible ? "隐藏贴图" : "显示贴图"),
         hint: shortcutHint("pins"),
         run: () => void runAction("pins").catch((e) => showStatus({kind:"error",text:errorText(e)})),
       },
