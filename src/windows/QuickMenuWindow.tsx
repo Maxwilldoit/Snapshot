@@ -417,21 +417,6 @@ export function QuickMenuWindow() {
 
   const items = useMemo<Item[]>(() => {
     const list: Item[] = [
-      {
-        id: "capture",
-        label: t("窗口截图"),
-        run: () => void openPicker("capture"),
-      },
-      {
-        id: "region",
-        label: t("区域截图"),
-        run: () => void runAction("region").catch((e) => showStatus({ kind: "error", text: errorText(e) })),
-      },
-      {
-        id: "scrolling",
-        label: t("长截图"),
-        run: () => void runAction("scrolling").catch((error) => showStatus({ kind: "error", text: errorText(error) })),
-      },
       recording.phase === "recording"
         ? {
             id: "record",
@@ -449,6 +434,21 @@ export function QuickMenuWindow() {
             },
           },
       {
+        id: "capture",
+        label: t("窗口截图"),
+        run: () => void openPicker("capture"),
+      },
+      {
+        id: "region",
+        label: t("区域截图"),
+        run: () => void runAction("region").catch((e) => showStatus({ kind: "error", text: errorText(e) })),
+      },
+      {
+        id: "scrolling",
+        label: t("长截图"),
+        run: () => void runAction("scrolling").catch((error) => showStatus({ kind: "error", text: errorText(error) })),
+      },
+      {
         id: "markup",
         label: t("标注最近截图"),
         run: () => void runAction("markup").catch((e) => showStatus({ kind: "error", text: errorText(e) })),
@@ -464,14 +464,14 @@ export function QuickMenuWindow() {
         run: () => void runAction("pins").catch((e) => showStatus({kind:"error",text:errorText(e)})),
       },
       {
-        id: "prompts",
-        label: t("Prompt 库"),
-        run: () => void openPromptLibrary(),
-      },
-      {
         id: "polish",
         label: t("润色 Prompt"),
         run: () => void polishClipboardText(),
+      },
+      {
+        id: "prompts",
+        label: t("Prompt 库"),
+        run: () => void openPromptLibrary(),
       },
     ];
     // An active session always keeps its Stop entry, even if a capability
