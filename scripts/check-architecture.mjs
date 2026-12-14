@@ -82,6 +82,19 @@ const ALLOWED_SURFACE_HEX_COLORS = new Set([
   "#f3f3f5",
 ]);
 
+const NON_READONLY_INPUT_TYPES = new Set([
+  "range",
+  "checkbox",
+  "radio",
+  "file",
+  "color",
+  "button",
+  "submit",
+  "reset",
+  "image",
+  "hidden",
+]);
+
 function walkFiles(dir, predicate, out = []) {
   if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -125,6 +138,96 @@ function hasNotIsMacConjunct(expr) {
     return hasNotIsMacConjunct(expr.left) || hasNotIsMacConjunct(expr.right);
   }
   return false;
+}
+
+function getStaticJsxAttrString(openingElement, attrName) {
+  const attr = (openingElement?.attributes || []).find(
+    (a) => a.type === "JSXAttribute" && a.name?.name === attrName,
+  );
+  if (!attr?.value) return null;
+  if (attr.value.type === "Literal" && typeof attr.value.value === "string") {
+    return attr.value.value;
+  }
+  if (
+    attr.value.type === "JSXExpressionContainer"
+    && attr.value.expression?.type === "Literal"
+    && typeof attr.value.expression.value === "string"
+  ) {
+    return attr.value.expression.value;
+  }
+  return null;
+}
+
+function isDialogJsxElement(node) {
+  if (node?.type !== "JSXElement") return false;
+  const role = getStaticJsxAttrString(node.openingElement, "role");
+  return role === "dialog" || role === "alertdialog";
+}
+
+function jsxClassIncludesToken(openingElement, source, token) {
+  const attr = (openingElement?.attributes || []).find(
+    (a) => a.type === "JSXAttribute" && a.name?.name === "className",
+  );
+  if (!attr?.value) return false;
+  const pattern = new RegExp(`(?:^|[\\s"'\`{])${token}(?:$|[\\s"'\`}])`);
+  if (attr.value.type === "Literal") return pattern.test(String(attr.value.value));
+  if (attr.value.type === "JSXExpressionContainer") {
+    return pattern.test(source.slice(attr.value.start, attr.value.end));
+  }
+  return false;
+}
+
+function hasNonFalseJsxAttr(openingElement, attrName) {
+  const attr = (openingElement?.attributes || []).find(
+    (a) => a.type === "JSXAttribute" && a.name?.name === attrName,
+  );
+  if (!attr) return false;
+  if (attr.value === null) return true;
+  if (attr.value?.type === "Literal") return attr.value.value !== false && attr.value.value !== "false";
+  if (attr.value?.type === "JSXExpressionContainer") {
+    const expr = attr.value.expression;
+    return !(expr?.type === "Literal" && (expr.value === false || expr.value === "false"));
+  }
+  return true;
+}
+
+function hasDynamicIsolationJsxAttr(openingElement, attrName) {
+  const attr = (openingElement?.attributes || []).find(
+    (a) => a.type === "JSXAttribute" && a.name?.name === attrName,
+  );
+  if (attr?.value?.type !== "JSXExpressionContainer") return false;
+  const expr = attr.value.expression;
+  return !(expr?.type === "Literal" && (expr.value === false || expr.value === "false"));
+}
+
+function isPreventDefaultCall(node) {
+  return (
+    node?.type === "CallExpression"
+    && node.callee?.type === "MemberExpression"
+    && node.callee.property?.type === "Identifier"
+    && node.callee.property.name === "preventDefault"
+  );
+}
+
+function subtreeHasPreventDefault(root) {
+  let found = false;
+  walkAst(root, (n) => {
+    if (isPreventDefaultCall(n)) found = true;
+  });
+  return found;
+}
+
+function subtreeWrapsPageBody(root, source) {
+  let found = false;
+  walkAst(root, (n, ancs) => {
+    if (found || n.type !== "JSXElement") return;
+    if (ancs.some((a) => isDialogJsxElement(a)) || isDialogJsxElement(n)) return;
+    const tag = n.openingElement?.name?.type === "JSXIdentifier" ? n.openingElement.name.name : null;
+    if (tag === "Toolbar" || jsxClassIncludesToken(n.openingElement, source, "mw-scroll")) {
+      found = true;
+    }
+  });
+  return found;
 }
 
 function findCallSpans(rustSource, calleePattern) {
@@ -329,6 +432,15 @@ export function auditRepository(rootDir = process.cwd()) {
     let mainHasIsMacRegex = false;
     let mainWheelCalls = 0;
     let mainUnguardedWheelCalls = 0;
+    const isPageFile = /^src\/pages\/[^/]+\.tsx$/.test(r);
+    let pageCreatePortalOffset = null;
+    let pageDialogJsxOffset = null;
+    let pageHasSurfaceIsolation = false;
+    let promptHistoryDetailsCount = 0;
+    let promptHistorySummaryCount = 0;
+    const promptHistoryPreventDefaultFns = new Set();
+    const promptHistorySummaryHandlerRefs = [];
+    const reportedSummaryPreventLines = new Set();
 
     walkAst(parsed.program, (node, ancestors) => {
       // Module import boundaries
@@ -374,6 +486,108 @@ export function auditRepository(rootDir = process.cwd()) {
           const keyArg = node.arguments?.[0];
           if (keyArg?.type === "Literal" && keyArg.value === "snapshot-language") {
             findings.push(`${r}:${lineOf(source, node.start)} language follows system locale; do not persist snapshot-language`);
+          }
+        }
+        if (
+          isPageFile
+          && pageCreatePortalOffset === null
+          && ((callee?.type === "Identifier" && callee.name === "createPortal")
+            || (callee?.type === "MemberExpression"
+              && callee.property?.type === "Identifier"
+              && callee.property.name === "createPortal"))
+        ) {
+          pageCreatePortalOffset = node.start;
+        }
+      }
+
+      // RFM-1: Dialog text-control focus retention (readOnly vs disabled) & page background surface isolation
+      if (node.type === "JSXElement") {
+        if (isPageFile && isDialogJsxElement(node) && pageDialogJsxOffset === null) {
+          pageDialogJsxOffset = node.start;
+        }
+        if (
+          isPageFile
+          && !pageHasSurfaceIsolation
+          && !isDialogJsxElement(node)
+          && !ancestors.some((anc) => isDialogJsxElement(anc))
+          && (hasDynamicIsolationJsxAttr(node.openingElement, "inert")
+            || hasDynamicIsolationJsxAttr(node.openingElement, "aria-hidden"))
+          && (jsxClassIncludesToken(node.openingElement, source, "mw-page") || subtreeWrapsPageBody(node, source))
+        ) {
+          pageHasSurfaceIsolation = true;
+        }
+
+        if (node.openingElement?.name?.type === "JSXIdentifier") {
+          const tag = node.openingElement.name.name;
+          if ((tag === "input" || tag === "textarea") && ancestors.some((anc) => isDialogJsxElement(anc))) {
+            const inputType = tag === "input" ? getStaticJsxAttrString(node.openingElement, "type")?.toLowerCase() : null;
+            const supportsReadOnly = tag === "textarea" || !inputType || !NON_READONLY_INPUT_TYPES.has(inputType);
+            if (supportsReadOnly && hasNonFalseJsxAttr(node.openingElement, "disabled")) {
+              const disabledAttr = (node.openingElement.attributes || []).find(
+                (a) => a.type === "JSXAttribute" && a.name?.name === "disabled",
+              );
+              findings.push(
+                `${r}:${lineOf(source, (disabledAttr ?? node).start)} <${tag}> inside role="dialog"/role="alertdialog" must use readOnly instead of disabled so failed Enter submits do not drop focus`,
+              );
+            }
+          }
+        }
+      }
+
+      // RFM-3: PromptHistoryRow.tsx native uncontrolled <details>/<summary> disclosure invariant
+      if (r === "src/components/PromptHistoryRow.tsx") {
+        if (node.type === "FunctionDeclaration" && node.id?.name && node.body && subtreeHasPreventDefault(node.body)) {
+          promptHistoryPreventDefaultFns.add(node.id.name);
+        }
+        if (
+          node.type === "VariableDeclarator"
+          && node.id?.type === "Identifier"
+          && node.init
+          && subtreeHasPreventDefault(node.init)
+        ) {
+          promptHistoryPreventDefaultFns.add(node.id.name);
+        }
+        if (node.type === "JSXElement" && node.openingElement?.name?.type === "JSXIdentifier") {
+          const tag = node.openingElement.name.name;
+          if (tag === "details") {
+            promptHistoryDetailsCount += 1;
+            for (const attr of node.openingElement.attributes || []) {
+              if (attr.type === "JSXAttribute" && attr.name?.name === "open") {
+                findings.push(
+                  `${r}:${lineOf(source, attr.start)} <details> in PromptHistoryRow must remain an uncontrolled native disclosure without open=`,
+                );
+              } else if (attr.type === "JSXSpreadAttribute") {
+                findings.push(
+                  `${r}:${lineOf(source, attr.start)} <details> in PromptHistoryRow must remain an uncontrolled native disclosure without spread props`,
+                );
+              }
+            }
+          } else if (tag === "summary") {
+            promptHistorySummaryCount += 1;
+            for (const attr of node.openingElement.attributes || []) {
+              walkAst(attr, (sub) => {
+                if (isPreventDefaultCall(sub)) {
+                  const line = lineOf(source, sub.start);
+                  if (!reportedSummaryPreventLines.has(line)) {
+                    reportedSummaryPreventLines.add(line);
+                    findings.push(
+                      `${r}:${line} <summary> in PromptHistoryRow must not call preventDefault(); keep native <details> toggle behavior`,
+                    );
+                  }
+                }
+              });
+              if (
+                attr.type === "JSXAttribute"
+                && /^on[A-Z]/.test(attr.name?.name || "")
+                && attr.value?.type === "JSXExpressionContainer"
+              ) {
+                walkAst(attr.value.expression, (sub) => {
+                  if (sub.type === "Identifier") {
+                    promptHistorySummaryHandlerRefs.push({ name: sub.name, start: attr.start });
+                  }
+                });
+              }
+            }
           }
         }
       }
@@ -511,6 +725,32 @@ export function auditRepository(rootDir = process.cwd()) {
         findings.push(`src/main.tsx: installWheelPace must be gated on !isMac (/Mac/i) so macOS retains native 120Hz scrolling`);
       }
     }
+    if (isPageFile && pageCreatePortalOffset !== null && pageDialogJsxOffset !== null && !pageHasSurfaceIsolation) {
+      findings.push(
+        `${r}:${lineOf(source, pageDialogJsxOffset)} page rendering a portaled role="dialog"/role="alertdialog" via createPortal directly must set inert or aria-hidden on its page surface`,
+      );
+    }
+    if (r === "src/components/PromptHistoryRow.tsx") {
+      for (const ref of promptHistorySummaryHandlerRefs) {
+        if (promptHistoryPreventDefaultFns.has(ref.name)) {
+          const line = lineOf(source, ref.start);
+          if (!reportedSummaryPreventLines.has(line)) {
+            reportedSummaryPreventLines.add(line);
+            findings.push(
+              `${r}:${line} <summary> in PromptHistoryRow must not call preventDefault(); keep native <details> toggle behavior`,
+            );
+          }
+        }
+      }
+      if (promptHistoryDetailsCount === 0 || promptHistorySummaryCount === 0) {
+        findings.push(`src/components/PromptHistoryRow.tsx: must render an uncontrolled native <details>/<summary> disclosure`);
+      }
+    }
+  }
+
+  const promptHistoryRowPath = path.join(rootDir, "src", "components", "PromptHistoryRow.tsx");
+  if (!fs.existsSync(promptHistoryRowPath)) {
+    findings.push(`src/components/PromptHistoryRow.tsx: missing native <details>/<summary> prompt history disclosure component`);
   }
 
   // 2. IPC 1:1 parity between Rust generate_handler![...] and frontend invoke(...)
