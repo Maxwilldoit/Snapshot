@@ -129,7 +129,7 @@ describe("history opens markup directly and previews uncompressed media on hover
     await user.keyboard("{ArrowRight}");
     await user.click(screen.getByRole("menuitemcheckbox", { name: "Beta" }));
     expect(screen.getByRole("button", { name: "清除筛选" }).textContent).toContain("Beta");
-    await user.click(screen.getByRole("menuitemcheckbox", { name: "仅录屏" }));
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "仅窗口录屏" }));
     await user.click(screen.getByRole("button", { name: "清除筛选" }));
     expect(screen.getByRole("button", { name: "标注：Alpha" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "标注：Beta" })).toBeTruthy();

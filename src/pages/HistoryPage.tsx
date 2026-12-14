@@ -776,7 +776,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
       const bound = shortcut && !settings.shortcutsPaused && !conflicts.includes(shortcut);
       return (
         <div className="empty mw-empty">
-          <h2 className="empty-title">{t("还没有截图或录屏")}</h2>
+          <h2 className="empty-title">{t("还没有截图或窗口录屏")}</h2>
           {bound ? (
             <p className="empty-hint">
               <Keys value={shortcut} />

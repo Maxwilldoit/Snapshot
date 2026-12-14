@@ -60,7 +60,7 @@ function Storage({ items, back }: { items: MediaItem[]; back: () => void }) {
       <dl className="history-usage">
         {[
           [t("截图文件"), bytes.snapshot],
-          [t("录屏文件"), bytes.recording],
+          [t("窗口录屏文件"), bytes.recording],
           [t("回收站"), usage?.trash],
           [t("缩略图"), usage?.thumbnails],
           [t("文字索引"), usage?.ocr],
@@ -104,7 +104,7 @@ export function HistoryFilters({
   };
   const back = useCallback(() => setView("filter"), []);
   const summary = [
-    value.source, value.kind !== "all" && t(value.kind === "snapshot" ? "仅截图" : "仅录屏"),
+    value.source, value.kind !== "all" && t(value.kind === "snapshot" ? "仅截图" : "仅窗口录屏"),
     value.favorites && t("仅收藏"), value.pinned && t("仅置顶"), value.largest && t("大文件优先"),
   ].filter(Boolean).join(" · ");
   const choose = (patch: Partial<HistoryFilter>) => {
@@ -168,7 +168,7 @@ export function HistoryFilters({
                 {t("仅截图")}
               </MenuItem>
               <MenuItem checked={value.kind === "recording"} onSelect={() => choose({ kind: "recording" })}>
-                {t("仅录屏")}
+                {t("仅窗口录屏")}
               </MenuItem>
               <MenuSeparator />
               <MenuItem checked={value.favorites} onSelect={() => choose({ favorites: !value.favorites })}>

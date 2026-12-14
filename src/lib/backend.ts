@@ -262,8 +262,8 @@ export const onClipboardHistoryChanged = (callback: (change: ClipboardAppend) =>
 export const onRecordingChanged = (callback: (status: RecordingStatus) => void) =>
   listen<RecordingStatus>("recording-changed", ({ payload }) => callback(payload));
 
-export type PaletteMode = "capture" | "record" | "region";
-export const onPaletteOpened = (callback: (mode: PaletteMode | null) => void) =>
-  listen<PaletteMode | null>("palette-opened", ({ payload }) => callback(payload ?? null));
+type PaletteMode = "region" | null;
+export const onPaletteOpened = (callback: (mode: PaletteMode) => void) =>
+  listen<PaletteMode>("palette-opened", ({ payload }) => callback(payload ?? null));
 
 export const platformCapabilities = () => invoke<PlatformCapabilities>("platform_capabilities");

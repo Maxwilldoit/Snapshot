@@ -1,16 +1,14 @@
 import "../styles.css";
 import "../styles/quick-menu.css";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   authorizeScreenCapture,
   copyText,
   getRecordingStatus, overlayStatus, onOverlaysChanged, type OverlayStatus,
-  getShortcutConflicts,
   hideQuickMenu,
   loadSettings,
   onPaletteOpened,
-  type PaletteMode,
   onSettingsChanged,
   polishText,
   platformCapabilities,
@@ -25,20 +23,19 @@ import { formatDuration } from "../lib/format";
 import { localizeMessage, useI18n, useWindowTitle } from "../lib/i18n";
 import { readAutoCopy } from "../lib/prefs";
 import { WindowIdentity } from "../components/WindowIdentity";
-import { Keys } from "../components/ui/Keys";
-import type { CapturableWindow, RecordingStatus, Settings, ShortcutAction, PlatformCapabilities } from "../types";
+import type { CapturableWindow, RecordingStatus, Settings, PlatformCapabilities } from "../types";
 import { actionAvailable } from "../lib/capabilities";
 
 type View = "menu" | "windows" | "polish";
 type Status = { kind: "busy" | "ok" | "error"; text: string };
-type Item = { id: "capture" | "region" | "markup" | "pins" | "unlock-pins" | "scrolling" | "record" | "prompts" | "polish"; label: ReactNode; hint?: ReactNode; run: () => void };
+type Item = { id: "capture" | "region" | "markup" | "pins" | "unlock-pins" | "scrolling" | "record" | "prompts" | "polish"; label: string; duration?: string; run: () => void };
 
 /** 成功类提示停留多久后自动收起 */
 const OK_HIDE_DELAY_MS = 900;
 /** 面板四周的透明边，与 .palette-root 的 padding 一致，给描边与轻阴影留余量 */
 const EDGE = 12;
 /** 各视图按自身信息密度定宽；高度按内容包裹，切换时只更新一次原生窗口尺寸 */
-const PANEL_WIDTH: Record<View, number> = { menu: 220, windows: 280, polish: 420 };
+const PANEL_WIDTH: Record<View, number> = { menu: 176, windows: 280, polish: 420 };
 
 const errorText = (error: unknown) => localizeMessage(
   typeof error === "object" && error !== null && "message" in error ? String(error.message) : String(error),
@@ -55,17 +52,15 @@ export function QuickMenuWindow() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [caps, setCaps] = useState<PlatformCapabilities | null>(null);
   const [view, setView] = useState<View>("menu");
-  const [directPicker, setDirectPicker] = useState(false);
   const [cursor, setCursor] = useState(0);
-  const [pickerMode, setPickerMode] = useState<PaletteMode>("capture");
+  const [pickerMode, setPickerMode] = useState<"capture" | "record" | "region">("capture");
   const [windows, setWindows] = useState<CapturableWindow[] | null>(null);
   const [capturePermissionRequired, setCapturePermissionRequired] = useState(false);
   const [pickerLoading, setPickerLoading] = useState(false);
   const [overlays, setOverlays] = useState<OverlayStatus>();
   const [recording, setRecording] = useState<RecordingStatus>({ phase: "idle", target: null, startedAt: null });
-  const [conflicts, setConflicts] = useState<string[]>([]);
   const [notice, setStatus] = useState<Status | null>(null);
-  const transitionLabel = recording.phase === "starting" ? t("正在启动录屏…")
+  const transitionLabel = recording.phase === "starting" ? t("正在启动窗口录屏…")
     : recording.phase === "saving" ? t("正在停止并保存录像…") : null;
   const status: Status | null = view === "windows" && pickerMode === "record" && transitionLabel
     ? { kind: "busy", text: transitionLabel }
@@ -89,7 +84,6 @@ export function QuickMenuWindow() {
   const windowListRef = useRef<HTMLDivElement>(null);
   const hideTimer = useRef<number | null>(null);
   const pickerToken = useRef(0);
-  const openPickerRef = useRef<(mode: "capture" | "record", force?: boolean) => Promise<void>>(async () => {});
   const lastQuickMenuSize = useRef<{ width: number; height: number } | null>(null);
 
   const recordingRevision = useRef(0);
@@ -108,16 +102,12 @@ export function QuickMenuWindow() {
     platformCapabilities().then((value) => setCaps(value ?? null)).catch(() => {});
     const revision = ++recordingRevision.current;
     getRecordingStatus().then((value) => value && revision === recordingRevision.current && applyRecording(value)).catch(() => {});
-    getShortcutConflicts()
-      .then((list) => setConflicts(Array.isArray(list) ? list : []))
-      .catch(() => {});
   }, [applyRecording]);
 
-  const reset = useCallback((initialView: View = "menu", direct = false) => {
+  const reset = useCallback((initialView: View) => {
     if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
     runToken.current += 1;
     setView(initialView);
-    setDirectPicker(direct);
     setCursor(0);
     setStatus(null);
     setWindows(null);
@@ -139,19 +129,13 @@ export function QuickMenuWindow() {
       setNow(Date.now());
       setVisible(true);
       if (mode === "region") {
-        reset("windows", true);
+        reset("windows");
         setPickerMode(mode);
         setWindows([]);
         setCapturePermissionRequired(true);
         return;
       }
-      if (mode === "capture" || mode === "record") {
-        reset("windows", true);
-        refresh();
-        void openPickerRef.current(mode);
-        return;
-      }
-      reset("menu", false);
+      reset("menu");
       refresh();
       // 菜单一出来就提前读窗口列表，选「快照」「录制」时多半已经读好了
       prefetchWindows();
@@ -217,16 +201,6 @@ export function QuickMenuWindow() {
     if (hideAfter) hideTimer.current = window.setTimeout(() => void hideQuickMenu(), OK_HIDE_DELAY_MS);
   }
 
-  const accelerator = (action: ShortcutAction) =>
-    settings?.shortcuts.find((item) => item.action === action)?.accelerator ?? null;
-  const shortcutHint = (action: ShortcutAction) => {
-    if (settings?.shortcutsPaused) return null;
-    const value = accelerator(action);
-    if (!value) return null;
-    if (conflicts.includes(value)) return <span className="signal small">{t("快捷键被占用")}</span>;
-    return <Keys value={value} quiet />;
-  };
-
   /** `force`：用户点了「重新读取」或刚授权完，不用缓存。 */
   async function openPicker(mode: "capture" | "record", force = false) {
     const token = ++pickerToken.current;
@@ -264,7 +238,6 @@ export function QuickMenuWindow() {
     }
     rootRef.current?.focus();
   }
-  openPickerRef.current = openPicker;
 
   const pickerTitle = pickerMode === "region" ? t("区域截图")
     : t(pickerMode === "capture" ? "选择要截取的窗口" : "选择要录制的窗口");
@@ -296,7 +269,7 @@ export function QuickMenuWindow() {
   function leavePicker() {
     pickerToken.current += 1;
     setPickerLoading(false);
-    if (directPicker) {
+    if (pickerMode === "region") {
       void hideQuickMenu();
       return;
     }
@@ -356,11 +329,11 @@ export function QuickMenuWindow() {
         return;
       }
       if (next.phase !== "recording") return;
-      if (!directPicker) setView("menu");
+      setView("menu");
       const message = next.message?.trim();
       showStatus({
         kind: "ok",
-        text: message ? localizeMessage(message) : t("开始录制 {target}", { target: next.target ?? item?.appName ?? t("录制") }),
+        text: message ? localizeMessage(message) : t("开始录制 {target}", { target: next.target ?? item?.appName ?? t("窗口") }),
       }, true);
     } catch (error) {
       if (token === runToken.current) showStatus({ kind: "error", text: t(errorText(error)) });
@@ -447,19 +420,16 @@ export function QuickMenuWindow() {
       {
         id: "capture",
         label: t("窗口截图"),
-        hint: shortcutHint("snapshot"),
         run: () => void openPicker("capture"),
       },
       {
         id: "region",
         label: t("区域截图"),
-        hint: shortcutHint("region"),
         run: () => void runAction("region").catch((e) => showStatus({ kind: "error", text: errorText(e) })),
       },
       {
         id: "scrolling",
         label: t("长截图"),
-        hint: shortcutHint("scrolling"),
         run: () => void runAction("scrolling").catch((error) => showStatus({ kind: "error", text: errorText(error) })),
       },
       recording.phase === "recording"
@@ -467,18 +437,12 @@ export function QuickMenuWindow() {
             id: "record",
             label: t("停止录制 · {target}", { target: recording.target ?? t("窗口") }),
             // 时长放在右边：窗口名太长时左边会被截掉，时长不能跟着没了
-            hint: (
-              <>
-                <span className="mono signal">{formatDuration(now - (recording.startedAt ?? now))}</span>
-                {shortcutHint("record")}
-              </>
-            ),
+            duration: formatDuration(now - (recording.startedAt ?? now)),
             run: () => void changeRecording("stop"),
           }
         : {
             id: "record",
-            label: transitionLabel ?? t("录屏"),
-            hint: transitionLabel ? null : shortcutHint("record"),
+            label: transitionLabel ?? t("窗口录屏"),
             run: () => {
               if (latestRecording.current.phase !== "idle" || recordingRequest.current) return;
               void (usesWaylandPortal ? changeRecording("start") : openPicker("record"));
@@ -487,7 +451,6 @@ export function QuickMenuWindow() {
       {
         id: "markup",
         label: t("标注最近截图"),
-        hint: shortcutHint("markup"),
         run: () => void runAction("markup").catch((e) => showStatus({ kind: "error", text: errorText(e) })),
       },
       {
@@ -498,19 +461,16 @@ export function QuickMenuWindow() {
       {
         id: "pins",
         label: t(overlays?.visible ? "隐藏贴图" : "显示贴图"),
-        hint: shortcutHint("pins"),
         run: () => void runAction("pins").catch((e) => showStatus({kind:"error",text:errorText(e)})),
       },
       {
         id: "prompts",
         label: t("Prompt 库"),
-        hint: shortcutHint("prompts"),
         run: () => void openPromptLibrary(),
       },
       {
         id: "polish",
         label: t("润色 Prompt"),
-        hint: shortcutHint("polish"),
         run: () => void polishClipboardText(),
       },
     ];
@@ -521,7 +481,7 @@ export function QuickMenuWindow() {
       item.id === "capture" ||
       (item.id === "record" && recording.phase !== "idle") || actionAvailable(item.id, caps));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings, caps, recording, conflicts, now, t, overlays]);
+  }, [settings, caps, recording, now, t, overlays]);
 
   const visibleWindows = windows ?? [];
 
@@ -652,7 +612,7 @@ export function QuickMenuWindow() {
             <>
               {view === "windows" && (
                 <div className="palette-window-head">
-                  {!directPicker && (
+                  {pickerMode !== "region" && (
                     <button type="button" className="palette-back" aria-label={t("返回")} onClick={leavePicker}>
                       <svg width="7" height="12" viewBox="0 0 7 12" aria-hidden="true"><path d="M6 1L1 6l5 5" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
                     </button>
@@ -660,7 +620,6 @@ export function QuickMenuWindow() {
                   <span className="palette-window-heading">
                     {pickerTitle}
                   </span>
-                  <span className="mono small quiet">Esc</span>
                 </div>
               )}
 
@@ -672,6 +631,7 @@ export function QuickMenuWindow() {
                       type="button"
                       role="option"
                       aria-selected={index === cursor}
+                      title={item.duration ? item.label : undefined}
                       aria-disabled={item.id === "record" && transitionLabel ? true : undefined}
                       className={`palette-item ${index === cursor ? "is-on" : ""}`}
                       onFocus={() => setCursor(index)}
@@ -679,7 +639,7 @@ export function QuickMenuWindow() {
                       onClick={item.run}
                     >
                       <span className="palette-label">{item.label}</span>
-                      {item.hint && <span className="palette-hint">{item.hint}</span>}
+                      {item.duration && <span className="palette-duration mono signal">{item.duration}</span>}
                     </button>
                   ))}
                 </div>

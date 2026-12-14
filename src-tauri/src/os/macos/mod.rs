@@ -147,6 +147,24 @@ pub(crate) fn configure_overlay(
     receiver.recv().map_err(|error| error.to_string())
 }
 
+/// WKWebView 隐藏一段时间后会暂停读取选区底图。先用透明、鼠标穿透的
+/// 窗口唤醒页面，画布就绪后才显示截图并接收鼠标事件。
+pub(crate) fn set_region_ready(window: &tauri::WebviewWindow, ready: bool) -> Result<(), String> {
+    use objc2_app_kit::NSWindow;
+    window
+        .with_webview(move |webview| {
+            // SAFETY: with_webview 在主线程执行，窗口在回调期间由 Tauri 持有。
+            if let Some(native) = unsafe { webview.ns_window().cast::<NSWindow>().as_ref() } {
+                native.setIgnoresMouseEvents(!ready);
+                native.setAlphaValue(if ready { 1.0 } else { 0.0 });
+                if !ready {
+                    native.orderFront(None);
+                }
+            }
+        })
+        .map_err(|error| error.to_string())
+}
+
 fn major_version() -> Option<u32> {
     let output = Command::new("sw_vers")
         .arg("-productVersion")

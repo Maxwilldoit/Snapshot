@@ -88,7 +88,7 @@ describe("global shortcut editing", () => {
       if (command === "save_shortcuts") save(invokeArgs(payload).shortcuts);
       if (command === "run_action") run();
     });
-    await user.click(screen.getByRole("button", { name: /快捷键：录屏/ }));
+    await user.click(screen.getByRole("button", { name: /快捷键：窗口录屏/ }));
     const channel = channels[0]!;
     await act(async () => {
       channel.onmessage("Alt+Shift+2");
@@ -108,7 +108,7 @@ describe("global shortcut editing", () => {
       if (command === "set_shortcut_capture") channels.push(invokeArgs(payload).channel as typeof channels[number]);
       if (command === "save_shortcuts") save();
     });
-    const field = screen.getByRole("button", { name: /快捷键：录屏/ });
+    const field = screen.getByRole("button", { name: /快捷键：窗口录屏/ });
     await user.click(field);
     const old = channels.at(-1)!;
     await user.click(screen.getByRole("button", { name: /快捷键：窗口截图/ }));
@@ -130,11 +130,11 @@ describe("global shortcut editing", () => {
     const { user } = await renderApp((command) => {
       if (command === "save_shortcuts") return Promise.reject("写设置失败");
     }, { ...base, shortcuts: [base.shortcuts[0], { action: "record", accelerator: "Alt+R" }] });
-    await user.click(screen.getByRole("button", { name: /快捷键：录屏/ }));
+    await user.click(screen.getByRole("button", { name: /快捷键：窗口录屏/ }));
     await user.keyboard("{Alt>}{Shift>}2{/Shift}{/Alt}");
     await screen.findByText("写设置失败");
     expect(screen.getByRole("button", { name: "快捷键：窗口截图，当前按键：Alt+Shift+2" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "快捷键：录屏，当前按键：Alt+R" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "快捷键：窗口录屏，当前按键：Alt+R" })).toBeTruthy();
   });
 
   it("隐藏当前系统不能用的绑定，编辑其他快捷键仍保留隐藏绑定", async () => {
@@ -151,7 +151,7 @@ describe("global shortcut editing", () => {
       if (command === "save_shortcuts") save(invokeArgs(payload).shortcuts);
       return undefined;
     }, initial);
-    expect(screen.queryByRole("button", { name: /快捷键：录屏/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /快捷键：窗口录屏/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /快捷键：长截图/ })).toBeNull();
     await user.click(screen.getByRole("button", { name: /快捷键：窗口截图/ }));
     await user.keyboard("{Alt>}a{/Alt}");
@@ -167,7 +167,7 @@ describe("global shortcut editing", () => {
       ? { os: "linux", displayServer: "X11", recording: { available: true }, scrolling: { available: true } }
       : undefined, { ...base, shortcuts: [...base.shortcuts, { action: "scrolling", accelerator: null }] });
     expect(screen.getByRole("button", { name: /快捷键：长截图/ })).toHaveProperty("disabled", false);
-    expect(screen.getByRole("button", { name: /快捷键：录屏/ })).toHaveProperty("disabled", false);
+    expect(screen.getByRole("button", { name: /快捷键：窗口录屏/ })).toHaveProperty("disabled", false);
   });
 
   it("uses the physical key code instead of the Shift-modified character", async () => {
@@ -179,7 +179,7 @@ describe("global shortcut editing", () => {
       if (command === "save_shortcuts") return save(invokeArgs(payload));
       return undefined;
     });
-    const row = screen.getByRole("button", { name: "快捷键：录屏，当前按键：未设置" });
+    const row = screen.getByRole("button", { name: "快捷键：窗口录屏，当前按键：未设置" });
     fireEvent.click(row);
     fireEvent.keyDown(row, { key: "#", code: "Digit3", altKey: true, shiftKey: true });
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
@@ -203,7 +203,7 @@ describe("global shortcut editing", () => {
 
     expect(screen.queryByRole("button", { name: "保存快捷键" })).toBeNull();
     expect(screen.queryByText("全部清除")).toBeNull();
-    const row = screen.getByRole("button", { name: "快捷键：录屏，当前按键：未设置" });
+    const row = screen.getByRole("button", { name: "快捷键：窗口录屏，当前按键：未设置" });
     await user.click(row);
     expect(screen.queryByText("Esc 取消")).toBeNull();
     await user.keyboard("{Alt>}{Shift>}3{/Shift}{/Alt}");
@@ -212,7 +212,7 @@ describe("global shortcut editing", () => {
       { action: "snapshot", accelerator: "Alt+Shift+2" },
       { action: "record", accelerator: "Alt+Shift+3" },
     ] }));
-    expect(await screen.findByRole("button", { name: "快捷键：录屏，当前按键：Alt+Shift+3" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "快捷键：窗口录屏，当前按键：Alt+Shift+3" })).toBeTruthy();
   });
 
   it("clears a binding only after Delete plus a click, and rolls back a rejected change", async () => {
@@ -239,11 +239,11 @@ describe("global shortcut editing", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "快捷键：窗口截图，当前按键：未设置" }).classList.contains("is-recording")).toBe(false));
 
     rejectNext = true;
-    const recordRow = screen.getByRole("button", { name: "快捷键：录屏，当前按键：未设置" });
+    const recordRow = screen.getByRole("button", { name: "快捷键：窗口录屏，当前按键：未设置" });
     await user.click(recordRow);
     await user.keyboard("{Alt>}{Shift>}3{/Shift}{/Alt}");
     expect((await screen.findByText("快捷键已被占用")).closest('[role="alert"]')).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "快捷键：录屏，当前按键：未设置" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "快捷键：窗口录屏，当前按键：未设置" })).toBeTruthy();
   });
 
   it("keeps the current combo visible while recording and overwrites it with a new combo", async () => {
@@ -367,7 +367,7 @@ describe("global shortcut editing", () => {
       return undefined;
     });
 
-    const row = screen.getByRole("button", { name: "快捷键：录屏，当前按键：未设置" });
+    const row = screen.getByRole("button", { name: "快捷键：窗口录屏，当前按键：未设置" });
     fireEvent.click(row);
     // 模拟 macOS WKWebView：按键直接落到 window，而不是按钮自身
     fireEvent.keyDown(window, { key: "a", code: "KeyA", altKey: true, shiftKey: true });
@@ -387,13 +387,12 @@ describe("global shortcut editing", () => {
       return undefined;
     }, { ...base, shortcutsPaused: true });
 
-    const field = screen.getByRole("button", { name: "快捷键：录屏，当前按键：未设置" });
+    const field = screen.getByRole("button", { name: "快捷键：窗口录屏，当前按键：未设置" });
     expect(field).toHaveProperty("disabled", true);
     expect(screen.getByRole("button", { name: "快捷键：窗口截图，当前按键：Alt+Shift+2" })).toHaveProperty("disabled", true);
     expect(field.closest(".panel-shortcuts")?.classList.contains("is-off")).toBe(true);
     expect(screen.getByText(PAUSED_NOTE)).toBeTruthy();
     expect(screen.queryByRole("switch", { name: "暂停全局快捷键" })).toBeNull();
-    expect(screen.getByRole("switch", { name: "按快捷键时在桌宠旁选窗口" })).toHaveProperty("disabled", true);
     fireEvent.click(field);
     fireEvent.keyDown(field, { key: "#", code: "Digit3", altKey: true, shiftKey: true });
     expect(save).not.toHaveBeenCalled();
@@ -411,15 +410,15 @@ describe("global shortcut editing", () => {
     expect(screen.queryByRole("heading", { name: "全局快捷键" })).toBeNull();
     const capture = screen.getByRole("heading", { name: "截图与录制" }).closest("section")!;
     const prompt = screen.getByRole("heading", { name: "Prompt" }).closest("section")!;
-    expect(capture.querySelector(".shortcut-row .row-label")?.textContent).toBe("录屏");
+    expect(capture.querySelector(".shortcut-row .row-label")?.textContent).toBe("窗口录屏");
     expect(capture.textContent).toContain("窗口截图");
-    expect(capture.textContent).toContain("录屏");
+    expect(capture.textContent).toContain("窗口录屏");
     expect(prompt.textContent).toContain("润色 Prompt");
     expect(prompt.textContent).toContain("打开 Prompt 库");
     expect(screen.getAllByText("—")).toHaveLength(2);
     expect(screen.queryByText("点按录制")).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "快捷键：录屏，当前按键：未设置" }));
+    await user.click(screen.getByRole("button", { name: "快捷键：窗口录屏，当前按键：未设置" }));
     expect(screen.getByText("按下快捷键…")).toBeTruthy();
     await user.keyboard("{Escape}");
     expect(screen.queryByText("按下快捷键…")).toBeNull();
@@ -439,7 +438,6 @@ describe("pause state pushed from the menu bar", () => {
     expect(screen.queryByText("没注册上，这组键已被其他程序占用")).toBeNull();
     expect(screen.getByRole("button", { name: /快捷键：窗口截图/ })).toHaveProperty("disabled", true);
     expect(screen.queryByRole("switch", { name: "暂停全局快捷键" })).toBeNull();
-    expect(screen.getByRole("switch", { name: "按快捷键时在桌宠旁选窗口" })).toHaveProperty("disabled", true);
 
     await act(async () => {
       await emit("settings-changed", structuredClone(base));
@@ -485,14 +483,9 @@ describe("pause state pushed from the menu bar", () => {
     await user.click(screen.getByRole("button", { name: "快捷键：窗口截图，当前按键：未设置" }));
     await user.keyboard("{Alt>}{Shift>}3{/Shift}{/Alt}");
     await screen.findByRole("button", { name: "快捷键：窗口截图，当前按键：Alt+Shift+3" });
-    expect(screen.queryByRole("switch", { name: "暂停全局快捷键" })).toBeNull();
-    const pickWindowSwitch = screen.getByRole("switch", { name: "按快捷键时在桌宠旁选窗口" });
-    expect(pickWindowSwitch.getAttribute("aria-checked")).toBe("false");
-    await user.click(pickWindowSwitch);
-    await waitFor(() => expect(pickWindowSwitch.getAttribute("aria-checked")).toBe("true"));
+    expect(screen.queryByRole("switch")).toBeNull();
     const saved = await loadSettings();
     expect(saved.shortcutsPaused ?? false).toBe(false);
-    expect(saved.shortcutPickWindow).toBe(true);
     expect(saved.shortcuts.find((binding) => binding.action === "snapshot")?.accelerator).toBe("Alt+Shift+3");
   });
 });

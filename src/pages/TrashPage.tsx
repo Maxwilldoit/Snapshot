@@ -209,7 +209,7 @@ export function TrashPage() {
           <div className="trash-details">
             <div className="trash-name" title={record.fileName}>{record.appName || record.fileName}</div>
             <div className="trash-meta">
-              {t(thumb ? "截图" : "录制")} · {formatBytes(record.sizeBytes)} · {formatCalendarDate(entry.trashedAt, Date.now(), language)} {formatClock(entry.trashedAt)}
+              {t(thumb ? "截图" : "窗口录屏")} · {formatBytes(record.sizeBytes)} · {formatCalendarDate(entry.trashedAt, Date.now(), language)} {formatClock(entry.trashedAt)}
             </div>
           </div>
         </div>

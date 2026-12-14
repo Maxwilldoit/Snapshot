@@ -5,15 +5,13 @@ export const windowsEnglish: Record<string, string> = {
   "标注截图": "Markup",
   "启动台": "Launchpad",
 
-  "快捷键被占用": "Shortcut in use",
   "这个窗口已经关闭，请重新选择": "That window is closed. Choose another one.",
-  "正在启动录屏…": "Starting recording…",
+  "正在启动窗口录屏…": "Starting recording…",
   "开始录制 {target}": "Recording {target}",
   "正在停止并保存录像…": "Saving recording…",
   "录制还在继续": "Still recording",
-  "停止录制 · {target}": "Stop Recording · {target}",
+  "停止录制 · {target}": "Stop · {target}",
   "窗口": "Window",
-  "录制": "Screen Recording",
   "润色 Prompt": "Enhance Prompt",
   "默认规则": "Default Rule",
 

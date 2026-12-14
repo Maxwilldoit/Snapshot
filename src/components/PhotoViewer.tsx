@@ -940,7 +940,7 @@ export function PhotoViewer({
       className={`lightbox photo-viewer ${isClosing ? "is-closing" : ""}`}
       role="dialog"
       aria-modal="true"
-      aria-label={t(isRecording ? "录屏：{appName}" : "放大查看：{appName}", { appName: record.appName })}
+      aria-label={t(isRecording ? "窗口录屏：{appName}" : "放大查看：{appName}", { appName: record.appName })}
     >
       <div className="lightbox-head">
         <button type="button" className="lightbox-back" onClick={close}>
