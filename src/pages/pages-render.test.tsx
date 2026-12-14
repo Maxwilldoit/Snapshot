@@ -199,7 +199,7 @@ describe("B2 拆页后逐页渲染", () => {
     await user.click(screen.getByRole("button", { name: "截图与录制" }));
     expect(screen.queryByRole("switch", { name: "截图带上鼠标指针" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "同时录麦克风" })).toBeNull();
-    expect(Boolean(screen.queryByRole("heading", { name: "录制" }))).toBe(recording);
+    expect(Boolean(screen.queryByRole("heading", { name: "窗口录屏" }))).toBe(recording);
     expect(Boolean(screen.queryByRole("switch", { name: "同时录系统声音" }))).toBe(recording);
     if (recording) expect(screen.getByRole("switch", { name: "同时录系统声音" })).toHaveProperty("disabled", false);
     expect(screen.queryByRole("switch", { name: "截屏时闪一下" })).toBeNull();
@@ -215,7 +215,7 @@ describe("B2 拆页后逐页渲染", () => {
     const user = userEvent.setup();
     const main = within(screen.getByRole("main"));
     // 默认绑定了截图快捷键：空状态直接显示按键提示，没有截图按钮，也没有设置按钮
-    expect(await main.findByText("还没有截图或录屏")).toBeTruthy();
+    expect(await main.findByText("还没有截图或窗口录屏")).toBeTruthy();
     expect(main.getByText("截图后会自动留在这里")).toBeTruthy();
     expect(main.queryByRole("button", { name: "截图" })).toBeNull();
     expect(main.queryByRole("button", { name: "设置截图快捷键" })).toBeNull();
@@ -243,7 +243,7 @@ describe("B2 拆页后逐页渲染", () => {
     await user.click(screen.getByRole("button", { name: "截图与录制" }));
     const aside = within(screen.getByRole("complementary"));
     expect(aside.queryByRole("button", { name: "截图" })).toBeNull();
-    expect(aside.queryByRole("button", { name: "录屏" })).toBeNull();
+    expect(aside.queryByRole("button", { name: "窗口录屏" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "润色规则" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Prompt" }));
     await user.click(screen.getByRole("button", { name: "设置" }));
@@ -254,7 +254,7 @@ describe("B2 拆页后逐页渲染", () => {
   it("默认落在历史页；快捷键行在「设置 · 快捷键」", async () => {
     await renderApp();
     expect(await screen.findByRole("heading", { name: "历史" })).toBeTruthy();
-    expect(await screen.findByText("还没有截图或录屏")).toBeTruthy();
+    expect(await screen.findByText("还没有截图或窗口录屏")).toBeTruthy();
     await userEvent.setup().click(screen.getByRole("button", { name: /^快捷键/ }));
     expect(
       await screen.findByRole("button", { name: "快捷键：窗口截图，当前按键：Alt+Shift+2" }),
@@ -289,7 +289,7 @@ describe("B2 拆页后逐页渲染", () => {
   });
 
   it.each([
-    [/^历史/, "还没有截图或录屏"],
+    [/^历史/, "还没有截图或窗口录屏"],
     [/^回收站$/, "回收站为空"],
     [/^Prompt$/, "还没有 Prompt 记录"],
     [/^应用图标/, "自由走动"],

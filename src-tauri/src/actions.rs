@@ -97,7 +97,7 @@ pub(crate) fn toggle_autostart_from_tray(app: &AppHandle) {
 /// 快捷菜单窗口的逻辑大小由页面按当前视图量好再告诉这里（resize_quick_menu）；
 /// 这是页面还没量过时的初始值，以及防止量错的上下限
 const PALETTE_EDGE: f64 = 12.0;
-const PALETTE_INITIAL_SIZE: (f64, f64) = (244.0, 192.0);
+const PALETTE_INITIAL_SIZE: (f64, f64) = (200.0, 192.0);
 const PALETTE_WIDTH_RANGE: (f64, f64) = (160.0, 760.0);
 const PALETTE_HEIGHT_RANGE: (f64, f64) = (80.0, 760.0);
 
@@ -285,45 +285,12 @@ pub(crate) fn show_palette_centered(app: &AppHandle) -> Result<(), String> {
     open_palette(app, &state, None)
 }
 
-fn pet_anchor(app: &AppHandle, state: &AppState) -> Option<(f64, f64)> {
-    #[cfg(target_os = "macos")]
-    {
-        pet_logical_rect(app, state).map(|(px, py, pw, ph)| (px + pw / 2.0, py + ph / 2.0))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        if state.settings.lock().pet_hidden {
-            return None;
-        }
-        let pet = app.get_webview_window("pet")?;
-        if !pet.is_visible().unwrap_or(false) {
-            return None;
-        }
-        let pet_rect = native_window_outer_rect(&pet);
-        let pet_monitor_rect = pet
-            .current_monitor()
-            .ok()
-            .flatten()
-            .map(|monitor| physical_monitor_rect(&monitor));
-        if pet_rect.is_none() && pet_monitor_rect.is_none() {
-            return None;
-        }
-        let scale = pet.scale_factor().unwrap_or(1.0);
-        resolve_physical_pet_interaction(
-            None,
-            pet_rect,
-            pet_monitor_rect,
-            scale,
-            (f64::NAN, f64::NAN),
-        )
-    }
-}
-
-/// 快捷键选窗模式：在桌宠旁直接展开窗口选择列表（桌宠隐藏时回落到光标所在屏居中）
-pub(crate) fn show_picker_at_pet(app: &AppHandle, mode: &str) -> Result<(), String> {
+#[cfg(target_os = "macos")]
+fn show_region_permission(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
-    *state.quick_menu_anchor.lock() = pet_anchor(app, &state);
-    open_palette(app, &state, Some(mode))
+    *state.quick_menu_anchor.lock() =
+        pet_logical_rect(app, &state).map(|(x, y, w, h)| (x + w / 2.0, y + h / 2.0));
+    open_palette(app, &state, Some("region"))
 }
 
 fn next_palette_show_generation() -> u64 {
@@ -803,16 +770,6 @@ pub(crate) fn show_main_window(app: AppHandle) {
 
 /// 执行一个全局快捷键动作（由 shortcuts.rs 的按键回调调用）。
 pub(crate) async fn perform(app: &AppHandle, action: &str) -> Result<String, String> {
-    let state = app.state::<AppState>();
-    if state.settings.lock().shortcut_pick_window {
-        match action {
-            "snapshot" => return show_picker_at_pet(app, "capture").map(|_| String::new()),
-            "record" if !state.recorder.lock().is_busy() && !os::recording_uses_system_picker() => {
-                return show_picker_at_pet(app, "record").map(|_| String::new());
-            }
-            _ => {}
-        }
-    }
     let _order = capture_turn(action).await;
     if capture_action(action) {
         if let Some(menu) = hide_quick_menu_window(app)? {
@@ -876,7 +833,7 @@ async fn perform_with_trace(
         "region" => {
             #[cfg(target_os = "macos")]
             if os::require_screen_capture_access().is_err() {
-                return show_picker_at_pet(app, action).map(|_| String::new());
+                return show_region_permission(app).map(|_| String::new());
             }
             on_worker(app.clone(), overlay::begin_region).await
         }
@@ -937,8 +894,8 @@ mod tests {
     fn palette_origin_centers_and_flips_quadrants_inside_secondary_and_negative_monitors() {
         // macOS mixed-DPI: Primary 2x (0..1512 x 0..982), Secondary 1x on right (1512..3432 x 0..1080)
         let secondary = Some((1512.0, 0.0, 1920.0, 1080.0));
-        let (cx, cy) = compute_palette_origin(None, secondary, 244.0, 256.0, PALETTE_EDGE);
-        assert_eq!(cx.round() as i32, 2350);
+        let (cx, cy) = compute_palette_origin(None, secondary, 200.0, 256.0, PALETTE_EDGE);
+        assert_eq!(cx.round() as i32, 2372);
         assert_eq!(cy.round() as i32, 173);
 
         // Bottom-right pet anchor on a negative-origin left display (-1920..0 x 180..1260) opens top-left
@@ -946,18 +903,18 @@ mod tests {
         let (qx, qy) = compute_palette_origin(
             Some((-40.0, 1220.0)),
             left_display,
-            244.0,
+            200.0,
             256.0,
             PALETTE_EDGE,
         );
-        assert_eq!(qx.round() as i32, -272);
+        assert_eq!(qx.round() as i32, -228);
         assert_eq!(qy.round() as i32, 976);
 
         // Near top-left corner clamps inside monitor bounds rather than spilling off-screen
         let (clamped_x, clamped_y) = compute_palette_origin(
             Some((-1918.0, 182.0)),
             left_display,
-            244.0,
+            200.0,
             256.0,
             PALETTE_EDGE,
         );
@@ -975,52 +932,52 @@ mod tests {
             (-2560.0, -200.0, 2560.0, 1440.0, 1.5),
         ];
 
-        // Pet in bottom-right of 1.0x secondary monitor: size and quadrant flip must use 1.0x (244x192, edge 12),
-        // not the hidden window's stale 2.0x (488x384, edge 24).
+        // Pet in bottom-right of 1.0x secondary monitor: size and quadrant flip must use 1.0x (200x192, edge 12),
+        // not the hidden window's stale 2.0x (400x384, edge 24).
         let (pos_right, size_right, logical_right) = compute_palette_physical_bounds(
             Some((5700.0, 1000.0)),
             &monitors,
             None,
             Some(0),
             2.0,
-            244.0,
+            200.0,
             192.0,
         );
-        assert_eq!((size_right.width, size_right.height), (244, 192));
-        assert_eq!((pos_right.x, pos_right.y), (5468, 820));
-        assert_eq!((logical_right.x, logical_right.y), (5468.0, 820.0));
+        assert_eq!((size_right.width, size_right.height), (200, 192));
+        assert_eq!((pos_right.x, pos_right.y), (5512, 820));
+        assert_eq!((logical_right.x, logical_right.y), (5512.0, 820.0));
 
         // Linux GDK mixed-DPI: Primary 2x (0..3840 physical = 0..1920 logical), Secondary 1x (1920..3840).
         // Moving from 1x Secondary back to 2x Primary must emit LogicalPosition in Primary's GDK logical space
-        // (1618, 820) rather than PhysicalPosition (3236, 1640) divided by hidden window's stale 1x scale.
+        // (1662, 820) rather than PhysicalPosition (3324, 1640) divided by hidden window's stale 1x scale.
         let (_, size_primary_2x, logical_primary_2x) = compute_palette_physical_bounds(
             Some((3700.0, 2000.0)),
             &monitors,
             None,
             Some(0),
             1.0,
-            244.0,
+            200.0,
             192.0,
         );
-        assert_eq!((size_primary_2x.width, size_primary_2x.height), (488, 384));
+        assert_eq!((size_primary_2x.width, size_primary_2x.height), (400, 384));
         assert_eq!(
             (logical_primary_2x.x, logical_primary_2x.y),
-            (1618.0, 820.0)
+            (1662.0, 820.0)
         );
 
         // Centered shortcut on 1.5x negative-origin left monitor while hidden window is on 1.0x/2.0x:
-        // size must be 244*1.5 = 366 x 192*1.5 = 288, centered inside -2560..0.
+        // size must be 200*1.5 = 300 x 192*1.5 = 288, centered inside -2560..0.
         let (pos_left, size_left, _) = compute_palette_physical_bounds(
             None,
             &monitors,
             Some((-1200.0, 400.0)),
             Some(0),
             2.0,
-            244.0,
+            200.0,
             192.0,
         );
-        assert_eq!((size_left.width, size_left.height), (366, 288));
-        assert_eq!(pos_left.x, -1463);
+        assert_eq!((size_left.width, size_left.height), (300, 288));
+        assert_eq!(pos_left.x, -1430);
         assert_eq!(pos_left.y, 30);
 
         // Slightly overhanging transparent pet anchor (-6, 500) snaps to nearest monitor and stays clamped.
@@ -1031,10 +988,10 @@ mod tests {
             None,
             Some(0),
             1.0,
-            244.0,
+            200.0,
             192.0,
         );
-        assert_eq!((size_overhang.width, size_overhang.height), (244, 192));
+        assert_eq!((size_overhang.width, size_overhang.height), (200, 192));
         assert_eq!(pos_overhang.x, 0);
         assert_eq!(pos_overhang.y, 488);
 
@@ -1042,8 +999,8 @@ mod tests {
         assert_eq!(valid_palette_logical_size(0.0, 0.0), None);
         assert_eq!(valid_palette_logical_size(1.0, 1.0), None);
         assert_eq!(
-            valid_palette_logical_size(244.0, 192.0),
-            Some((244.0, 192.0))
+            valid_palette_logical_size(200.0, 192.0),
+            Some((200.0, 192.0))
         );
         assert_eq!(
             valid_palette_logical_size(900.0, 900.0),

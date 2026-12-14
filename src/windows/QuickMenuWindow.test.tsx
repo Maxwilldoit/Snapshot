@@ -60,7 +60,7 @@ describe("快捷菜单：截取自身主窗口", () => {
     const { calls, user } = await renderPalette((command) => {
       if (command === "get_recording_status" || command === "stop_recording") return idle;
     });
-    await screen.findByRole("option", { name: "录屏" });
+    await screen.findByRole("option", { name: "窗口录屏" });
     const startedAt = Date.now();
     await act(async () => { await emit("recording-changed", { phase: "recording", target: "Code", startedAt }); });
     await user.click(await screen.findByRole("option", { name: /停止录制.*Code/ }));
@@ -69,8 +69,8 @@ describe("快捷菜单：截取自身主窗口", () => {
   });
 
   it.each([
-    ["starting", "正在启动录屏…", "recording"],
-    ["starting", "正在启动录屏…", "idle"],
+    ["starting", "正在启动窗口录屏…", "recording"],
+    ["starting", "正在启动窗口录屏…", "idle"],
     ["saving", "正在停止并保存录像…", "idle"],
   ])("录屏状态 %s 显示「%s」，进入 %s 后清除提示，期间不能排队新录制", async (phase, label, after) => {
     const { calls, user } = await renderPalette((command) => {
@@ -86,7 +86,7 @@ describe("快捷菜单：截取自身主窗口", () => {
     await act(async () => {
       await emit("recording-changed", { phase: after, target: live ? "Code" : null, startedAt: live ? 1 : null });
     });
-    expect(screen.getByRole("option", { name: live ? /停止录制.*Code/ : "录屏" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: live ? /停止录制.*Code/ : "窗口录屏" })).toBeTruthy();
     expect(screen.queryByText(label)).toBeNull();
   });
 
@@ -97,13 +97,13 @@ describe("快捷菜单：截取自身主窗口", () => {
       if (command === "platform_capabilities") return { os: "linux", displayServer: "Wayland", recording: { available: true } };
       if (command === "start_recording") return new Promise<RecordingStatus>((resolve) => { finish = resolve; });
     });
-    await user.click(await screen.findByRole("option", { name: "录屏" }));
+    await user.click(await screen.findByRole("option", { name: "窗口录屏" }));
     await act(async () => {
       await emit("recording-changed", { phase: "recording", target: "Code", startedAt: 10 });
       await emit("recording-changed", { phase: "idle", target: null, startedAt: null });
       finish({ phase: "recording", target: "Code", startedAt: 10 });
     });
-    expect(screen.getByRole("option", { name: "录屏" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "窗口录屏" })).toBeTruthy();
     expect(screen.queryByText(/开始录制 Code/)).toBeNull();
   });
 
@@ -139,7 +139,7 @@ describe("快捷菜单：截取自身主窗口", () => {
     expect(calls.some((call) => call.command === "run_action")).toBe(false);
   });
 
-  it("键盘从窗口截图依次移到区域截图和录屏", async () => {
+  it("键盘从窗口截图依次移到区域截图和窗口录屏", async () => {
     const { calls, user } = await renderPalette((command) => {
       if (command === "platform_capabilities") return { os: "macos", displayServer: "desktop", recording: { available: true }, region: { available: true } };
     });
@@ -149,22 +149,29 @@ describe("快捷菜单：截取自身主窗口", () => {
     await user.keyboard("{ArrowDown}");
     expect(region.getAttribute("aria-selected")).toBe("true");
     await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("option", { name: /录屏/ }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("option", { name: /窗口录屏/ }).getAttribute("aria-selected")).toBe("true");
     expect(screen.queryByRole("option", { name: /长截图/ })).toBeNull();
     await user.keyboard("{ArrowUp}{Enter}");
     expect(calls.find((call) => call.command === "run_action")?.payload).toEqual({ action: "region", targetId: null });
   });
 
-  it("长截图可用时仍显示已启用的快捷键", async () => {
-    await renderPalette((command) => {
-      if (command === "platform_capabilities") return { os: "linux", displayServer: "X11", recording: { available: true }, scrolling: { available: true } };
-      if (command === "load_settings") return { shortcuts: [{ action: "scrolling", accelerator: "Alt+Shift+S" }], shortcutsPaused: false };
-      return undefined;
+  it("即使已绑定快捷键，菜单也只显示动作名称和录制时长", async () => {
+    const { calls } = await renderPalette((command) => {
+      if (command === "platform_capabilities") return { os: "linux", displayServer: "X11", recording: { available: true }, region: { available: true }, scrolling: { available: true } };
+      if (command === "load_settings") return {
+        shortcuts: ["snapshot", "region", "scrolling", "record", "markup", "pins", "prompts", "polish"]
+          .map((action, index) => ({ action, accelerator: "Alt+Shift+" + index })),
+      };
+      if (command === "overlay_status") return { pinned: true, visible: true, locked: ["a"] };
+      if (command === "get_shortcut_conflicts") return ["Alt+Shift+1"];
     });
-    const option = await screen.findByRole("option", { name: /长截图/ });
-    await waitFor(() => expect(option).toHaveProperty("disabled", false));
-    expect(option.textContent).toContain("Alt");
-    expect(option.textContent).toContain("S");
+    await screen.findByRole("option", { name: "长截图" });
+    expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual([
+      "窗口截图", "区域截图", "长截图", "窗口录屏", "标注最近截图", "解锁全部贴图", "隐藏贴图", "Prompt 库", "润色 Prompt",
+    ]);
+    expect(calls.some((call) => call.command === "get_shortcut_conflicts")).toBe(false);
+    await act(async () => { await emit("recording-changed", { phase: "recording", target: "Code", startedAt: Date.now() }); });
+    expect(await screen.findByRole("option", { name: /^停止录制 · Code [0-9]+:[0-9]+$/ })).toHaveProperty("title", "停止录制 · Code");
   });
 
   it.each([false, true])("录屏不可用时隐藏开始入口，已有录制 active=%s 仍能停止", async (active) => {
@@ -175,7 +182,7 @@ describe("快捷菜单：截取自身主窗口", () => {
       return undefined;
     });
     await screen.findByRole("option", { name: "Prompt 库" });
-    expect(screen.queryByRole("option", { name: "录屏" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "窗口录屏" })).toBeNull();
     if (active) {
       await user.click(await screen.findByRole("option", { name: /停止录制/ }));
       expect(calls.filter((call) => call.command === "stop_recording")).toHaveLength(1);
@@ -194,7 +201,7 @@ describe("快捷菜单：截取自身主窗口", () => {
       if (command === "start_recording") return { phase: "recording", target: "屏幕录制", startedAt: Date.now() };
       return undefined;
     });
-    await user.click(await screen.findByRole("option", { name: "录屏" }));
+    await user.click(await screen.findByRole("option", { name: "窗口录屏" }));
     await waitFor(() => {
       expect(calls.find((call) => call.command === "start_recording")?.payload).toEqual({ targetId: null });
     });
@@ -203,7 +210,7 @@ describe("快捷菜单：截取自身主窗口", () => {
 
   it.each([
     ["窗口截图", "run_action", { action: "capture", targetId: 75 }],
-    ["录屏", "start_recording", { targetId: 75 }],
+    ["窗口录屏", "start_recording", { targetId: 75 }],
   ] as const)("选择应用快照进行%s时使用它的明确窗口 id", async (label, commandName, payload) => {
     const ownMain = { id: 75, pid: 4244, appName: "snapshot", title: "应用快照", minimized: false };
     const { calls, user } = await renderPalette((command) => {
@@ -222,6 +229,16 @@ describe("快捷菜单：截取自身主窗口", () => {
 });
 
 describe("快捷菜单：macOS 屏幕录制授权", () => {
+  it("区域截图的授权页按 Esc 收起，不会跳到选窗列表或请求授权", async () => {
+    const { calls, user } = await renderPalette(() => undefined);
+    await act(async () => { await emit("palette-opened", "region"); });
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("button", { name: "返回" })).toBeNull();
+    await user.keyboard("{Escape}");
+    expect(calls.filter((call) => call.command === "hide_quick_menu")).toHaveLength(1);
+    expect(calls.some((call) => ["authorize_screen_capture", "list_capturable_windows", "run_action"].includes(call.command))).toBe(false);
+  });
+
   it("区域截图缺少权限时沿用原面板，授权后继续框选", async () => {
     const { calls, user } = await renderPalette((command) => {
       if (command === "authorize_screen_capture") return true;
@@ -240,7 +257,7 @@ describe("快捷菜单：macOS 屏幕录制授权", () => {
     message: "需要「屏幕录制」权限才能读取和截取窗口",
   };
 
-  it.each(["窗口截图", "录屏"])("%s 无权限时显示原因和授权入口，不显示空窗口列表", async (label) => {
+  it.each(["窗口截图", "窗口录屏"])("%s 无权限时显示原因和授权入口，不显示空窗口列表", async (label) => {
     const { calls, user } = await renderPalette((command) => {
       if (command === "list_capturable_windows") throw permissionError;
       if (command === "authorize_screen_capture") return false;
@@ -285,7 +302,7 @@ describe("快捷菜单：macOS 屏幕录制授权", () => {
       if (command === "authorize_screen_capture") return (granted = true);
       return undefined;
     });
-    await user.click(await screen.findByRole("option", { name: "录屏" }));
+    await user.click(await screen.findByRole("option", { name: "窗口录屏" }));
     await user.click(await screen.findByRole("button", { name: "打开系统设置" }));
     expect(await screen.findByRole("option", { name: /Visual Studio Code/ })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -347,7 +364,7 @@ describe("快捷菜单：录制", () => {
       return undefined;
     });
 
-    await user.click(await screen.findByRole("option", { name: "录屏" }));
+    await user.click(await screen.findByRole("option", { name: "窗口录屏" }));
     expect(await screen.findByRole("listbox", { name: "选择要录制的窗口" })).toBeTruthy();
     expect(screen.getByText("已最小化")).toBeTruthy();
     expect(screen.getByText("ChatGPT")).toBeTruthy();
@@ -388,7 +405,7 @@ describe("快捷菜单：录制", () => {
       return undefined;
     });
 
-    await user.click(await screen.findByRole("option", { name: "录屏" }));
+    await user.click(await screen.findByRole("option", { name: "窗口录屏" }));
     expect(screen.getByRole("listbox", { name: "动作" })).toBeTruthy();
     expect(screen.queryByRole("listbox", { name: "选择要录制的窗口" })).toBeNull();
 
@@ -410,7 +427,7 @@ describe("快捷菜单：录制", () => {
       return undefined;
     });
 
-    await user.click(await screen.findByRole("option", { name: "录屏" }));
+    await user.click(await screen.findByRole("option", { name: "窗口录屏" }));
     const list = await screen.findByRole("listbox", { name: "选择要录制的窗口" });
     expect(list.classList.contains("palette-windows")).toBe(true);
     expect(list.querySelectorAll('[role="option"]')).toHaveLength(7);
@@ -529,7 +546,7 @@ describe("快捷菜单：窗口大小", () => {
         .filter((call) => call.command === "resize_quick_menu")
         .map((call) => call.payload as { width: number; height: number });
     // 面板宽高 + 四周各 12
-    await waitFor(() => expect(sizes().at(-1)).toEqual({ width: 220 + 24, height: 168 + 24 }));
+    await waitFor(() => expect(sizes().at(-1)).toEqual({ width: 176 + 24, height: 168 + 24 }));
     const callsBeforeSwitch = sizes().length;
 
     await user.click(await screen.findByRole("option", { name: "窗口截图" }));
@@ -538,7 +555,7 @@ describe("快捷菜单：窗口大小", () => {
     expect(sizes()).toHaveLength(callsBeforeSwitch + 1);
 
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(sizes().at(-1)).toEqual({ width: 220 + 24, height: 168 + 24 }));
+    await waitFor(() => expect(sizes().at(-1)).toEqual({ width: 176 + 24, height: 168 + 24 }));
     expect(sizes()).toHaveLength(callsBeforeSwitch + 2);
   });
 
@@ -625,7 +642,7 @@ describe("快捷菜单：窗口大小", () => {
     expect(screen.queryByRole("option", { name: /贴图/ })).toBeNull();
     expect(screen.getAllByRole("option")).toHaveLength(rowsWithPin - 1);
     const openResizes = calls.filter((c) => c.command === "resize_quick_menu").slice(beforeOpen);
-    expect(openResizes).toEqual([{ command: "resize_quick_menu", payload: { width: 220 + 24, height: (rowsWithPin - 1) * 32 + 8 + 24 } }]);
+    expect(openResizes).toEqual([{ command: "resize_quick_menu", payload: { width: 176 + 24, height: (rowsWithPin - 1) * 32 + 8 + 24 } }]);
   });
 
   it("面板始终保持纯白底色，不受深色主题覆盖", async () => {
@@ -785,28 +802,19 @@ describe("快捷菜单：窗口列表秒开", () => {
     now.mockRestore();
   });
 
-  it("快捷键直开窗口列表模式时直接展示对应窗口列表，Esc 直接收起", async () => {
+  it.each([
+    ["窗口截图", "选择要截取的窗口"],
+    ["窗口录屏", "选择要录制的窗口"],
+  ])("%s 的选窗页隐藏 Esc 提示，按 Esc 仍然回到菜单", async (label, title) => {
     const { calls, user } = await renderPalette((command) => {
       if (command === "list_capturable_windows") return windowList;
-      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null };
-      if (command === "run_action") return "ok";
-      return undefined;
     });
-    const { emit } = await import("@tauri-apps/api/event");
-    await act(async () => {
-      await emit("palette-opened", "capture");
-    });
-    await screen.findByRole("listbox", { name: "选择要截取的窗口" });
-    expect(screen.queryByRole("button", { name: "返回" })).toBeNull();
-    expect(screen.getAllByRole("option")).toHaveLength(windowList.length);
-
+    await user.click(await screen.findByRole("option", { name: label }));
+    await screen.findByRole("listbox", { name: title });
+    expect(screen.getByRole("button", { name: "返回" })).toBeTruthy();
+    expect(screen.queryByText(/esc/i)).toBeNull();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(calls.some((call) => call.command === "hide_quick_menu")).toBe(true));
-
-    await act(async () => {
-      await emit("palette-opened", "record");
-    });
-    await screen.findByRole("listbox", { name: "选择要录制的窗口" });
-    expect(screen.queryByRole("button", { name: "返回" })).toBeNull();
+    expect(screen.getByRole("option", { name: label })).toBeTruthy();
+    expect(calls.some((call) => call.command === "hide_quick_menu")).toBe(false);
   });
 });

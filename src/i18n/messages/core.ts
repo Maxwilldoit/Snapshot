@@ -69,7 +69,7 @@ export const coreEnglish: Record<string, string> = {
   "Prompt": "Prompts",
   "截图与录制": "Capture & Recording",
   "快捷键": "Shortcuts",
-  "录屏": "Record",
+  "窗口录屏": "Window Recording",
   "选择": "Select",
   "更多": "More",
   "搜索截图": "Search screenshots",

@@ -14,6 +14,7 @@ struct Frame {
     pixels: Arc<RgbaImage>,
     cursor_note: Option<String>,
     started: std::time::Instant,
+    presented: bool,
     trace: CaptureTrace,
 }
 
@@ -195,12 +196,17 @@ pub(crate) fn begin_region(app: &AppHandle, state: &AppState) -> Result<String, 
         return Ok(String::new());
     };
     let trace = CaptureTrace::start();
-    let age = FRAME.lock().as_ref().map(|frame| frame.started.elapsed());
-    if let Some(age) = age {
+    let current = FRAME
+        .lock()
+        .as_ref()
+        .map(|frame| (frame.started.elapsed(), frame.presented));
+    if let Some((age, presented)) = current {
+        // macOS 预先把选区窗口放到前台，此时它仍全透明，不能只看 is_visible。
         if age < Duration::from_secs(10)
-            || app
-                .get_webview_window(REGION_LABEL)
-                .is_some_and(|w| w.is_visible().unwrap_or(true))
+            || (presented
+                && app
+                    .get_webview_window(REGION_LABEL)
+                    .is_some_and(|w| w.is_visible().unwrap_or(true)))
         {
             return Ok(String::new());
         }
@@ -266,18 +272,23 @@ pub(crate) fn begin_region(app: &AppHandle, state: &AppState) -> Result<String, 
     trace.mark("region_pixels");
     let window = picker(app)?;
     place(&window, &display, *display.position(), *display.size()).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    os::set_region_ready(&window, false)?;
     trace.mark("region_placed");
     let frame = Frame {
         trace,
         id: SEQUENCE.fetch_add(1, Ordering::Relaxed),
         pixels: Arc::new(pixels),
         started: std::time::Instant::now(),
+        presented: false,
         cursor_note,
     };
     let info = frame.info();
     *FRAME.lock() = Some(frame);
     if let Err(error) = app.emit_to(REGION_LABEL, "region-ready", info) {
         discard();
+        #[cfg(target_os = "macos")]
+        let _ = window.hide();
         return Err(error.to_string());
     }
     Ok(String::new())
@@ -417,13 +428,18 @@ pub(crate) async fn show_overlay(window: WebviewWindow, id: Option<u64>) -> Resu
     {
         return Err("截图尚未加载完成".into());
     }
+    #[cfg(target_os = "macos")]
+    if !is_pin {
+        os::set_region_ready(&window, true)?;
+    }
     window
         .show()
         .and_then(|_| window.set_focus())
         .map_err(|e| e.to_string())?;
     if is_pin {
         emit_status(window.app_handle(), None);
-    } else if let Some(frame) = FRAME.lock().as_ref() {
+    } else if let Some(frame) = FRAME.lock().as_mut() {
+        frame.presented = true;
         frame.trace.mark("region_present");
         frame.trace.finish("region_shown");
     }
@@ -623,6 +639,7 @@ mod tests {
             id: 78,
             trace: super::CaptureTrace::start(),
             started: std::time::Instant::now(),
+            presented: false,
             pixels: std::sync::Arc::new(super::RgbaImage::from_raw(2, 1, pixels.clone()).unwrap()),
             cursor_note: None,
         });

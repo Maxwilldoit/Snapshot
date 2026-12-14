@@ -137,7 +137,7 @@ export function RecordingPanel() {
 
   return (
     <section className="panel panel-storage">
-      <h2 className="panel-title">{t("录制")}</h2>
+      <h2 className="panel-title">{t("窗口录屏")}</h2>
       <div className="rows">
         <StoragePathRow field="recordingDir" />
         {audioToggles.map((toggle) => (
