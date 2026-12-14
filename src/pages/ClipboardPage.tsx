@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { MutableRefObject, PointerEvent } from "react";
 import { Trash2 } from "lucide-react";
 import { copyClipboardHistory, deleteClipboardHistory } from "../lib/backend";
 import { clipboardThumbUrl } from "../lib/media";
@@ -21,6 +22,15 @@ const MAX_PREVIEW_CHARS = 320;
 const MAX_TITLE_CHARS = 600;
 const THUMB_MAX_WIDTH = 200;
 const THUMB_MAX_HEIGHT = 64;
+const SWIPE_THRESHOLD = 38;
+
+type Swipe = {
+  row: HTMLDivElement;
+  id: number;
+  x: number;
+  y: number;
+  horizontal: boolean;
+};
 
 function clipboardRowHeight(record: ClipboardHistoryEntry): number {
   if (record.kind === "image") {
@@ -61,6 +71,10 @@ export function ClipboardPage() {
   const [query, setQuery] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const swipeRef = useRef<Swipe | null>(null);
+  const suppressClickRef = useRef(false);
+  const suppressResetTimerRef = useRef<number | null>(null);
   const { hoverAnchor, handleHoverStart, handleHoverEnd, dismissHover, onPreviewScroll } = useImagePreview("clipboard-image");
   const [dayMetrics, setDayMetrics] = useState({ firstListTop: 34, dayStepOverhead: 52 });
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -69,10 +83,45 @@ export function ClipboardPage() {
   // 本页内点击「放回剪贴板」生成的新条目暂不在当前视图插入，等离开本页再回来时自然显示。
   const deferredIdsRef = useRef<Set<string>>(new Set());
 
+  const clearSwipe = useCallback(() => {
+    const state = swipeRef.current;
+    if (!state) return;
+    swipeRef.current = null;
+    delete state.row.dataset.dragging;
+    state.row.style.removeProperty("--clip-drag-offset");
+  }, []);
+
+  useEffect(() => () => {
+    if (suppressResetTimerRef.current !== null) window.clearTimeout(suppressResetTimerRef.current);
+  }, []);
+
   useLayoutEffect(dismissHover, [items, dismissHover]);
   useEffect(() => {
     if (error) notify(errorText(error), "error");
   }, [error, notify]);
+
+  useEffect(() => {
+    const viewport = scrollRef.current;
+    if (!viewport || busy || confirmClear) return;
+    let last: { row: HTMLElement; time: number; delta: number } | null = null;
+    function onWheel(event: WheelEvent) {
+      if (event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.3) return;
+      const row = event.target instanceof Element ? event.target.closest<HTMLElement>(".clip-entry") : null;
+      const id = row?.dataset.clipId;
+      if (!row || !id) return;
+      if (event.cancelable) event.preventDefault();
+      const delta = event.deltaX * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 48 : 1);
+      const previous = last?.row === row && event.timeStamp - last.time < 180 && Math.sign(last.delta) === Math.sign(delta) ? last.delta : 0;
+      last = { row, time: event.timeStamp, delta: previous + delta };
+      if (Math.abs(last.delta) < SWIPE_THRESHOLD) return;
+      dismissHover();
+      // Positive horizontal scroll moves the content to the left.
+      setOpenId((current) => delta > 0 ? id : current === id ? null : current);
+      last = null;
+    }
+    viewport.addEventListener("wheel", onWheel, { passive: false });
+    return () => viewport.removeEventListener("wheel", onWheel);
+  }, [busy, confirmClear, dismissHover]);
 
   const records = useMemo(() => {
     const deferred = deferredIdsRef.current;
@@ -87,11 +136,13 @@ export function ClipboardPage() {
   const hasGroups = records !== null && groups.length > 0;
   const { top: winTop, bottom: winBottom, virtualized, syncScroll } = useListViewport(scrollRef, filtered.length);
   const updateQuery = useCallback((next: string) => {
+    clearSwipe();
+    setOpenId(null);
     dismissHover();
     setQuery(next);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     syncScroll();
-  }, [dismissHover, syncScroll]);
+  }, [clearSwipe, dismissHover, syncScroll]);
 
   useLayoutEffect(() => {
     if (!virtualized || !hasGroups) return;
@@ -133,7 +184,14 @@ export function ClipboardPage() {
     });
   }, [groups, dayMetrics]);
 
+  const toggleRowOpen = useCallback((id: string, next: boolean) => {
+    dismissHover();
+    setOpenId((current) => (next ? id : current === id ? null : current));
+  }, [dismissHover]);
+
   const copyById = useCallback(async (id: string) => {
+    clearSwipe();
+    setOpenId(null);
     dismissHover();
     try {
       const created = await copyClipboardHistory(id);
@@ -143,9 +201,11 @@ export function ClipboardPage() {
     } catch (error) {
       notify(errorText(error), "error");
     }
-  }, [dismissHover, notify, clipboardChanged, t]);
+  }, [clearSwipe, dismissHover, notify, clipboardChanged, t]);
 
   const remove = useCallback(async (ids: string[]) => {
+    clearSwipe();
+    setOpenId(null);
     dismissHover();
     setBusy(true);
     try {
@@ -162,7 +222,7 @@ export function ClipboardPage() {
       setBusy(false);
       setConfirmClear(false);
     }
-  }, [clipboard, dismissHover, notify]);
+  }, [clearSwipe, clipboard, dismissHover, notify]);
 
   const deleteById = useCallback((id: string) => {
     void remove([id]);
@@ -177,7 +237,7 @@ export function ClipboardPage() {
           className="tb-btn"
           aria-label={t("清空剪贴板历史")}
           title={t("清空剪贴板历史")}
-          onClick={() => { dismissHover(); setConfirmClear(true); }}
+          onClick={() => { clearSwipe(); setOpenId(null); dismissHover(); setConfirmClear(true); }}
         >
           <Trash2 aria-hidden="true" />
         </button>
@@ -213,11 +273,19 @@ export function ClipboardPage() {
         </p>
       );
     }
+    const disabled = busy || confirmClear;
     const row = (item: ClipboardHistoryEntry) => (
       <ClipboardRow
         key={item.id}
         record={item}
         rowHeight={virtualized ? clipboardRowHeight(item) : undefined}
+        open={openId === item.id}
+        disabled={disabled}
+        swipeRef={swipeRef}
+        suppressClickRef={suppressClickRef}
+        suppressResetTimerRef={suppressResetTimerRef}
+        clearSwipe={clearSwipe}
+        onToggleOpen={toggleRowOpen}
         thumbnailLoading={clipboard.thumbnailLoading}
         onCopy={copyById}
         onDelete={deleteById}
@@ -283,12 +351,17 @@ export function ClipboardPage() {
       </div>
     );
   }, [
+    busy,
+    clearSwipe,
     clipboard,
+    confirmClear,
     error,
+    openId,
     records,
     t,
     filtered.length,
     query,
+    toggleRowOpen,
     updateQuery,
     virtualized,
     winTop,
@@ -301,10 +374,12 @@ export function ClipboardPage() {
   ]);
 
   return (
-    <div className="mw-page clipboard-page">
+    <div className="mw-page clipboard-page" onPointerDownCapture={(event) => {
+      if (openId && (event.target as Element).closest<HTMLElement>(".clip-entry")?.dataset.clipId !== openId) setOpenId(null);
+    }}>
       {toolbar}
       <div className="clipboard-body">
-        <div className="mw-scroll clipboard-scroll" ref={scrollRef} onScroll={() => { onPreviewScroll(); syncScroll(); }}>
+        <div className="mw-scroll clipboard-scroll" ref={scrollRef} onScroll={() => { clearSwipe(); setOpenId(null); onPreviewScroll(); syncScroll(); }}>
           {body}
         </div>
       </div>
@@ -323,9 +398,31 @@ export function ClipboardPage() {
   );
 }
 
-const ClipboardRow = memo(function ClipboardRow({ record, rowHeight, thumbnailLoading, onCopy, onDelete, onHoverStart, onHoverEnd }: {
+const ClipboardRow = memo(function ClipboardRow({
+  record,
+  rowHeight,
+  open,
+  disabled,
+  swipeRef,
+  suppressClickRef,
+  suppressResetTimerRef,
+  clearSwipe,
+  onToggleOpen,
+  thumbnailLoading,
+  onCopy,
+  onDelete,
+  onHoverStart,
+  onHoverEnd,
+}: {
   record: ClipboardHistoryEntry;
   rowHeight?: number;
+  open: boolean;
+  disabled: boolean;
+  swipeRef: MutableRefObject<Swipe | null>;
+  suppressClickRef: MutableRefObject<boolean>;
+  suppressResetTimerRef: MutableRefObject<number | null>;
+  clearSwipe: () => void;
+  onToggleOpen: (id: string, next: boolean) => void;
   thumbnailLoading: (url: string) => "eager" | "lazy";
   onCopy: (id: string) => void;
   onDelete: (id: string) => void;
@@ -339,15 +436,109 @@ const ClipboardRow = memo(function ClipboardRow({ record, rowHeight, thumbnailLo
     : previewText(record.text);
   const box = isImage ? thumbDimensions(record.width, record.height) : null;
   const src = isImage ? clipboardThumbUrl(record.id) : "";
+
+  function preview(node: HTMLElement, pointerX?: number) {
+    if (disabled || open || swipeRef.current?.horizontal) return;
+    onHoverStart(record, node, pointerX);
+  }
+
+  function moveSwipe(event: PointerEvent<HTMLDivElement>) {
+    const state = swipeRef.current;
+    if (!state || state.row !== event.currentTarget || event.pointerId !== state.id) return;
+    const dx = event.clientX - state.x;
+    const dy = event.clientY - state.y;
+    if (!state.horizontal) {
+      if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx)) return clearSwipe();
+      if (Math.abs(dx) <= 8 || Math.abs(dx) < 1.3 * Math.abs(dy)) return;
+      if ((!open && dx > 0) || (open && dx < 0)) return clearSwipe();
+      state.horizontal = true;
+      suppressClickRef.current = true;
+      onHoverEnd(record.id);
+      state.row.setPointerCapture?.(state.id);
+      state.row.dataset.dragging = "";
+    }
+    state.row.style.setProperty("--clip-drag-offset", `${-dx}px`);
+  }
+
   return (
-    <div className="clip-entry" style={rowHeight === undefined ? undefined : { height: rowHeight }}>
+    <div
+      className="clip-entry"
+      data-clip-id={record.id}
+      data-actions-open={open}
+      style={rowHeight === undefined ? undefined : { height: rowHeight }}
+      onPointerDown={(event) => {
+        if (suppressResetTimerRef.current !== null) {
+          window.clearTimeout(suppressResetTimerRef.current);
+          suppressResetTimerRef.current = null;
+        }
+        suppressClickRef.current = false;
+        if (disabled || !event.isPrimary || event.button !== 0 || (event.target as Element).closest(".clip-row-actions")) return;
+        clearSwipe();
+        swipeRef.current = { row: event.currentTarget, id: event.pointerId, x: event.clientX, y: event.clientY, horizontal: false };
+      }}
+      onPointerMove={moveSwipe}
+      onPointerUp={(event) => {
+        const state = swipeRef.current;
+        if (!state || state.row !== event.currentTarget || state.id !== event.pointerId) return;
+        const dx = event.clientX - state.x;
+        const dragged = state.horizontal;
+        if (dragged && Math.abs(dx) >= SWIPE_THRESHOLD) onToggleOpen(record.id, dx < 0);
+        clearSwipe();
+        if (dragged) {
+          suppressResetTimerRef.current = window.setTimeout(() => {
+            suppressClickRef.current = false;
+            suppressResetTimerRef.current = null;
+          }, 0);
+        }
+      }}
+      onPointerCancel={() => {
+        clearSwipe();
+        suppressClickRef.current = false;
+      }}
+      onLostPointerCapture={(event) => {
+        // 整行接管触摸时，子元素的 lostpointercapture 也会冒泡到这里。
+        if (event.target === event.currentTarget && swipeRef.current?.id === event.pointerId) {
+          clearSwipe();
+          suppressClickRef.current = false;
+        }
+      }}
+      onPointerLeave={() => {
+        if (!swipeRef.current?.horizontal) clearSwipe();
+      }}
+      onClickCapture={(event) => {
+        if (suppressClickRef.current && !(event.target as Element).closest(".clip-row-actions")) {
+          suppressClickRef.current = false;
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+      onKeyDown={(event) => {
+        if (disabled) return;
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          onToggleOpen(record.id, true);
+        } else if (open && (event.key === "ArrowRight" || event.key === "Escape")) {
+          event.preventDefault();
+          event.currentTarget.querySelector<HTMLElement>(".clip-main")?.focus();
+          onToggleOpen(record.id, false);
+        }
+      }}
+    >
       <button
         type="button"
         className="clip-main"
-        onClick={() => onCopy(record.id)}
+        aria-keyshortcuts={open ? "ArrowRight Escape" : "ArrowLeft"}
+        aria-description={t("左滑或按左方向键显示操作")}
+        onClick={(event) => {
+          if (open && event.detail > 0) {
+            onToggleOpen(record.id, false);
+            return;
+          }
+          onCopy(record.id);
+        }}
         onFocus={isImage ? (event) => {
           const thumb = event.currentTarget.querySelector<HTMLElement>(".clip-thumb");
-          if (thumb && event.currentTarget.matches(":focus-visible")) onHoverStart(record, thumb);
+          if (thumb && event.currentTarget.matches(":focus-visible")) preview(thumb);
         } : undefined}
         onBlur={isImage ? () => onHoverEnd(record.id) : undefined}
       >
@@ -355,6 +546,7 @@ const ClipboardRow = memo(function ClipboardRow({ record, rowHeight, thumbnailLo
         {isImage && box ? (
           <img
             className="clip-thumb"
+            draggable={false}
             loading={thumbnailLoading(src)}
             src={src}
             alt={summary}
@@ -362,7 +554,7 @@ const ClipboardRow = memo(function ClipboardRow({ record, rowHeight, thumbnailLo
             height={box.height}
             decoding="async"
             onPointerEnter={(event) => {
-              if (event.pointerType !== "touch") onHoverStart(record, event.currentTarget, event.clientX);
+              if (event.pointerType !== "touch") preview(event.currentTarget, event.clientX);
             }}
             onPointerLeave={() => onHoverEnd(record.id)}
           />
@@ -370,15 +562,18 @@ const ClipboardRow = memo(function ClipboardRow({ record, rowHeight, thumbnailLo
           <span className="clip-text" title={previewTitle(record.text)}>{summary}</span>
         )}
       </button>
-      <button
-        type="button"
-        className="clip-delete"
-        aria-label={t("删除这条记录")}
-        title={t("删除这条记录")}
-        onClick={() => onDelete(record.id)}
-      >
-        <Trash2 aria-hidden="true" />
-      </button>
+      <div className="clip-row-actions" aria-hidden={!open} inert={!open}>
+        <button
+          type="button"
+          className="clip-delete"
+          aria-label={t("删除这条记录")}
+          title={t("删除这条记录")}
+          disabled={disabled}
+          onClick={() => onDelete(record.id)}
+        >
+          <Trash2 aria-hidden="true" />
+        </button>
+      </div>
     </div>
   );
 });
