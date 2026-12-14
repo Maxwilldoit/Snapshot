@@ -98,12 +98,21 @@ describe("Quick Look 原位进退场与手势接管", () => {
     expect(settled.ty).toBe(250);
     expect(media().style.opacity).toBe("");
 
+    const viewer = document.querySelector<HTMLElement>(".photo-viewer")!;
+    expect(viewer.style.getPropertyValue("--viewer-backdrop")).toBe("1.000");
+
     fireEvent.click(screen.getByRole("button", { name: "返回" }));
     pump(3);
     expect(onClose).not.toHaveBeenCalled();
     expect(transformOf(media()).scale).toBeLessThan(1);
+    const midBackdrop = Number(viewer.style.getPropertyValue("--viewer-backdrop"));
+    expect(midBackdrop).toBeGreaterThan(0);
+    expect(midBackdrop).toBeLessThan(1);
     pump(15); // > 140ms
     expect(onClose).toHaveBeenCalledOnce();
+    // 退场末帧在 React 卸载提交前必须保持 0.000，绝不能回跳到 1.000 造成整窗闪白/闪灰
+    expect(viewer.style.getPropertyValue("--viewer-backdrop")).toBe("0.000");
+    expect(Number(media().style.opacity)).toBe(0);
   });
 
   it("进场动画进行到一半时捏合输入立即接管，无跳变且不残留半透明", () => {
@@ -508,5 +517,34 @@ describe("操作与可访问性", () => {
     fireEvent.click(screen.getByRole("button", { name: "下一张" }));
     pump(200);
     expect(pauseSpy).toHaveBeenCalled();
+  });
+
+  it("在主窗口内挂载到 .mw .main 隔离层而非透明 body，且点击返回立即暂停录屏播放", () => {
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    Object.defineProperty(HTMLMediaElement.prototype, "paused", { configurable: true, get: () => false });
+    const onClose = vi.fn();
+    setupTauriMock();
+    render(
+      <div className="window mw is-mac">
+        <main className="main">
+          <button data-thumb-id="rec">缩略图</button>
+          <PhotoViewer
+            records={[{ ...records[0], id: "rec", kind: "recording", fileName: "rec.mp4" }]}
+            startId="rec"
+            onClose={onClose}
+          />
+        </main>
+      </div>,
+    );
+    pump(15);
+    const mainEl = document.querySelector<HTMLElement>(".mw .main")!;
+    const viewer = document.querySelector<HTMLElement>(".photo-viewer")!;
+    expect(viewer.parentElement).toBe(mainEl);
+
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    expect(pauseSpy).toHaveBeenCalledOnce();
+    pump(15);
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(viewer.style.getPropertyValue("--viewer-backdrop")).toBe("0.000");
   });
 });

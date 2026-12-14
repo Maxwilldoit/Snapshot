@@ -143,6 +143,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   const hoveredTargetRef = useRef<{ id: string; node: HTMLElement; pointerX?: number } | null>(null);
   const hoverAnchorRef = useRef<HoverPreviewAnchor | null>(null);
   hoverAnchorRef.current = hoverAnchor;
+  const suppressHoverOnCloseRef = useRef(false);
   const scrollingRef = useRef(false);
   const scrollIdleTimerRef = useRef<number | null>(null);
 
@@ -506,7 +507,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   }, []);
 
   const handleHoverStart = useCallback((item: MediaItem, node: HTMLElement, pointerX?: number) => {
-    if (!activeRef.current || selectingRef.current || scrollingRef.current || !node.isConnected) return;
+    if (!activeRef.current || selectingRef.current || scrollingRef.current || suppressHoverOnCloseRef.current || !node.isConnected) return;
     hoveredTargetRef.current = { id: item.id, node, pointerX };
     const rect = node.getBoundingClientRect();
     const meta = item.kind === "recording" ? metaRef.current[item.id] : undefined;
@@ -953,7 +954,13 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
         <PhotoViewer
           records={previewRecords}
           startId={previewId}
-          onClose={() => setPreviewId(null)}
+          onClose={() => {
+            suppressHoverOnCloseRef.current = true;
+            setPreviewId(null);
+            window.setTimeout(() => {
+              suppressHoverOnCloseRef.current = false;
+            }, 0);
+          }}
         />
       )}
       {active && confirmDialog.item && (
