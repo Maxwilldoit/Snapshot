@@ -134,6 +134,19 @@ function makeMinimalFixture(mutate) {
     'export function ClipboardPage() { return <button type="button" className="clip-main">row</button>; }\n',
   );
   write(
+    "src/components/PromptHistoryRow.tsx",
+    [
+      "export function PromptHistoryRow({ title, body }: { title: string; body: string }) {",
+      "  return (",
+      '    <details className="prompt-entry">',
+      '      <summary className="prompt-summary">{title}</summary>',
+      '      <div className="prompt-body">{body}</div>',
+      "    </details>",
+      "  );",
+      "}",
+    ].join("\n"),
+  );
+  write(
     "src/styles/surface.css",
     [
       'html[data-surface="app"], html[data-window="annotate"] {',
@@ -875,5 +888,188 @@ test("P2-LOCALE-SYSTEM: rejects persisted language override fields on TS and Rus
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  }
+});
+
+test("RFM-1: enforces readOnly over disabled on dialog text inputs/textareas and background inert/aria-hidden isolation for direct page portals", () => {
+  const validDir = makeMinimalFixture(({ write }) => {
+    write(
+      "src/components/SampleDialog.tsx",
+      [
+        'import { createPortal } from "react-dom";',
+        "export function SampleDialog({ busy, locked }: { busy: boolean; locked: boolean }) {",
+        "  return createPortal(",
+        '    <div role="dialog" aria-label="Sample">',
+        '      <input className="input" readOnly={busy} />',
+        '      <textarea className="input" readOnly={busy} />',
+        '      <input type="range" min={1} max={10} disabled={locked} />',
+        '      <button type="button" disabled={busy}>Save</button>',
+        "    </div>,",
+        "    document.body,",
+        "  );",
+        "}",
+      ].join("\n"),
+    );
+    write(
+      "src/pages/InertModalPage.tsx",
+      [
+        'import { createPortal } from "react-dom";',
+        "export function InertModalPage({ open, busy }: { open: boolean; busy: boolean }) {",
+        "  return (",
+        '    <div className="mw-page" inert={open ? true : undefined}>',
+        '      {open && createPortal(<div role="dialog" aria-label="Fill"><input readOnly={busy} /></div>, document.body)}',
+        "    </div>",
+        "  );",
+        "}",
+      ].join("\n"),
+    );
+    write(
+      "src/pages/AriaHiddenModalPage.tsx",
+      [
+        'import { createPortal } from "react-dom";',
+        "function FillDialog({ busy }: { busy: boolean }) {",
+        '  return createPortal(<div role="alertdialog" aria-label="Confirm fill"><input readOnly={busy} /></div>, document.body);',
+        "}",
+        "export function AriaHiddenModalPage({ open, busy }: { open: boolean; busy: boolean }) {",
+        "  return (",
+        '    <div className="mw-page">',
+        '      <div className="library-surface" aria-hidden={open || undefined}>',
+        '        <div className="mw-scroll" />',
+        "      </div>",
+        "      {open && <FillDialog busy={busy} />}",
+        "    </div>",
+        "  );",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  const invalidDir = makeMinimalFixture(({ write }) => {
+    write(
+      "src/components/DisabledDialogInputs.tsx",
+      [
+        "export function DisabledDialogInputs({ busy }: { busy: boolean }) {",
+        "  return (",
+        '    <div role="dialog" aria-label="Broken">',
+        "      <input disabled={busy} />",
+        "      <textarea disabled={busy} />",
+        "    </div>",
+        "  );",
+        "}",
+      ].join("\n"),
+    );
+    write(
+      "src/pages/UnisolatedModalPage.tsx",
+      [
+        'import { createPortal } from "react-dom";',
+        "export function UnisolatedModalPage({ open, rowOpen }: { open: boolean; rowOpen: boolean }) {",
+        "  return (",
+        '    <div className="mw-page">',
+        '      <button type="button" aria-label="Add"><span aria-hidden="true">+</span></button>',
+        '      <div className="clip-row-actions" aria-hidden={!rowOpen} inert={!rowOpen} />',
+        '      {open && createPortal(<div role="dialog" aria-label="Leaky"><input readOnly /></div>, document.body)}',
+        "    </div>",
+        "  );",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  try {
+    assert.deepEqual(auditRepository(validDir), []);
+    const findings = auditRepository(invalidDir);
+    assert.ok(
+      findings.some(
+        (f) =>
+          f.includes("src/components/DisabledDialogInputs.tsx:4")
+          && f.includes("<input> inside role=\"dialog\"/role=\"alertdialog\" must use readOnly instead of disabled"),
+      ),
+    );
+    assert.ok(
+      findings.some(
+        (f) =>
+          f.includes("src/components/DisabledDialogInputs.tsx:5")
+          && f.includes("<textarea> inside role=\"dialog\"/role=\"alertdialog\" must use readOnly instead of disabled"),
+      ),
+    );
+    assert.ok(
+      findings.some(
+        (f) =>
+          f.includes("src/pages/UnisolatedModalPage.tsx:7")
+          && f.includes("must set inert or aria-hidden on its page surface"),
+      ),
+    );
+  } finally {
+    fs.rmSync(validDir, { recursive: true, force: true });
+    fs.rmSync(invalidDir, { recursive: true, force: true });
+  }
+});
+
+test("RFM-3: keeps PromptHistoryRow.tsx an uncontrolled native <details>/<summary> disclosure", () => {
+  const validDir = makeMinimalFixture();
+  const controlledOpenDir = makeMinimalFixture(({ write }) => {
+    write(
+      "src/components/PromptHistoryRow.tsx",
+      [
+        "export function PromptHistoryRow({ open }: { open: boolean }) {",
+        '  return <details open={open}><summary className="prompt-summary">Item</summary></details>;',
+        "}",
+      ].join("\n"),
+    );
+  });
+  const preventDefaultInlineDir = makeMinimalFixture(({ write }) => {
+    write(
+      "src/components/PromptHistoryRow.tsx",
+      [
+        "export function PromptHistoryRow() {",
+        "  return (",
+        "    <details>",
+        '      <summary onClick={(event) => { event.preventDefault(); }}>Item</summary>',
+        "    </details>",
+        "  );",
+        "}",
+      ].join("\n"),
+    );
+  });
+  const preventDefaultRefDir = makeMinimalFixture(({ write }) => {
+    write(
+      "src/components/PromptHistoryRow.tsx",
+      [
+        "export function PromptHistoryRow() {",
+        "  const onSummaryClick = (event: { preventDefault: () => void }) => { event.preventDefault(); };",
+        "  return <details><summary onClick={onSummaryClick}>Item</summary></details>;",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  try {
+    assert.deepEqual(auditRepository(validDir), []);
+    assert.ok(
+      auditRepository(controlledOpenDir).some(
+        (f) =>
+          f.includes("src/components/PromptHistoryRow.tsx:2")
+          && f.includes("uncontrolled native disclosure without open="),
+      ),
+    );
+    assert.ok(
+      auditRepository(preventDefaultInlineDir).some(
+        (f) =>
+          f.includes("src/components/PromptHistoryRow.tsx:4")
+          && f.includes("<summary> in PromptHistoryRow must not call preventDefault()"),
+      ),
+    );
+    assert.ok(
+      auditRepository(preventDefaultRefDir).some(
+        (f) =>
+          f.includes("src/components/PromptHistoryRow.tsx:3")
+          && f.includes("<summary> in PromptHistoryRow must not call preventDefault()"),
+      ),
+    );
+  } finally {
+    fs.rmSync(validDir, { recursive: true, force: true });
+    fs.rmSync(controlledOpenDir, { recursive: true, force: true });
+    fs.rmSync(preventDefaultInlineDir, { recursive: true, force: true });
+    fs.rmSync(preventDefaultRefDir, { recursive: true, force: true });
   }
 });

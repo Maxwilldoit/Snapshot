@@ -354,4 +354,83 @@ describe("ClipboardPage performance, search, and hover preview", () => {
     await waitFor(() => expect(deleted).toHaveBeenCalledWith(["clip-a"]));
     expect(screen.queryByText("first command")).toBeNull();
   });
+
+  it("disables row action buttons and toolbar Clear History while an async clipboard mutation is pending so duplicate clicks cannot race", async () => {
+    let entries: ClipboardHistoryEntry[] = [
+      { id: "clip-1", createdAt: new Date(2026, 10, 21, 16, 10).getTime(), kind: "text", text: "alpha entry", width: 0, height: 0, hash: "h1" },
+      { id: "clip-2", createdAt: new Date(2026, 10, 21, 16, 0).getTime(), kind: "text", text: "beta entry", width: 0, height: 0, hash: "h2" },
+      { id: "clip-3", createdAt: new Date(2026, 10, 21, 15, 50).getTime(), kind: "text", text: "gamma entry", width: 0, height: 0, hash: "h3" },
+    ];
+    let resolveDelete!: () => void;
+    const deleteCalls: string[][] = [];
+    setupTauriMock((command, args) => {
+      if (command === "list_clipboard_history") return structuredClone(entries);
+      if (command === "delete_clipboard_history") {
+        const ids = invokeArgs(args).ids as string[];
+        deleteCalls.push(ids);
+        return new Promise<void>((resolve) => {
+          resolveDelete = () => {
+            entries = entries.filter((item) => !ids.includes(item.id));
+            resolve();
+          };
+        });
+      }
+      return undefined;
+    }, { shouldMockEvents: true });
+
+    const { container } = render(<AppContext.Provider value={context}><ClipboardPage /></AppContext.Provider>);
+    const firstRow = (await screen.findByText("alpha entry")).closest<HTMLElement>(".clip-entry")!;
+    fireEvent.keyDown(firstRow, { key: "ArrowLeft" });
+    const rowDeleteButton = within(firstRow).getByRole<HTMLButtonElement>("button", { name: "删除这条记录" });
+    const clearButton = screen.getByRole<HTMLButtonElement>("button", { name: "清空剪贴板历史" });
+    expect(rowDeleteButton.disabled).toBe(false);
+    expect(clearButton.disabled).toBe(false);
+
+    // 1. 行级异步删除未决期间：同步重复点击和重渲染后点击均不会发起并发 IPC，所有行操作按钮与工具栏清空按钮皆为 disabled
+    fireEvent.click(rowDeleteButton);
+    fireEvent.click(rowDeleteButton);
+    expect(deleteCalls).toEqual([["clip-1"]]);
+
+    const rowActionButtonsWhileRowPending = [...container.querySelectorAll<HTMLButtonElement>(".clip-row-actions button")];
+    expect(rowActionButtonsWhileRowPending.length).toBe(3);
+    for (const btn of rowActionButtonsWhileRowPending) {
+      expect(btn.disabled).toBe(true);
+      fireEvent.click(btn);
+    }
+    expect(clearButton.disabled).toBe(true);
+    fireEvent.click(clearButton);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(deleteCalls).toEqual([["clip-1"]]);
+
+    await act(async () => {
+      resolveDelete();
+    });
+    expect(screen.queryByText("alpha entry")).toBeNull();
+    expect(clearButton.disabled).toBe(false);
+    for (const btn of container.querySelectorAll<HTMLButtonElement>(".clip-row-actions button")) {
+      expect(btn.disabled).toBe(false);
+    }
+
+    // 2. 工具栏清空历史异步删除未决期间：确认弹窗按钮、工具栏清空按钮与所有行操作按钮皆为 disabled，重复点击不会竞态
+    fireEvent.click(clearButton);
+    const dialog = screen.getByRole("alertdialog");
+    const confirmButton = within(dialog).getByRole<HTMLButtonElement>("button", { name: "清空" });
+    fireEvent.click(confirmButton);
+    fireEvent.click(confirmButton);
+    expect(deleteCalls).toEqual([["clip-1"], ["clip-2", "clip-3"]]);
+
+    expect(clearButton.disabled).toBe(true);
+    expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "取消" }).disabled).toBe(true);
+    expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "正在删除…" }).disabled).toBe(true);
+    for (const btn of container.querySelectorAll<HTMLButtonElement>(".clip-row-actions button")) {
+      expect(btn.disabled).toBe(true);
+      fireEvent.click(btn);
+    }
+    expect(deleteCalls).toEqual([["clip-1"], ["clip-2", "clip-3"]]);
+
+    await act(async () => {
+      resolveDelete();
+    });
+    expect(await screen.findByRole("heading", { name: "还没有剪贴板记录" })).toBeTruthy();
+  });
 });
