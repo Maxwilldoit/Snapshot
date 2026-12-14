@@ -10,13 +10,15 @@ export function Keys({
   quiet = false,
   struck = false,
   className = "",
+  mac,
 }: {
   value: string | null;
   quiet?: boolean;
   struck?: boolean;
   className?: string;
+  mac?: boolean;
 }) {
-  const keys = shortcutKeys(value);
+  const keys = shortcutKeys(value, mac);
   if (keys.length === 0) return null;
   if (quiet) {
     return <span className={`keys-quiet ${struck ? "is-struck" : ""} ${className}`}>{keys.join(" ")}</span>;

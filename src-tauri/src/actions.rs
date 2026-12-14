@@ -279,10 +279,10 @@ pub(crate) fn physical_pet_interaction_point(
 }
 
 /// 全局快捷键呼出：放在光标所在屏幕的上方居中，像系统的搜索框
-pub(crate) fn show_palette_centered(app: &AppHandle) -> Result<(), String> {
+pub(crate) fn show_palette_centered(app: &AppHandle, mode: Option<&str>) -> Result<(), String> {
     let state = app.state::<AppState>();
     *state.quick_menu_anchor.lock() = None;
-    open_palette(app, &state, None)
+    open_palette(app, &state, mode)
 }
 
 #[cfg(target_os = "macos")]
@@ -776,6 +776,16 @@ pub(crate) fn show_main_window(app: AppHandle) {
 
 /// 执行一个全局快捷键动作（由 shortcuts.rs 的按键回调调用）。
 pub(crate) async fn perform(app: &AppHandle, action: &str) -> Result<String, String> {
+    match action {
+        "snapshot" => return show_palette_centered(app, Some("capture")).map(|_| String::new()),
+        "record"
+            if app.state::<AppState>().recorder.lock().can_pick_window()
+                && !os::recording_uses_system_picker() =>
+        {
+            return show_palette_centered(app, Some("record")).map(|_| String::new());
+        }
+        _ => {}
+    }
     let _order = capture_turn(action).await;
     if capture_action(action) {
         if let Some(menu) = hide_quick_menu_window(app)? {
@@ -820,7 +830,7 @@ async fn perform_with_trace(
             .await
             .map_err(|error| error.to_string())?
         }
-        "palette" => show_palette_centered(app).map(|_| String::new()),
+        "palette" => show_palette_centered(app, None).map(|_| String::new()),
         "prompts" => prompt_library::show_prompt_library(app.clone())
             .await
             .map(|_| String::new()),

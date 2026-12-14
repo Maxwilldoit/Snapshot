@@ -498,6 +498,9 @@ mod tests {
         // 设置页录键时拼出的格式：修饰键 + normalizeKey 之后的主键
         for accelerator in [
             "CommandOrControl+Shift+S",
+            "Control+S",
+            "Control+CommandOrControl+1",
+            "Super+Shift+K",
             "Alt+Shift+2",
             "CommandOrControl+Alt+F1",
             "Alt+Shift+Space",

@@ -835,4 +835,28 @@ describe("快捷菜单：窗口列表秒开", () => {
     expect(screen.getByRole("option", { name: label })).toBeTruthy();
     expect(calls.some((call) => call.command === "hide_quick_menu")).toBe(false);
   });
+
+  it("通过窗口截图或窗口录屏快捷键直接呼出时进入选窗列表，按 Esc 直接关闭而不退回主菜单", async () => {
+    const { calls, user } = await renderPalette((command) => {
+      if (command === "list_capturable_windows") return windowList;
+      if (command === "start_recording") return { phase: "recording", target: "Visual Studio Code", startedAt: 42 };
+    });
+
+    await act(async () => {
+      await emit("palette-opened", "capture");
+    });
+    await screen.findByRole("listbox", { name: "选择要截取的窗口" });
+    expect(screen.queryByRole("button", { name: "返回" })).toBeNull();
+    await user.keyboard("{Escape}");
+    expect(calls.some((call) => call.command === "hide_quick_menu")).toBe(true);
+
+    await act(async () => {
+      await emit("palette-opened", "record");
+    });
+    await screen.findByRole("listbox", { name: "选择要录制的窗口" });
+    expect(screen.queryByRole("button", { name: "返回" })).toBeNull();
+    await user.click(screen.getByRole("option", { name: /Visual Studio Code/ }));
+    expect(calls.find((call) => call.command === "start_recording")?.payload).toEqual({ targetId: windowList[0].id });
+    expect(screen.queryByRole("option", { name: "区域截图" })).toBeNull();
+  });
 });

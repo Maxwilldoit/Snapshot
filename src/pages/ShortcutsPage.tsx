@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { saveShortcuts, setShortcutCapture } from "../lib/backend";
-import { normalizeKey, shortcutKeys } from "../lib/format";
+import { isMacPlatform, normalizeKey, shortcutKeys } from "../lib/format";
 import { Keys } from "../components/ui/Keys";
 import { errorText, useApp } from "../app/context";
 import { Toolbar } from "../app/Shell";
@@ -33,11 +33,19 @@ function isModifierKey(event: KeyboardEvent | React.KeyboardEvent): boolean {
   return MODIFIERS.includes(event.key) || MODIFIER_CODE.test(event.code);
 }
 
-function pressedModifiers(event: KeyboardEvent | React.KeyboardEvent): string[] {
+function pressedModifiers(event: KeyboardEvent | React.KeyboardEvent, mac: boolean): string[] {
   const parts: string[] = [];
-  if (event.ctrlKey || event.metaKey) parts.push("CommandOrControl");
-  if (event.altKey) parts.push("Alt");
-  if (event.shiftKey) parts.push("Shift");
+  if (mac) {
+    if (event.ctrlKey) parts.push("Control");
+    if (event.altKey) parts.push("Alt");
+    if (event.shiftKey) parts.push("Shift");
+    if (event.metaKey) parts.push("CommandOrControl");
+  } else {
+    if (event.ctrlKey) parts.push("CommandOrControl");
+    if (event.metaKey) parts.push("Super");
+    if (event.altKey) parts.push("Alt");
+    if (event.shiftKey) parts.push("Shift");
+  }
   return parts;
 }
 
@@ -54,14 +62,15 @@ function shortcutKey(event: KeyboardEvent | React.KeyboardEvent): string {
   return normalizeKey(event.key);
 }
 
-function shortcutIdentity(accelerator: string) {
-  return shortcutKeys(accelerator).map((key) => key.toLowerCase()).sort().join("+");
+function shortcutIdentity(accelerator: string, mac: boolean) {
+  return shortcutKeys(accelerator, mac).map((key) => key.toLowerCase()).sort().join("+");
 }
 
 /** 改动直接交后端校验、注册和落盘；失败恢复旧绑定。 */
 function ShortcutsPanel() {
   const { settings, onSaved, notify, conflicts, setConflicts, caps } = useApp();
   const { t } = useI18n();
+  const mac = isMacPlatform(caps?.os);
   const [shortcuts, setShortcuts] = useState(settings.shortcuts);
   const [recording, setRecording] = useState<ShortcutAction | null>(null);
   const [held, setHeld] = useState<string[]>([]);
@@ -114,7 +123,7 @@ function ShortcutsPanel() {
   function handleRecordingKeyDown(action: ShortcutAction, event: KeyboardEvent) {
     if (recordingRef.current !== action) return;
     // 放行未带控制修饰键的 Tab / Shift+Tab，让键盘用户能够正常移出焦点触发 onBlur 提交清空或退出录制
-    const modifiers = pressedModifiers(event);
+    const modifiers = pressedModifiers(event, mac);
     if (event.key === "Tab" && modifiers.every((mod) => mod === "Shift")) {
       return;
     }
@@ -158,7 +167,7 @@ function ShortcutsPanel() {
   }
 
   function handleRecordingKeyUp(action: ShortcutAction, event: KeyboardEvent) {
-    if (recording === action && pendingClear !== action) setHeld(pressedModifiers(event));
+    if (recording === action && pendingClear !== action) setHeld(pressedModifiers(event, mac));
   }
 
   const commitRef = useRef(commitPendingClear);
@@ -235,11 +244,11 @@ function ShortcutsPanel() {
 
   function changeBinding(action: ShortcutAction, accelerator: string | null) {
     if (savingRef.current) return;
-    const key = accelerator && shortcutIdentity(accelerator);
+    const key = accelerator && shortcutIdentity(accelerator, mac);
     // 两行一次提交，注册或保存失败时一起回退。
     const next = shortcuts.map((item) => {
       if (item.action === action) return { ...item, accelerator };
-      if (key && item.accelerator && shortcutIdentity(item.accelerator) === key) {
+      if (key && item.accelerator && shortcutIdentity(item.accelerator, mac) === key) {
         return { ...item, accelerator: null };
       }
       return item;
@@ -295,9 +304,9 @@ function ShortcutsPanel() {
             {clearing ? (
               <span className="key-field-hint" aria-hidden="true">—</span>
             ) : isRecording && held.length > 0 ? (
-              <Keys value={held.join("+")} />
+              <Keys value={held.join("+")} mac={mac} />
             ) : binding.accelerator ? (
-              <Keys value={binding.accelerator} struck={conflicted} />
+              <Keys value={binding.accelerator} struck={conflicted} mac={mac} />
             ) : isRecording ? (
               <span className="key-field-hint">{t("按下快捷键…")}</span>
             ) : (

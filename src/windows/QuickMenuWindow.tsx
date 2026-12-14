@@ -52,6 +52,7 @@ export function QuickMenuWindow() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [caps, setCaps] = useState<PlatformCapabilities | null>(null);
   const [view, setView] = useState<View>("menu");
+  const [directPicker, setDirectPicker] = useState(false);
   const [cursor, setCursor] = useState(0);
   const [pickerMode, setPickerMode] = useState<"capture" | "record" | "region">("capture");
   const [windows, setWindows] = useState<CapturableWindow[] | null>(null);
@@ -84,6 +85,7 @@ export function QuickMenuWindow() {
   const windowListRef = useRef<HTMLDivElement>(null);
   const hideTimer = useRef<number | null>(null);
   const pickerToken = useRef(0);
+  const openPickerRef = useRef<(mode: "capture" | "record", force?: boolean) => Promise<void>>(async () => {});
   const lastQuickMenuSize = useRef<{ width: number; height: number } | null>(null);
 
   const recordingRevision = useRef(0);
@@ -104,10 +106,11 @@ export function QuickMenuWindow() {
     getRecordingStatus().then((value) => value && revision === recordingRevision.current && applyRecording(value)).catch(() => {});
   }, [applyRecording]);
 
-  const reset = useCallback((initialView: View) => {
+  const reset = useCallback((initialView: View, direct = false) => {
     if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
     runToken.current += 1;
     setView(initialView);
+    setDirectPicker(direct);
     setCursor(0);
     setStatus(null);
     setWindows(null);
@@ -129,13 +132,19 @@ export function QuickMenuWindow() {
       setNow(Date.now());
       setVisible(true);
       if (mode === "region") {
-        reset("windows");
+        reset("windows", true);
         setPickerMode(mode);
         setWindows([]);
         setCapturePermissionRequired(true);
         return;
       }
-      reset("menu");
+      if (mode === "capture" || mode === "record") {
+        reset("windows", true);
+        refresh();
+        void openPickerRef.current(mode);
+        return;
+      }
+      reset("menu", false);
       refresh();
       // 菜单一出来就提前读窗口列表，选「快照」「录制」时多半已经读好了
       prefetchWindows();
@@ -238,6 +247,7 @@ export function QuickMenuWindow() {
     }
     rootRef.current?.focus();
   }
+  openPickerRef.current = openPicker;
 
   const pickerTitle = pickerMode === "region" ? t("区域截图")
     : t(pickerMode === "capture" ? "选择要截取的窗口" : "选择要录制的窗口");
@@ -269,7 +279,7 @@ export function QuickMenuWindow() {
   function leavePicker() {
     pickerToken.current += 1;
     setPickerLoading(false);
-    if (pickerMode === "region") {
+    if (directPicker) {
       void hideQuickMenu();
       return;
     }
@@ -329,7 +339,7 @@ export function QuickMenuWindow() {
         return;
       }
       if (next.phase !== "recording") return;
-      setView("menu");
+      if (!directPicker) setView("menu");
       const message = next.message?.trim();
       showStatus({
         kind: "ok",
@@ -617,7 +627,7 @@ export function QuickMenuWindow() {
             <>
               {view === "windows" && (
                 <div className="palette-window-head">
-                  {pickerMode !== "region" && (
+                  {!directPicker && (
                     <button type="button" className="palette-back" aria-label={t("返回")} onClick={leavePicker}>
                       <svg width="7" height="12" viewBox="0 0 7 12" aria-hidden="true"><path d="M6 1L1 6l5 5" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
                     </button>

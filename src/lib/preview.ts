@@ -159,9 +159,12 @@ let settings: Settings = {
   petGravity: true,
   petHidden: false,
   shortcutsPaused: false,
-  shortcuts: (defaultShortcuts as Settings["shortcuts"])
+  shortcuts: (defaultShortcuts as Array<{ action: ShortcutAction; macos: string | null; other: string | null }>)
     .filter(({ action }) => previewOs === "linux" || action !== "scrolling")
-    .map(({ action, accelerator }) => ({ action, accelerator: demo ? demoShortcuts[action] ?? null : accelerator })),
+    .map(({ action, macos, other }) => ({
+      action,
+      accelerator: demo ? demoShortcuts[action] ?? null : (previewOs === "macos" ? macos : other),
+    })),
   snapshotFormat: "png",
   saveDir: demo ? "D:\\Dropbox\\工作\\2026\\截图归档\\应用快照\\原始文件" : "",
   recordingDir: "",

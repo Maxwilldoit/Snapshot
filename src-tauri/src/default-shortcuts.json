@@ -1,12 +1,12 @@
 [
-  { "action": "record",    "accelerator": "CommandOrControl+R" },
-  { "action": "snapshot",  "accelerator": "CommandOrControl+1" },
-  { "action": "region",    "accelerator": "CommandOrControl+2" },
-  { "action": "scrolling", "accelerator": null },
-  { "action": "markup",    "accelerator": "CommandOrControl+3" },
-  { "action": "pin",       "accelerator": "CommandOrControl+Q" },
-  { "action": "pins",      "accelerator": "CommandOrControl+W" },
-  { "action": "polish",    "accelerator": "CommandOrControl+A" },
-  { "action": "prompts",   "accelerator": "CommandOrControl+S" },
-  { "action": "palette",   "accelerator": "CommandOrControl+D" }
+  { "action": "record",    "macos": "Control+R", "other": "Alt+Shift+R" },
+  { "action": "snapshot",  "macos": "Control+1", "other": "Alt+Shift+1" },
+  { "action": "region",    "macos": "Control+2", "other": "Alt+Shift+2" },
+  { "action": "scrolling", "macos": null,        "other": null },
+  { "action": "markup",    "macos": "Control+3", "other": "Alt+Shift+3" },
+  { "action": "pin",       "macos": "Control+Q", "other": "Alt+Shift+Q" },
+  { "action": "pins",      "macos": "Control+W", "other": "Alt+Shift+W" },
+  { "action": "polish",    "macos": "Control+A", "other": "Alt+Shift+A" },
+  { "action": "prompts",   "macos": "Control+S", "other": "Alt+Shift+S" },
+  { "action": "palette",   "macos": "Control+D", "other": "Alt+Shift+D" }
 ]

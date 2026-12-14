@@ -273,6 +273,46 @@ describe("global shortcut editing", () => {
     expect(await screen.findByRole("button", { name: "快捷键：窗口截图，当前按键：CommandOrControl+Shift+K" })).toBeTruthy();
   });
 
+  it("distinguishes physical Control from Command on macOS without overwriting the other", async () => {
+    const save = vi.fn((args: Record<string, unknown>) => structuredClone({
+      ...base,
+      shortcuts: args.shortcuts as ShortcutBinding[],
+    }));
+    await renderApp((command, payload) => {
+      if (command === "platform_capabilities") return { os: "macos", recording: { available: true }, region: { available: true } };
+      if (command === "save_shortcuts") return save(invokeArgs(payload));
+      return undefined;
+    }, {
+      ...base,
+      shortcuts: [
+        { action: "snapshot", accelerator: null },
+        { action: "record", accelerator: null },
+      ],
+    });
+
+    const snapshotRow = screen.getByRole("button", { name: "快捷键：窗口截图，当前按键：未设置" });
+    fireEvent.click(snapshotRow);
+    fireEvent.keyDown(window, { key: "s", code: "KeyS", ctrlKey: true, metaKey: false });
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0][0]).toMatchObject({
+      shortcuts: [
+        { action: "snapshot", accelerator: "Control+S" },
+        { action: "record", accelerator: null },
+      ],
+    });
+
+    const recordRow = screen.getByRole("button", { name: "快捷键：窗口录屏，当前按键：未设置" });
+    fireEvent.click(recordRow);
+    fireEvent.keyDown(window, { key: "s", code: "KeyS", ctrlKey: false, metaKey: true });
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[1][0]).toMatchObject({
+      shortcuts: [
+        { action: "snapshot", accelerator: "Control+S" },
+        { action: "record", accelerator: "CommandOrControl+S" },
+      ],
+    });
+  });
+
   it("commits a Delete-pending clear when focus leaves the field", async () => {
     const save = vi.fn((args: Record<string, unknown>) => structuredClone({
       ...base,
@@ -478,8 +518,8 @@ describe("pause state pushed from the menu bar", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /^快捷键/ }));
 
-    const pin = screen.getByRole("button", { name: "快捷键：贴出最近截图，当前按键：CommandOrControl+Q" });
-    await user.click(screen.getByRole("button", { name: "快捷键：窗口截图，当前按键：CommandOrControl+1" }));
+    const pin = screen.getByRole("button", { name: "快捷键：贴出最近截图，当前按键：Alt+Shift+Q" });
+    await user.click(screen.getByRole("button", { name: "快捷键：窗口截图，当前按键：Alt+Shift+1" }));
     await user.keyboard("{Alt>}{Shift>}3{/Shift}{/Alt}");
     await screen.findByRole("button", { name: "快捷键：窗口截图，当前按键：Alt+Shift+3" });
     await user.click(pin);
@@ -490,6 +530,6 @@ describe("pause state pushed from the menu bar", () => {
     expect(saved.shortcutsPaused ?? false).toBe(false);
     expect(saved.shortcuts.find((binding) => binding.action === "snapshot")?.accelerator).toBe("Alt+Shift+3");
     expect(saved.shortcuts.find((binding) => binding.action === "pin")?.accelerator).toBeNull();
-    expect(saved.shortcuts.find((binding) => binding.action === "pins")?.accelerator).toBe("CommandOrControl+W");
+    expect(saved.shortcuts.find((binding) => binding.action === "pins")?.accelerator).toBe("Alt+Shift+W");
   });
 });
