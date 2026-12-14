@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow, PhysicalSize, LogicalPosition } from "@tauri-apps/api/window";
-import { Unlock, X } from "lucide-react";
+import { currentMonitor, getCurrentWindow, PhysicalSize, LogicalPosition } from "@tauri-apps/api/window";
+import { Lock, X } from "lucide-react";
 import type { Menu } from "@tauri-apps/api/menu";
 import { message } from "@tauri-apps/plugin-dialog";
 import { errorText } from "../app/context";
 import { annotateSnapshot, copyImageText, copySnapshot, onOverlaysChanged, platformCapabilities, setPinLocked } from "../lib/backend";
 import { snapshotUrl } from "../lib/media";
 import { useI18n, useWindowTitle } from "../lib/i18n";
+import { pinLayout, type PinSize } from "../lib/pinLayout";
 import { RegionWindow } from "./RegionWindow";
 import "./overlay.css";
 
@@ -15,17 +16,63 @@ const native = getCurrentWindow();
 const snapshotId = native.label.slice(4);
 const report = (error: unknown) => message(errorText(error), { kind: "error" });
 
+async function pinSpace(): Promise<PinSize | null> {
+  // WKWebView 的 screenX/Y 不一定对应原生浮窗的位置。
+  const [monitor, origin] = await Promise.all([currentMonitor(), native.outerPosition()]);
+  if (!monitor) return null;
+  const { position, size } = monitor.workArea;
+  return {
+    width: (position.x + size.width - origin.x) / monitor.scaleFactor,
+    height: (position.y + size.height - origin.y) / monitor.scaleFactor,
+  };
+}
+
 function PinWindow() {
   const { t } = useI18n();
   useWindowTitle(t("桌面贴图"));
   const [locked, setLocked] = useState(false);
   const [opacity, setOpacity] = useState(1);
+  const [frame, setFrame] = useState<PinSize | null>(null);
+  const [space, setSpace] = useState<PinSize | null>(null);
+  const toolRequest = useRef(0);
   const ratio = useRef(0);
   const zoom = useRef<{ edge: number; initialLogical: number; dpr: number } | null>(null);
   const pending = useRef(0);
   const image = useRef<HTMLImageElement>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const menu = useRef<Promise<Menu> | null>(null);
+
+  // 按钮在图片外侧。仅在使用时扩展原生窗口，离开后不留挡住桌面点击的透明区。
+  async function revealTools() {
+    if (locked || space) return;
+    const request = ++toolRequest.current;
+    const available = await pinSpace().catch(() => null);
+    if (request !== toolRequest.current) return;
+    setFrame((size) => size ?? { width: innerWidth, height: innerHeight });
+    setSpace(available ?? { width: Infinity, height: Infinity });
+  }
+
+  function hideTools() {
+    toolRequest.current++;
+    setSpace(null);
+  }
+
+  const tools = frame && space ? pinLayout(frame, space) : null;
+  const width = tools?.width ?? frame?.width;
+  const height = tools?.height ?? frame?.height;
+  useLayoutEffect(() => {
+    if (!width || !height) return;
+    const dpr = devicePixelRatio || 1;
+    let current = true;
+    void native.setSize(new PhysicalSize(Math.round(width * dpr), Math.round(height * dpr))).catch((error) => {
+      if (!current) return;
+      hideTools();
+      setFrame(null);
+      zoom.current = null;
+      void report(error);
+    });
+    return () => { current = false; };
+  }, [frame, width, height]);
 
   function actualSize() {
     const element = image.current;
@@ -35,9 +82,9 @@ function PinWindow() {
     const dpr = devicePixelRatio || 1;
     zoom.current = {
       dpr, edge: Math.max(width, height),
-      initialLogical: zoom.current?.initialLogical ?? Math.max(innerWidth, innerHeight),
+      initialLogical: zoom.current?.initialLogical ?? Math.max(element.clientWidth || innerWidth, element.clientHeight || innerHeight),
     };
-    void native.setSize(new PhysicalSize(width, height)).catch(report);
+    setFrame({ width: width / dpr, height: height / dpr });
   }
 
   // A system menu can extend beyond the bounds of a very narrow pin. Reuse the native callbacks.
@@ -72,10 +119,12 @@ function PinWindow() {
       if (isLocked) {
         drag.current = null;
         cancelAnimationFrame(pending.current);
+        hideTools();
       }
       setLocked(isLocked);
     });
     return () => {
+      toolRequest.current++;
       void listener.then((off) => off());
       if (menu.current) void menu.current.then((value) => value.close()).catch(() => {});
       cancelAnimationFrame(pending.current);
@@ -99,6 +148,18 @@ function PinWindow() {
   return (
     <main
       className={locked ? "pin-view is-locked" : "pin-view"}
+      style={frame ?? undefined}
+      data-tools={tools?.side}
+      aria-keyshortcuts="L Escape Shift+F10"
+      onMouseEnter={revealTools}
+      onMouseLeave={(event) => {
+        if (!event.currentTarget.matches(":focus-within")) hideTools();
+      }}
+      onFocus={revealTools}
+      onBlur={(event) => {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+        if (!event.currentTarget.matches(":hover")) hideTools();
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
         if (!locked) void popup(new LogicalPosition(event.clientX, event.clientY));
@@ -116,7 +177,7 @@ function PinWindow() {
         const dpr = devicePixelRatio || 1;
         const wide = r >= 1;
         if (!zoom.current) {
-          const initialLogical = wide ? innerWidth : innerHeight;
+          const initialLogical = wide ? frame?.width ?? innerWidth : frame?.height ?? innerHeight;
           zoom.current = { edge: initialLogical * dpr, initialLogical, dpr };
         } else if (zoom.current.dpr !== dpr) {
           zoom.current = {
@@ -135,7 +196,7 @@ function PinWindow() {
         pending.current = requestAnimationFrame(() => {
           const long = Math.max(1, Math.round(next));
           const short = Math.max(1, Math.round(wide ? next / r : next * r));
-          void native.setSize(wide ? new PhysicalSize(long, short) : new PhysicalSize(short, long)).catch(report);
+          setFrame({ width: (wide ? long : short) / dpr, height: (wide ? short : long) / dpr });
         });
       }}
     >
@@ -165,20 +226,24 @@ function PinWindow() {
           void invoke("show_overlay").catch(() => native.close());
         }}
       />
-      {!locked && <div className="pin-controls">
-        <button
-          type="button"
-          onClick={() => void setPinLocked(true).catch(report)}
-          aria-label={t("锁定贴图")}
-          title={t("锁定后鼠标穿透，可从桌宠或托盘解锁")}
-          aria-keyshortcuts="L"
-        >
-          <Unlock />
-        </button>
-        <button type="button" onClick={() => void native.close()} aria-label={t("关闭")}>
-          <X />
-        </button>
-      </div>}
+      {!locked && (!space || tools) && (
+        <div className="pin-rail" style={tools?.rail}>
+          <div className="pin-controls">
+            <button
+              type="button"
+              onClick={() => void setPinLocked(true).catch(report)}
+              aria-label={t("锁定贴图")}
+              title={t("锁定后鼠标穿透，可从桌宠或托盘解锁")}
+              aria-keyshortcuts="L"
+            >
+              <Lock aria-hidden="true" />
+            </button>
+            <button type="button" onClick={() => void native.close()} aria-label={t("关闭")} title={t("关闭")} aria-keyshortcuts="Escape">
+              <X aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
