@@ -172,12 +172,29 @@ impl Default for Settings {
     }
 }
 
+#[derive(Deserialize)]
+struct DefaultShortcutEntry {
+    action: String,
+    macos: Option<String>,
+    other: Option<String>,
+}
+
 // 原生应用和浏览器预览共用内置的快捷键表。只有 Linux 支持长截图。
 static DEFAULT_SHORTCUTS: LazyLock<Vec<ShortcutBinding>> = LazyLock::new(|| {
-    let mut bindings: Vec<ShortcutBinding> =
+    let entries: Vec<DefaultShortcutEntry> =
         serde_json::from_str(include_str!("default-shortcuts.json")).expect("无效的内置快捷键表");
-    bindings.retain(|item| cfg!(target_os = "linux") || item.action != "scrolling");
-    bindings
+    entries
+        .into_iter()
+        .filter(|item| cfg!(target_os = "linux") || item.action != "scrolling")
+        .map(|item| ShortcutBinding {
+            action: item.action,
+            accelerator: if cfg!(target_os = "macos") {
+                item.macos
+            } else {
+                item.other
+            },
+        })
+        .collect()
 });
 
 fn default_shortcut_bindings() -> Vec<ShortcutBinding> {
@@ -897,9 +914,36 @@ mod tests {
         saved["petScale"] = 85.into();
         let settings: Settings = serde_json::from_value(saved).unwrap();
         assert_eq!(settings.pet_scale, 85);
+        let expected_pin = if cfg!(target_os = "macos") {
+            "Control+Q"
+        } else {
+            "Alt+Shift+Q"
+        };
         assert!(settings.shortcuts.iter().any(|item| {
-            item.action == "pin" && item.accelerator.as_deref() == Some("CommandOrControl+Q")
+            item.action == "pin" && item.accelerator.as_deref() == Some(expected_pin)
         }));
+    }
+
+    #[test]
+    fn both_platform_default_shortcut_tables_parse_without_duplicates() {
+        let entries: Vec<DefaultShortcutEntry> =
+            serde_json::from_str(include_str!("default-shortcuts.json")).unwrap();
+        let macos: Vec<ShortcutBinding> = entries
+            .iter()
+            .map(|item| ShortcutBinding {
+                action: item.action.clone(),
+                accelerator: item.macos.clone(),
+            })
+            .collect();
+        let other: Vec<ShortcutBinding> = entries
+            .into_iter()
+            .map(|item| ShortcutBinding {
+                action: item.action,
+                accelerator: item.other,
+            })
+            .collect();
+        crate::shortcuts::validate(&macos).unwrap();
+        crate::shortcuts::validate(&other).unwrap();
     }
 
     #[test]

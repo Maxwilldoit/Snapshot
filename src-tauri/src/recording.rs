@@ -62,6 +62,10 @@ impl Recorder {
         !matches!(self.session, Session::Idle)
     }
 
+    pub(crate) fn can_pick_window(&self) -> bool {
+        self.shortcut_intent() == Some(None)
+    }
+
     /// 选窗、启动和落盘期间不接收反向操作。
     fn shortcut_intent(&self) -> Option<Option<u64>> {
         if self.quitting {

@@ -16,20 +16,23 @@ export function normalizeKey(key: string) {
 
 const isMac = () => typeof navigator !== "undefined" && navigator.platform.includes("Mac");
 
+export function isMacPlatform(os?: string): boolean {
+  return os ? os === "macos" : isMac();
+}
+
 /** mac 上修饰键的固定顺序（和系统菜单一致） */
 const MAC_MODIFIER_ORDER = ["⌃", "⌥", "⇧", "⌘"];
 
 /** "CommandOrControl+Shift+A" → ["Ctrl", "Shift", "A"]；mac 上用系统符号并按 ⌃⌥⇧⌘ 排：["⇧", "⌘", "A"] */
-export function shortcutKeys(value: string | null): string[] {
+export function shortcutKeys(value: string | null, mac = isMac()): string[] {
   if (!value) return [];
-  const mac = isMac();
   const keys = value.split("+").map((key) => {
     const lower = key.trim().toLowerCase();
     if (lower === "commandorcontrol" || lower === "cmdorctrl") return mac ? "⌘" : "Ctrl";
     if (lower === "control" || lower === "ctrl") return mac ? "⌃" : "Ctrl";
     if (lower === "alt" || lower === "option") return mac ? "⌥" : "Alt";
     if (lower === "shift") return mac ? "⇧" : "Shift";
-    if (mac && (lower === "command" || lower === "cmd" || lower === "meta" || lower === "super")) return "⌘";
+    if (lower === "command" || lower === "cmd" || lower === "meta" || lower === "super") return mac ? "⌘" : "Super";
     return key.trim();
   });
   if (!mac) return keys;
