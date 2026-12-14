@@ -80,13 +80,13 @@
 
 ### 3. 图中文字搜索与单窗口录屏
 
-开启「搜索截图中的文字」（默认关闭）后，通过 macOS Vision 或本机 Tesseract 离线建立索引，输入图片里的词句即可搜出旧图：
+自动通过 macOS Vision 或本机 Tesseract 离线建立文字索引，输入图片里的词句即可搜出旧图：
 
 <p align="center">
   <img src="docs/screenshots/zh-CN/ocr-search.png" alt="按图中文字离线搜索截图并提取文字" width="900" />
 </p>
 
-- **按需识字与悬停预览**：悬停缩略图即可预览无损原图；未开启全局索引时也可右键截图「提取并复制文字」。
+- **右键提字与悬停预览**：悬停缩略图即可预览无损原图；右键截图或贴图可一键「提取并复制文字」。
 - **单窗口 MP4 录屏**：只录选定窗口，不录无关桌面通知，可选采集系统声音与麦克风。
 - **组合筛选与全局快捷键**：支持按类型、来源应用、收藏、置顶与文件大小筛选；快捷键支持冲突提示与托盘暂停：
 
@@ -94,7 +94,7 @@
   <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/zh-CN/capture.png" alt="截图与录制设置" /><br />
-      <sub><b>截图与录制</b> — 图像格式、离线 OCR、快门声与录音</sub>
+      <sub><b>截图与录制</b> — 图像格式、保存位置、快门声与录音</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/zh-CN/shortcuts.png" alt="全局快捷键设置" /><br />

@@ -313,7 +313,8 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     }
     known.current = new Set(items.map((item) => item.id));
   }, [items]);
-  const textMatches = useImageText(query, active && !!settings.indexText);
+  const textSearchAvailable = Boolean(caps?.textRecognition?.available);
+  const textMatches = useImageText(query, active && textSearchAvailable);
   const { filtered, groups, visibleIds } = useMemo(() => {
     void language;
     const pinned: MediaItem[] = [];
@@ -896,7 +897,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     </Toolbar>
   ) : (
     <Toolbar title={t("历史")}>
-      <SearchField active={active} value={query} onChange={updateQuery} label={t("搜索截图")} placeholder={settings.indexText ? t("搜索应用、日期或图中文字") : t("搜索应用名或日期")} />
+      <SearchField active={active} value={query} onChange={updateQuery} label={t("搜索截图")} placeholder={textSearchAvailable ? t("搜索应用、日期或图中文字") : t("搜索应用名或日期")} />
       {active && items.length > 0 && <HistoryFilters value={filter} items={items} onChange={(next) => {
         setFilter(next);
         updateQuery(query);

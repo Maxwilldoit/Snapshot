@@ -51,8 +51,6 @@ pub(crate) fn default_appearance_id() -> String {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Settings {
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub(crate) index_text: bool,
     pub(crate) base_url: String,
     pub(crate) model: String,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -141,7 +139,6 @@ fn clamp_pet_scale(value: u32) -> u32 {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            index_text: false,
             base_url: String::new(),
             model: String::new(),
             has_api_key: false,
@@ -209,7 +206,6 @@ fn is_supported_action(action: &str) -> bool {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PreferencesPatch {
-    pub(crate) index_text: Option<bool>,
     pub(crate) snapshot_format: Option<String>,
     pub(crate) save_dir: Option<String>,
     pub(crate) recording_dir: Option<String>,
@@ -357,12 +353,6 @@ pub(crate) async fn save_shortcuts(
 }
 
 fn apply_patch_fields(target: &mut Settings, prefs: &PreferencesPatch) -> Result<(), String> {
-    if let Some(value) = prefs.index_text {
-        if value && !os::text_recognition_available() {
-            return Err("本机文字识别不可用".into());
-        }
-        target.index_text = value;
-    }
     if let Some(value) = prefs.snapshot_format.as_ref() {
         target.snapshot_format = value.clone();
     }
@@ -478,7 +468,7 @@ pub(crate) fn apply_preferences_patch(
         let _ = app.emit("recordings-changed", ());
     }
     emit_settings(app, &committed);
-    if prefs.index_text.is_some() || (prefs.save_dir.is_some() && committed.index_text) {
+    if prefs.save_dir.is_some() {
         crate::recognition::reset(app, state)?;
     }
     Ok(committed)
@@ -950,10 +940,12 @@ mod tests {
     fn reading_existing_settings_preserves_bindings_and_drops_obsolete_preferences() {
         let mut saved = serde_json::to_value(Settings::default()).unwrap();
         saved["shortcutPickWindow"] = true.into();
+        saved["indexText"] = false.into();
         saved["shortcuts"][0]["accelerator"] = "Alt+R".into();
         let settings: Settings = serde_json::from_value(saved).unwrap();
         assert_eq!(settings.shortcuts[0].accelerator.as_deref(), Some("Alt+R"));
         let serialized = serde_json::to_value(&settings).unwrap();
         assert!(serialized.get("shortcutPickWindow").is_none());
+        assert!(serialized.get("indexText").is_none());
     }
 }
