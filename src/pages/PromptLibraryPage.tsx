@@ -55,6 +55,8 @@ export function PromptLibraryPage({
   const [deleteArmed, setDeleteArmed] = useState(false);
 
   const searchRef = useRef<HTMLInputElement>(null);
+  const paneRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const contentRef = useRef<HTMLTextAreaElement>(null);
   const loadVersion = useRef(0);
@@ -117,7 +119,11 @@ export function PromptLibraryPage({
   // 点击工具栏的库按钮不抢焦点；只有全局入口明确要求展开库（focusRequest 递增）才把焦点放进搜索框。
   useEffect(() => {
     if (!active || focusRequest === 0 || focusRequest === handledFocusRequest.current) return;
-    if (loading || editing) return;
+    if (editing) {
+      handledFocusRequest.current = focusRequest;
+      return;
+    }
+    if (loading) return;
     handledFocusRequest.current = focusRequest;
     searchRef.current?.focus();
   }, [active, editing, focusRequest, loading]);
@@ -128,8 +134,18 @@ export function PromptLibraryPage({
     return () => window.clearTimeout(timer);
   }, [deleteArmed]);
 
-  const openNew = useCallback(() => {
+  const restoreListFocus = useCallback((preferOpener: boolean) => {
+    const opener = preferOpener ? openerRef.current : null;
+    openerRef.current = null;
+    window.setTimeout(() => {
+      if (opener?.isConnected) opener.focus();
+      else paneRef.current?.focus();
+    }, 0);
+  }, []);
+
+  const openNew = useCallback((opener?: HTMLElement | null) => {
     if (saving || deleting) return;
+    openerRef.current = opener ?? null;
     setEditing({
       key: ++editorVersion.current,
       id: null,
@@ -140,13 +156,13 @@ export function PromptLibraryPage({
     setStatus(null);
   }, [deleting, saving]);
 
-  const closeEditor = useCallback(() => {
+  const closeEditor = useCallback((preferOpener = false) => {
     if (saving || deleting) return;
     setEditing(null);
     setDeleteArmed(false);
     setStatus(null);
-    window.setTimeout(() => searchRef.current?.focus(), 0);
-  }, [deleting, saving]);
+    restoreListFocus(preferOpener);
+  }, [deleting, restoreListFocus, saving]);
 
   const saveDraft = useCallback(async () => {
     if (!editing || saving || deleting || !editing.content.trim()) return;
@@ -168,7 +184,7 @@ export function PromptLibraryPage({
       setEditing(null);
       setDeleteArmed(false);
       setStatus({ kind: "ok", text: t("Prompt 已保存") });
-      window.setTimeout(() => searchRef.current?.focus(), 0);
+      restoreListFocus(false);
     } catch (error) {
       setStatus({
         kind: "error",
@@ -180,7 +196,7 @@ export function PromptLibraryPage({
     } finally {
       setSaving(false);
     }
-  }, [deleting, editing, saving, t]);
+  }, [deleting, editing, restoreListFocus, saving, t]);
 
   useEffect(() => {
     if (!active) return;
@@ -201,7 +217,7 @@ export function PromptLibraryPage({
       }
       if (event.key !== "Escape" || !editing) return;
       event.preventDefault();
-      closeEditor();
+      closeEditor(true);
     };
 
     window.addEventListener("keydown", onKeyDown);
@@ -228,8 +244,9 @@ export function PromptLibraryPage({
     }
   }
 
-  function beginEdit(prompt: SavedPrompt) {
+  function beginEdit(prompt: SavedPrompt, opener?: HTMLElement | null) {
     if (saving || deleting) return;
+    openerRef.current = opener ?? null;
     setEditing({
       key: ++editorVersion.current,
       id: prompt.id,
@@ -268,7 +285,7 @@ export function PromptLibraryPage({
       setEditing(null);
       setDeleteArmed(false);
       setStatus({ kind: "ok", text: t("Prompt 已删除") });
-      window.setTimeout(() => searchRef.current?.focus(), 0);
+      restoreListFocus(false);
     } catch (error) {
       setStatus({
         kind: "error",
@@ -301,7 +318,7 @@ export function PromptLibraryPage({
         placeholder={t("搜索名称或正文")}
       />
       {!loading && !loadError && prompts.length > 0 && (
-        <button type="button" className="tb-btn" aria-label={t("新建")} title={t("新建")} onClick={openNew}>
+        <button type="button" className="tb-btn" aria-label={t("新建")} title={t("新建")} onClick={(event) => openNew(event.currentTarget)}>
           <Plus aria-hidden="true" />
         </button>
       )}
@@ -311,7 +328,7 @@ export function PromptLibraryPage({
   return (
     <div className="mw-page prompt-library-page">
       <Toolbar title={t("Prompt")}>{actions}{toolbarExtras}</Toolbar>
-      <div className="mw-scroll pane">
+      <div className="mw-scroll pane" tabIndex={-1} ref={paneRef}>
         <div className="library-content">
           {editing ? (
             <form
@@ -321,14 +338,9 @@ export function PromptLibraryPage({
                 void saveDraft();
               }}
             >
-              <div className="library-actions">
-                <h2 className="panel-title">
-                  {t(editing.id ? "编辑" : "新建")}
-                </h2>
-                <button type="button" className="link" onClick={closeEditor}>
-                  {t("返回")}
-                </button>
-              </div>
+              <h2 className="panel-title">
+                {t(editing.id ? "编辑" : "新建")}
+              </h2>
               <label className="form-field">
                 <span className="form-label">{t("名称")}</span>
                 <input
@@ -379,7 +391,7 @@ export function PromptLibraryPage({
                   <button
                     type="button"
                     className="btn"
-                    onClick={closeEditor}
+                    onClick={(event) => closeEditor(event.detail === 0)}
                     disabled={saving || deleting}
                   >
                     {t("取消")}
@@ -422,7 +434,7 @@ export function PromptLibraryPage({
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={openNew}
+                    onClick={(event) => openNew(event.currentTarget)}
                   >
                     {t("新建")}
                   </button>
@@ -465,7 +477,7 @@ export function PromptLibraryPage({
                         <button
                           type="button"
                           className="text-btn"
-                          onClick={() => beginEdit(prompt)}
+                          onClick={(event) => beginEdit(prompt, event.currentTarget)}
                           disabled={copyingId !== null}
                         >
                           {t("编辑")}

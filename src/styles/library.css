@@ -26,8 +26,11 @@
 .library-actions {
   justify-content: space-between;
 }
-.library-actions .panel-title {
+.library-editor .panel-title {
   margin: 0;
+}
+.prompt-library-page .mw-scroll:focus {
+  outline: none;
 }
 .library-editor {
   max-width: 840px;

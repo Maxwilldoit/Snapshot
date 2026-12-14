@@ -117,6 +117,8 @@ describe("主窗口 Prompt 页的内嵌 Prompt 库", () => {
     await user.keyboard("{Meta>}n{/Meta}");
     expect(main.queryByRole("textbox", { name: "正文" })).toBeNull();
     await user.click(main.getByRole("button", { name: "新建" }));
+    expect(main.queryByRole("button", { name: "返回" })).toBeNull();
+    expect(main.getByRole("button", { name: "取消" })).toBeTruthy();
     await user.type(main.getByRole("textbox", { name: "正文" }), "暂未保存的 Prompt 草稿");
     await user.click(screen.getByRole("button", { name: "历史" }));
     await main.findByRole("heading", { name: "历史" });
@@ -128,6 +130,7 @@ describe("主窗口 Prompt 页的内嵌 Prompt 库", () => {
     expect(await main.findByRole("textbox", { name: "正文" })).toHaveProperty("value", "暂未保存的 Prompt 草稿");
     await user.keyboard("{Escape}");
     await main.findByText("这里还空着");
+    expect(document.activeElement).not.toBe(main.getByRole("textbox", { name: "搜索" }));
     await user.keyboard("{Escape}");
     expect(main.getByRole("heading", { name: "Prompt" })).toBeTruthy();
     expect(calls).not.toContain("show_prompt_library");
@@ -191,6 +194,51 @@ describe("主窗口 Prompt 页的内嵌 Prompt 库", () => {
     await waitFor(() => expect(main.getByRole("alert").textContent).toContain("磁盘不可写"));
     expect(main.getByRole("textbox", { name: "正文" })).toHaveProperty("value", "保存失败也不能丢失");
     expect(main.getByRole("button", { name: "保存" })).toHaveProperty("disabled", false);
+    await user.click(main.getByRole("button", { name: "取消" }));
+    await main.findByText("这里还空着");
+    expect(document.activeElement).not.toBe(main.getByRole("textbox", { name: "搜索" }));
+  });
+
+  it("新建、编辑取消或保存回到列表时不自动展开顶栏搜索框，且编辑态不展示重复返回按钮", async () => {
+    let saved: Array<{ id: string; title: string; content: string; updatedAt: number }> = [];
+    await renderApp((command, payload) => {
+      if (command === "load_settings") return settings;
+      if (command === "platform_capabilities") return capabilities;
+      if (command === "list_saved_prompts") return saved;
+      if (command === "list_snapshots" || command === "list_prompt_history") return [];
+      if (command === "save_saved_prompt") {
+        const draft = invokeArgs(payload).input as { title?: string; content?: string };
+        saved = [{ id: "p-1", title: String(draft.title || ""), content: String(draft.content || ""), updatedAt: 1 }];
+        return saved;
+      }
+      return undefined;
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Prompt" }));
+    const main = within(screen.getByRole("main"));
+    await user.click(main.getByRole("button", { name: "Prompt 库" }));
+    await main.findByText("这里还空着");
+
+    // 空态点击新建 -> 取消回到列表：搜索框不获焦展开
+    await user.click(main.getByRole("button", { name: "新建" }));
+    expect(main.queryByRole("button", { name: "返回" })).toBeNull();
+    await user.click(main.getByRole("button", { name: "取消" }));
+    await main.findByText("这里还空着");
+    expect(document.activeElement).not.toBe(main.getByRole("textbox", { name: "搜索" }));
+
+    // 新建并保存回到列表：搜索框同样保持收起；进入编辑也不显示「返回」，点取消后搜索框仍不展开
+    await user.click(main.getByRole("button", { name: "新建" }));
+    await user.type(main.getByRole("textbox", { name: "名称" }), "审查模板");
+    await user.type(main.getByRole("textbox", { name: "正文" }), "重点检查并发与回滚");
+    await user.click(main.getByRole("button", { name: "保存" }));
+    await main.findByText("审查模板");
+    expect(document.activeElement).not.toBe(main.getByRole("textbox", { name: "搜索" }));
+
+    await user.click(main.getByRole("button", { name: "编辑" }));
+    expect(main.queryByRole("button", { name: "返回" })).toBeNull();
+    await user.click(main.getByRole("button", { name: "取消" }));
+    await main.findByText("审查模板");
+    expect(document.activeElement).not.toBe(main.getByRole("textbox", { name: "搜索" }));
   });
 });
 
