@@ -117,7 +117,7 @@ Keep recurring commands, copied images, and reusable AI prompts one shortcut awa
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/en/prompts.png" alt="Prompt Library" /><br />
-      <sub><b>Prompt Library &amp; Rewriter</b> — saved templates (<code>⇧⌘P</code> / <code>Ctrl+Shift+P</code>) and draft rewriting</sub>
+      <sub><b>Prompt Library &amp; Rewriter</b> — saved templates, a customizable library shortcut, and draft rewriting</sub>
     </td>
   </tr>
 </table>

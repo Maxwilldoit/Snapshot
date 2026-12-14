@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { LaunchpadView } from "./launchpad";
 import type {
@@ -88,6 +88,10 @@ export const petAnimationDuration = (id: string, entry: string) =>
 /** 后端校验并落盘；未暂停时还会注册，有键注册不上时整组不生效、不保存 */
 export const saveShortcuts = (shortcuts: ShortcutBinding[]) =>
   invoke<Settings>("save_shortcuts", { shortcuts });
+
+/** 已注册的组合键可能被操作系统截走，录入时从原生回调接收。 */
+export const setShortcutCapture = (onKey: ((accelerator: string) => void) | null) =>
+  invoke<void>("set_shortcut_capture", { channel: onKey ? new Channel<string>(onKey) : null });
 
 /** 启动时没能注册上的键（启动那一刻网页还没加载，只能事后来取） */
 export const getShortcutConflicts = () => invoke<string[]>("get_shortcut_conflicts");

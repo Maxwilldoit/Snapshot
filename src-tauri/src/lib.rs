@@ -115,6 +115,7 @@ struct AppState {
     shortcut_conflicts: Mutex<Vec<String>>,
     /// 系统里实际注册成功的键；释放失败时保留，供下次操作重试。
     shortcut_registrations: Mutex<Vec<String>>,
+    shortcut_capture: Mutex<Option<shortcuts::ShortcutCapture>>,
     shortcut_pause_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     /// 托盘「开机时静默启动」勾选项；系统写不进启动项时把勾选同步回真实状态。
     autostart_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
@@ -330,6 +331,7 @@ pub fn run() {
             recording_meta_path,
             shortcut_conflicts: Mutex::new(Vec::new()),
             shortcut_registrations: Mutex::new(Vec::new()),
+            shortcut_capture: Mutex::new(None),
             shortcut_pause_item: Mutex::new(None),
             autostart_item: Mutex::new(None),
             locked_pins: Mutex::default(),
@@ -560,6 +562,18 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(move |window, event| {
+            if window.label() == "main"
+                && matches!(
+                    event,
+                    WindowEvent::Focused(false)
+                        | WindowEvent::CloseRequested { .. }
+                        | WindowEvent::Destroyed
+                )
+            {
+                if let Some(state) = window.try_state::<AppState>() {
+                    state.shortcut_capture.lock().take();
+                }
+            }
             // WebKit 可能重建内部滚动视图；聚焦时把弹性回弹再关一次。
             #[cfg(target_os = "macos")]
             if matches!(event, WindowEvent::Focused(true)) {
@@ -696,6 +710,7 @@ pub fn run() {
             pet::hide_pet,
             pet::delete_pet_asset,
             settings::save_shortcuts,
+            shortcuts::set_shortcut_capture,
             shortcuts::get_shortcut_conflicts,
             settings::save_preferences,
             settings::import_custom_sound,
@@ -872,16 +887,21 @@ mod pet_asset_tests {
             .iter()
             .find(|item| item.action == "prompts")
             .unwrap();
-        assert_eq!(
-            prompts.accelerator.as_deref(),
-            Some("CommandOrControl+Shift+P")
-        );
+        assert!(prompts.accelerator.is_none());
 
         let _ = fs::remove_file(&path);
     }
 
     #[test]
-    fn prompt_shortcut_does_not_duplicate_an_existing_binding() {
+    fn fresh_settings_leave_all_shortcuts_unassigned() {
+        let bindings = settings::Settings::default().shortcuts;
+        assert!(bindings.iter().any(|binding| binding.action == "record"));
+        assert!(bindings.iter().any(|binding| binding.action == "prompts"));
+        assert!(bindings.iter().all(|binding| binding.accelerator.is_none()));
+    }
+
+    #[test]
+    fn missing_actions_do_not_take_over_an_existing_binding() {
         let path = std::env::temp_dir().join(format!(
             "snapshot-settings-prompt-shortcut-{}.json",
             std::process::id()

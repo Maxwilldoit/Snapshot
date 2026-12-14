@@ -59,6 +59,84 @@ async function renderApp(handle: IPCHandler = () => undefined, initial: Settings
 }
 
 describe("global shortcut editing", () => {
+  it("moves an existing combo to the edited action in a single save, even across groups", async () => {
+    const save = vi.fn();
+    const { user } = await renderApp((command, payload) => {
+      if (command === "save_shortcuts") save(invokeArgs(payload).shortcuts);
+    }, { ...base, shortcuts: [
+      { action: "snapshot", accelerator: "Shift+Alt+2" },
+      { action: "record", accelerator: "Alt+Shift+3" },
+      { action: "prompts", accelerator: "Alt+P" },
+    ] });
+    await user.click(screen.getByRole("button", { name: /快捷键：打开 Prompt 库/ }));
+    await user.keyboard("{Alt>}{Shift>}2{/Shift}{/Alt}");
+    expect(save).toHaveBeenCalledExactlyOnceWith([
+      { action: "snapshot", accelerator: null },
+      { action: "record", accelerator: "Alt+Shift+3" },
+      { action: "prompts", accelerator: "Alt+Shift+2" },
+    ]);
+    expect(screen.getByRole("button", { name: "快捷键：窗口截图，当前按键：未设置" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "快捷键：打开 Prompt 库，当前按键：Alt+Shift+2" })).toBeTruthy();
+  });
+
+  it("takes a registered shortcut directly from the system without dispatching its action or saving twice", async () => {
+    const channels: Array<{ onmessage: (key: string) => void } | null> = [];
+    const save = vi.fn();
+    const run = vi.fn();
+    const { user } = await renderApp((command, payload) => {
+      if (command === "set_shortcut_capture") channels.push(invokeArgs(payload).channel as typeof channels[number]);
+      if (command === "save_shortcuts") save(invokeArgs(payload).shortcuts);
+      if (command === "run_action") run();
+    });
+    await user.click(screen.getByRole("button", { name: /快捷键：录屏/ }));
+    const channel = channels[0]!;
+    await act(async () => {
+      channel.onmessage("Alt+Shift+2");
+      channel.onmessage("Alt+Shift+2");
+    });
+    expect(save).toHaveBeenCalledExactlyOnceWith([
+      { action: "snapshot", accelerator: null }, { action: "record", accelerator: "Alt+Shift+2" },
+    ]);
+    expect(run).not.toHaveBeenCalled();
+    expect(channels.at(-1)).toBeNull();
+  });
+
+  it("ignores stale native callbacks after switching rows, window blur, pause and Escape", async () => {
+    const channels: Array<{ onmessage: (key: string) => void } | null> = [];
+    const save = vi.fn();
+    const { user } = await renderApp((command, payload) => {
+      if (command === "set_shortcut_capture") channels.push(invokeArgs(payload).channel as typeof channels[number]);
+      if (command === "save_shortcuts") save();
+    });
+    const field = screen.getByRole("button", { name: /快捷键：录屏/ });
+    await user.click(field);
+    const old = channels.at(-1)!;
+    await user.click(screen.getByRole("button", { name: /快捷键：窗口截图/ }));
+    await act(async () => old.onmessage("Alt+Shift+2"));
+    await user.keyboard("{Escape}");
+    expect(channels.at(-1)).toBeNull();
+    await user.click(field);
+    fireEvent.blur(window);
+    expect(channels.at(-1)).toBeNull();
+    await user.click(field);
+    await act(async () => emit("settings-changed", { ...base, shortcutsPaused: true }));
+    expect(channels.at(-1)).toBeNull();
+    for (const channel of channels) channel?.onmessage("Alt+Shift+2");
+    expect(save).not.toHaveBeenCalled();
+    expect(field.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("restores both rows if transferring a shortcut fails", async () => {
+    const { user } = await renderApp((command) => {
+      if (command === "save_shortcuts") return Promise.reject("写设置失败");
+    }, { ...base, shortcuts: [base.shortcuts[0], { action: "record", accelerator: "Alt+R" }] });
+    await user.click(screen.getByRole("button", { name: /快捷键：录屏/ }));
+    await user.keyboard("{Alt>}{Shift>}2{/Shift}{/Alt}");
+    await screen.findByText("写设置失败");
+    expect(screen.getByRole("button", { name: "快捷键：窗口截图，当前按键：Alt+Shift+2" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "快捷键：录屏，当前按键：Alt+R" })).toBeTruthy();
+  });
+
   it("隐藏当前系统不能用的绑定，编辑其他快捷键仍保留隐藏绑定", async () => {
     const initial: Settings = {
       ...base,
@@ -333,6 +411,7 @@ describe("global shortcut editing", () => {
     expect(screen.queryByRole("heading", { name: "全局快捷键" })).toBeNull();
     const capture = screen.getByRole("heading", { name: "截图与录制" }).closest("section")!;
     const prompt = screen.getByRole("heading", { name: "Prompt" }).closest("section")!;
+    expect(capture.querySelector(".shortcut-row .row-label")?.textContent).toBe("录屏");
     expect(capture.textContent).toContain("窗口截图");
     expect(capture.textContent).toContain("录屏");
     expect(prompt.textContent).toContain("润色 Prompt");
