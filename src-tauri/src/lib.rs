@@ -875,6 +875,10 @@ mod pet_asset_tests {
             .find(|item| item.action == "snapshot")
             .unwrap();
         assert_eq!(snapshot.accelerator.as_deref(), Some("Alt+Shift+2"));
+        assert!(settings
+            .shortcuts
+            .iter()
+            .any(|item| item.action == "record" && item.accelerator.is_none()));
         // 新补的那条应当是未绑定状态
         let region = settings
             .shortcuts
@@ -893,11 +897,27 @@ mod pet_asset_tests {
     }
 
     #[test]
-    fn fresh_settings_leave_all_shortcuts_unassigned() {
+    fn fresh_settings_use_the_default_shortcuts() {
         let bindings = settings::Settings::default().shortcuts;
-        assert!(bindings.iter().any(|binding| binding.action == "record"));
-        assert!(bindings.iter().any(|binding| binding.action == "prompts"));
-        assert!(bindings.iter().all(|binding| binding.accelerator.is_none()));
+        shortcuts::validate(&bindings).unwrap();
+        let assigned: std::collections::HashMap<_, _> = bindings
+            .iter()
+            .filter_map(|binding| Some((binding.action.as_str(), binding.accelerator.as_deref()?)))
+            .collect();
+        assert_eq!(
+            assigned,
+            std::collections::HashMap::from([
+                ("record", "CommandOrControl+R"),
+                ("snapshot", "CommandOrControl+1"),
+                ("region", "CommandOrControl+2"),
+                ("markup", "CommandOrControl+3"),
+                ("pin", "CommandOrControl+Q"),
+                ("pins", "CommandOrControl+W"),
+                ("polish", "CommandOrControl+A"),
+                ("prompts", "CommandOrControl+S"),
+                ("palette", "CommandOrControl+D"),
+            ])
+        );
     }
 
     #[test]
@@ -911,7 +931,7 @@ mod pet_asset_tests {
             "model":"",
             "templates":[],
             "activeTemplateId":"builtin-default",
-            "shortcuts":[{"action":"polish","accelerator":"CommandOrControl+Shift+P"}]
+            "shortcuts":[{"action":"polish","accelerator":"CommandOrControl+S"}]
         }"#;
         fs::write(&path, legacy).expect("写测试配置失败");
         let settings = settings::read_settings(&path);
@@ -926,10 +946,7 @@ mod pet_asset_tests {
             .iter()
             .find(|item| item.action == "polish")
             .unwrap();
-        assert_eq!(
-            polish.accelerator.as_deref(),
-            Some("CommandOrControl+Shift+P")
-        );
+        assert_eq!(polish.accelerator.as_deref(), Some("CommandOrControl+S"));
         let _ = fs::remove_file(&path);
     }
 

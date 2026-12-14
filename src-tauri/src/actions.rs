@@ -678,6 +678,12 @@ pub(crate) async fn run_action(
     action: String,
     target_id: Option<u32>,
 ) -> Result<String, String> {
+    // 贴图不读取屏幕，成功后再收起菜单，找不到截图时留在原处显示提示。
+    if action == "pin" {
+        let result = perform(&app, &action).await?;
+        hide_quick_menu(app);
+        return Ok(result);
+    }
     let is_capture = capture_action(&action);
     let trace = is_capture.then(CaptureTrace::start);
     let _order = capture_turn(&action).await;

@@ -478,14 +478,18 @@ describe("pause state pushed from the menu bar", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /^快捷键/ }));
 
-    // The plain preview has no recorder capability. Use its supported capture
-    // binding to verify persistence instead of editing a hidden recording row.
-    await user.click(screen.getByRole("button", { name: "快捷键：窗口截图，当前按键：未设置" }));
+    const pin = screen.getByRole("button", { name: "快捷键：贴出最近截图，当前按键：CommandOrControl+Q" });
+    await user.click(screen.getByRole("button", { name: "快捷键：窗口截图，当前按键：CommandOrControl+1" }));
     await user.keyboard("{Alt>}{Shift>}3{/Shift}{/Alt}");
     await screen.findByRole("button", { name: "快捷键：窗口截图，当前按键：Alt+Shift+3" });
+    await user.click(pin);
+    await user.keyboard("{Backspace}{Enter}");
+    await screen.findByRole("button", { name: "快捷键：贴出最近截图，当前按键：未设置" });
     expect(screen.queryByRole("switch")).toBeNull();
     const saved = await loadSettings();
     expect(saved.shortcutsPaused ?? false).toBe(false);
     expect(saved.shortcuts.find((binding) => binding.action === "snapshot")?.accelerator).toBe("Alt+Shift+3");
+    expect(saved.shortcuts.find((binding) => binding.action === "pin")?.accelerator).toBeNull();
+    expect(saved.shortcuts.find((binding) => binding.action === "pins")?.accelerator).toBe("CommandOrControl+W");
   });
 });

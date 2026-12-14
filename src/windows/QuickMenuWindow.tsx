@@ -28,7 +28,7 @@ import { actionAvailable } from "../lib/capabilities";
 
 type View = "menu" | "windows" | "polish";
 type Status = { kind: "busy" | "ok" | "error"; text: string };
-type Item = { id: "capture" | "region" | "markup" | "pins" | "unlock-pins" | "scrolling" | "record" | "prompts" | "polish"; label: string; duration?: string; run: () => void };
+type Item = { id: "capture" | "region" | "markup" | "pin" | "pins" | "unlock-pins" | "scrolling" | "record" | "prompts" | "polish"; label: string; duration?: string; run: () => void };
 
 /** 成功类提示停留多久后自动收起 */
 const OK_HIDE_DELAY_MS = 900;
@@ -452,6 +452,11 @@ export function QuickMenuWindow() {
         id: "markup",
         label: t("标注最近截图"),
         run: () => void runAction("markup").catch((e) => showStatus({ kind: "error", text: errorText(e) })),
+      },
+      {
+        id: "pin",
+        label: t("贴出最近截图"),
+        run: () => void runAction("pin").catch((e) => showStatus({ kind: "error", text: errorText(e) })),
       },
       {
         id: "unlock-pins",

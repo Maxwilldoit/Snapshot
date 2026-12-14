@@ -1,0 +1,12 @@
+[
+  { "action": "record",    "accelerator": "CommandOrControl+R" },
+  { "action": "snapshot",  "accelerator": "CommandOrControl+1" },
+  { "action": "region",    "accelerator": "CommandOrControl+2" },
+  { "action": "scrolling", "accelerator": null },
+  { "action": "markup",    "accelerator": "CommandOrControl+3" },
+  { "action": "pin",       "accelerator": "CommandOrControl+Q" },
+  { "action": "pins",      "accelerator": "CommandOrControl+W" },
+  { "action": "polish",    "accelerator": "CommandOrControl+A" },
+  { "action": "prompts",   "accelerator": "CommandOrControl+S" },
+  { "action": "palette",   "accelerator": "CommandOrControl+D" }
+]

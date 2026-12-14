@@ -36,6 +36,7 @@ export const backendErrorEnglish: Record<string, string> = {
   "只能读取设置里选定的音效文件": "Only the sound chosen in Settings can be played.",
   "音效文件已被移动或删除": "The sound file was moved or deleted. Choose it again in Settings.",
   "找不到这条快照": "That screenshot couldn’t be found.",
+  "请先截一张图": "Take a screenshot first.",
   "Prompt 内容不能为空": "Enter some text for the prompt.",
   "Prompt 内容过长": "The prompt is too long. Shorten it and try again.",
   "Prompt 库打开失败": "Couldn’t open the Prompt Library.",
