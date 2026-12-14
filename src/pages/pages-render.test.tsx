@@ -435,7 +435,12 @@ describe("B2 拆页后逐页渲染", () => {
     expect(within(row).queryByRole("button", { name: "永久删除 original.png" })).toBeNull();
     const at = (x: number, y: number) => ({ pointerId: 1, isPrimary: true, pointerType: "touch", button: 0, clientX: x, clientY: y });
     function swipeBy(dx: number) {
-      fireEvent.pointerDown(row, at(120, 110));
+      const start = screen.getByText("Codex");
+      const firstMove = at(120 + Math.sign(dx) * 15, 110);
+      fireEvent.pointerDown(start, at(120, 110));
+      fireEvent.pointerMove(start, firstMove);
+      // 触屏会先隐式捕获按下的元素，整行接管后原元素才失去捕获。
+      fireEvent.lostPointerCapture(start, firstMove);
       fireEvent.pointerMove(row, at(120 + dx, 113));
       fireEvent.pointerUp(row, at(120 + dx, 113));
     }
@@ -449,6 +454,11 @@ describe("B2 拆页后逐页渲染", () => {
     fireEvent.pointerMove(row, at(53, 113));
     fireEvent.pointerCancel(row, at(53, 113));
     expect(within(row).queryByRole("button", { name: "永久删除 original.png" })).toBeNull();
+    fireEvent.pointerDown(row, at(120, 110));
+    fireEvent.pointerMove(row, at(90, 110));
+    fireEvent.lostPointerCapture(row, at(90, 110));
+    fireEvent.pointerUp(row, at(53, 113));
+    expect(within(row).queryByRole("button")).toBeNull();
     swipeBy(-67);
     expect(within(row).getByRole("button", { name: "恢复 original.png" })).toBeTruthy();
     expect(within(row).getByRole("button", { name: "永久删除 original.png" })).toBeTruthy();

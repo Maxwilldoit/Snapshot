@@ -166,7 +166,10 @@ export function TrashPage() {
           clearSwipe();
         }}
         onPointerCancel={clearSwipe}
-        onLostPointerCapture={clearSwipe}
+        onLostPointerCapture={(event) => {
+          // 整行接管触摸时，子元素的 lostpointercapture 也会冒泡到这里。
+          if (event.target === event.currentTarget && swipe.current?.id === event.pointerId) clearSwipe();
+        }}
         onPointerLeave={() => { if (!swipe.current?.horizontal) clearSwipe(); }}
         onKeyDown={(event) => {
           if (busy || pending) return;
