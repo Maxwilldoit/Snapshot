@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPageCache } from "../app/pageCache";
 import { AppContext, type AppContextValue } from "../app/context";
@@ -124,8 +124,10 @@ describe("ClipboardPage performance, search, and hover preview", () => {
     expect(screen.getAllByText("older item")).toHaveLength(1);
 
     // 即使在当前页删除了另一条触发列表回写，刚才放回剪贴板的新条目仍保持延迟
-    const deleteButtons = screen.getAllByRole("button", { name: "删除这条记录" });
-    fireEvent.click(deleteButtons[0]);
+    const latestRow = screen.getByText("latest item").closest<HTMLElement>(".clip-entry")!;
+    expect(within(latestRow).queryByRole("button", { name: "删除这条记录" })).toBeNull();
+    fireEvent.keyDown(latestRow, { key: "ArrowLeft" });
+    fireEvent.click(within(latestRow).getByRole("button", { name: "删除这条记录" }));
     await waitFor(() => expect(screen.queryByText("latest item")).toBeNull());
     expect(screen.getAllByText("older item")).toHaveLength(1);
 
@@ -146,7 +148,9 @@ describe("ClipboardPage performance, search, and hover preview", () => {
       if (command === "delete_clipboard_history") return new Promise<void>((resolve) => { finish = resolve; });
     });
     render(<AppContext.Provider value={context}><ClipboardPage /></AppContext.Provider>);
-    fireEvent.click(await screen.findByRole("button", { name: "删除这条记录" }));
+    const oldText = await screen.findByText("delete me");
+    fireEvent.keyDown(oldText.closest<HTMLElement>(".clip-entry")!, { key: "ArrowLeft" });
+    fireEvent.click(screen.getByRole("button", { name: "删除这条记录" }));
     await act(async () => {
       context.pageCache.clipboardChanged({ entry: { ...old, id: "new", text: "just copied", createdAt: 2 }, limit: 500 });
       finish();
@@ -268,5 +272,86 @@ describe("ClipboardPage performance, search, and hover preview", () => {
     } finally {
       heightSpy.mockRestore();
     }
+  });
+
+  it("reveals single-row delete on left swipe, horizontal wheel, or ArrowLeft without triggering copy", async () => {
+    let entries: ClipboardHistoryEntry[] = [
+      { id: "clip-a", createdAt: new Date(2026, 10, 21, 16, 0).getTime(), kind: "text", text: "first command", width: 0, height: 0, hash: "ha" },
+      { id: "clip-b", createdAt: new Date(2026, 10, 21, 15, 30).getTime(), kind: "text", text: "second command", width: 0, height: 0, hash: "hb" },
+    ];
+    const copied = vi.fn();
+    const deleted = vi.fn();
+    setupTauriMock((command, args) => {
+      if (command === "list_clipboard_history") return structuredClone(entries);
+      if (command === "copy_clipboard_history") {
+        copied(invokeArgs(args).id);
+        return { entry: { ...entries[0], id: "clip-copy" }, limit: 500 };
+      }
+      if (command === "delete_clipboard_history") {
+        const ids = invokeArgs(args).ids as string[];
+        deleted(ids);
+        entries = entries.filter((item) => !ids.includes(item.id));
+      }
+      return undefined;
+    }, { shouldMockEvents: true });
+
+    render(<AppContext.Provider value={context}><ClipboardPage /></AppContext.Provider>);
+    const firstText = await screen.findByText("first command");
+    const firstRow = firstText.closest<HTMLElement>(".clip-entry")!;
+    const secondRow = screen.getByText("second command").closest<HTMLElement>(".clip-entry")!;
+
+    // 默认隐藏删除按钮
+    expect(screen.queryByRole("button", { name: "删除这条记录" })).toBeNull();
+
+    const at = (x: number, y: number) => ({ pointerId: 1, isPrimary: true, pointerType: "touch", button: 0, clientX: x, clientY: y });
+    function swipeRow(targetText: HTMLElement, row: HTMLElement, dx: number) {
+      const firstMove = at(140 + Math.sign(dx) * 15, 80);
+      fireEvent.pointerDown(targetText, at(140, 80));
+      fireEvent.pointerMove(targetText, firstMove);
+      // 触屏先隐式捕获子元素，整行接管后子元素触发 lostpointercapture 不应中断左滑
+      fireEvent.lostPointerCapture(targetText, firstMove);
+      fireEvent.pointerMove(row, at(140 + dx, 82));
+      fireEvent.pointerUp(row, at(140 + dx, 82));
+    }
+
+    // 右滑关闭态或纵向滑动不展开删除按钮
+    swipeRow(firstText, firstRow, 60);
+    expect(within(firstRow).queryByRole("button", { name: "删除这条记录" })).toBeNull();
+    fireEvent.pointerDown(firstRow, at(140, 80));
+    fireEvent.pointerMove(firstRow, at(145, 140));
+    fireEvent.pointerUp(firstRow, at(145, 140));
+    expect(within(firstRow).queryByRole("button", { name: "删除这条记录" })).toBeNull();
+
+    // 左滑呼出当前行删除按钮，且不会误触放回剪贴板
+    swipeRow(firstText, firstRow, -64);
+    expect(within(firstRow).getByRole("button", { name: "删除这条记录" })).toBeTruthy();
+    expect(within(secondRow).queryByRole("button", { name: "删除这条记录" })).toBeNull();
+    expect(copied).not.toHaveBeenCalled();
+
+    // 右滑收回删除按钮
+    swipeRow(firstText, firstRow, 64);
+    expect(within(firstRow).queryByRole("button", { name: "删除这条记录" })).toBeNull();
+
+    // 触控板横向滚轮左滑呼出、右滑收起
+    fireEvent.wheel(secondRow, { deltaX: 24 });
+    fireEvent.wheel(secondRow, { deltaX: 24 });
+    expect(within(secondRow).getByRole("button", { name: "删除这条记录" })).toBeTruthy();
+    fireEvent.wheel(secondRow, { deltaX: -50 });
+    expect(within(secondRow).queryByRole("button", { name: "删除这条记录" })).toBeNull();
+
+    // 键盘左方向键展开，右方向键 / Escape 收起并把焦点留回行主按钮
+    const firstMain = firstRow.querySelector<HTMLButtonElement>(".clip-main")!;
+    act(() => firstMain.focus());
+    fireEvent.keyDown(firstMain, { key: "ArrowLeft" });
+    expect(within(firstRow).getByRole("button", { name: "删除这条记录" })).toBeTruthy();
+    fireEvent.keyDown(firstMain, { key: "Escape" });
+    expect(within(firstRow).queryByRole("button", { name: "删除这条记录" })).toBeNull();
+    expect(document.activeElement).toBe(firstMain);
+
+    // 再次左滑呼出并点击删除
+    swipeRow(firstText, firstRow, -64);
+    fireEvent.click(within(firstRow).getByRole("button", { name: "删除这条记录" }));
+    await waitFor(() => expect(deleted).toHaveBeenCalledWith(["clip-a"]));
+    expect(screen.queryByText("first command")).toBeNull();
   });
 });
