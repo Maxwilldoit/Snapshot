@@ -4,7 +4,11 @@ use super::*;
 use crate::capture_timing::CaptureTrace;
 use tauri::{LogicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
+pub(crate) mod unlock;
+
 pub(crate) const REGION_LABEL: &str = "region-picker";
+const UNLOCK_LABEL: &str = "unlock-pin";
+
 struct Frame {
     id: u64,
     pixels: Arc<RgbaImage>,
@@ -64,6 +68,12 @@ fn overlay(
         // blocking narrow pins, wheel zoom-out, and cross-monitor picker reuse from shrinking.
         .resizable(cfg!(target_os = "linux"))
         .skip_taskbar(true);
+    if label == UNLOCK_LABEL {
+        builder = builder
+            .inner_size(unlock::SIZE, unlock::SIZE)
+            .focusable(false)
+            .accept_first_mouse(true);
+    }
     if let Some((position, size)) = initial_bounds {
         builder = builder.inner_size(size.width, size.height);
         #[cfg(target_os = "linux")]
@@ -489,28 +499,42 @@ fn pins(app: &AppHandle, excluding: Option<&str>) -> Vec<WebviewWindow> {
         .collect()
 }
 
+impl AppState {
+    fn pin_is_locked(&self, label: &str) -> bool {
+        self.locked_pins.lock().iter().any(|id| id == label)
+    }
+}
+
 fn change_pin_lock(window: &WebviewWindow, locked: bool) -> Result<(), String> {
     if !window.label().starts_with("pin-") {
         return Err("未知快捷键动作".into());
     }
     let state = window.state::<AppState>();
-    if state.locked_pins.lock().contains(window.label()) == locked {
+    if state.pin_is_locked(window.label()) == locked {
         return Ok(());
     }
     window
         .set_ignore_cursor_events(locked)
         .map_err(|error| error.to_string())?;
     let _ = window.set_focusable(!locked);
+    let mut labels = state.locked_pins.lock();
+    labels.retain(|id| id != window.label());
     if locked {
-        state.locked_pins.lock().insert(window.label().to_owned());
-    } else {
-        state.locked_pins.lock().remove(window.label());
+        labels.push(window.label().to_owned());
     }
     Ok(())
 }
 
 #[tauri::command]
 pub(crate) fn set_pin_locked(window: WebviewWindow, locked: bool) -> Result<(), String> {
+    let window = if window.label() == UNLOCK_LABEL && !locked {
+        let Some(pin) = unlock::target(window.app_handle()) else {
+            return Ok(());
+        };
+        pin
+    } else {
+        window
+    };
     change_pin_lock(&window, locked)?;
     emit_status(window.app_handle(), None);
     Ok(())
@@ -530,9 +554,10 @@ fn status_value(app: &AppHandle, excluding: Option<&str>) -> Value {
 pub(crate) fn emit_status(app: &AppHandle, excluding: Option<&str>) {
     let state = app.state::<AppState>();
     if let Some(label) = excluding {
-        state.locked_pins.lock().remove(label);
+        state.locked_pins.lock().retain(|id| id != label);
     }
     let has_locks = !state.locked_pins.lock().is_empty();
+    unlock::refresh(app, has_locks);
     let item = state.unlock_pins_item.lock().clone();
     if let Some(item) = item {
         let _ = item.set_enabled(has_locks);
@@ -551,13 +576,7 @@ pub(crate) fn toggle_pins(app: &AppHandle, unlock_only: bool) -> Result<String, 
     let hide = !unlock_only && windows.iter().any(|w| w.is_visible().unwrap_or(false));
     let mut failure = None;
     for window in windows {
-        if unlock_only
-            && !app
-                .state::<AppState>()
-                .locked_pins
-                .lock()
-                .contains(window.label())
-        {
+        if unlock_only && !app.state::<AppState>().pin_is_locked(window.label()) {
             continue;
         }
         let result = if hide {

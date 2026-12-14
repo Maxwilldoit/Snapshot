@@ -118,7 +118,8 @@ struct AppState {
     shortcut_pause_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     /// 托盘「开机时静默启动」勾选项；系统写不进启动项时把勾选同步回真实状态。
     autostart_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
-    locked_pins: Mutex<std::collections::HashSet<String>>,
+    // 重叠贴图的角落相同时，优先解锁最后锁定的那张。
+    locked_pins: Mutex<Vec<String>>,
     unlock_pins_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     tray_open_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     tray_quit_item: Mutex<Option<MenuItem<tauri::Wry>>>,
@@ -565,6 +566,16 @@ pub fn run() {
                 if let Some(webview) = window.app_handle().get_webview_window(window.label()) {
                     os::refresh_scroll_bounce(&webview);
                 }
+            }
+            if window.label().starts_with("pin-")
+                && matches!(
+                    event,
+                    WindowEvent::Moved(_)
+                        | WindowEvent::Resized(_)
+                        | WindowEvent::ScaleFactorChanged { .. }
+                )
+            {
+                overlay::unlock::geometry_changed(window);
             }
             if matches!(event, WindowEvent::Destroyed) {
                 if window.label() == overlay::REGION_LABEL {
