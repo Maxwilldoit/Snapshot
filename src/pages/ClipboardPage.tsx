@@ -71,6 +71,7 @@ export function ClipboardPage() {
   const [query, setQuery] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const swipeRef = useRef<Swipe | null>(null);
   const suppressClickRef = useRef(false);
@@ -190,6 +191,7 @@ export function ClipboardPage() {
   }, [dismissHover]);
 
   const copyById = useCallback(async (id: string) => {
+    if (busyRef.current) return;
     clearSwipe();
     setOpenId(null);
     dismissHover();
@@ -204,6 +206,8 @@ export function ClipboardPage() {
   }, [clearSwipe, dismissHover, notify, clipboardChanged, t]);
 
   const remove = useCallback(async (ids: string[]) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     clearSwipe();
     setOpenId(null);
     dismissHover();
@@ -219,6 +223,7 @@ export function ClipboardPage() {
     } catch (error) {
       notify(errorText(error), "error");
     } finally {
+      busyRef.current = false;
       setBusy(false);
       setConfirmClear(false);
     }
@@ -237,7 +242,8 @@ export function ClipboardPage() {
           className="tb-btn"
           aria-label={t("清空剪贴板历史")}
           title={t("清空剪贴板历史")}
-          onClick={() => { clearSwipe(); setOpenId(null); dismissHover(); setConfirmClear(true); }}
+          disabled={busy || confirmClear}
+          onClick={() => { if (busyRef.current) return; clearSwipe(); setOpenId(null); dismissHover(); setConfirmClear(true); }}
         >
           <Trash2 aria-hidden="true" />
         </button>
