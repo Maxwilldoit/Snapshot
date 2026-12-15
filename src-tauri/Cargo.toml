@@ -58,7 +58,7 @@ objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSData
 [target.'cfg(windows)'.dependencies]
 # 窗口录制：Windows.Graphics.Capture 取帧 + Media Foundation 编码。
 # WGC 是 WinRT，需要 windows 而非 windows-sys
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
   "Foundation",
   "Foundation_Collections",
   "Graphics_Capture",
@@ -80,7 +80,7 @@ windows = { version = "0.62", features = [
   "Win32_System_WinRT_Graphics_Capture",
   "Win32_UI_Shell"
 ] }
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Globalization",
   "Win32_Graphics_Gdi",
