@@ -10,8 +10,22 @@ name: Check
 
 on:
   push:
-    branches: ["**"]
+    branches: ["main"]
+    paths-ignore:
+      - "README.md"
+      - "README.zh-CN.md"
+      - "docs/screenshots/**"
+      - "LICENSE"
+      - "THIRD_PARTY_NOTICES.md"
+      - ".github/release-notes*.md"
   pull_request:
+    paths-ignore:
+      - "README.md"
+      - "README.zh-CN.md"
+      - "docs/screenshots/**"
+      - "LICENSE"
+      - "THIRD_PARTY_NOTICES.md"
+      - ".github/release-notes*.md"
 
 concurrency:
   group: check-${{ github.workflow }}-${{ github.ref }}
