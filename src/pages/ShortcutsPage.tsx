@@ -302,13 +302,30 @@ function ShortcutsPanel() {
             }}
           >
             {clearing ? (
-              <span className="key-field-hint" aria-hidden="true">—</span>
+              <>
+                <span className="key-field-dot" aria-hidden="true" />
+                <span className="key-field-hint" aria-hidden="true">—</span>
+              </>
             ) : isRecording && held.length > 0 ? (
-              <Keys value={held.join("+")} mac={mac} />
+              <>
+                <Keys value={held.join("+")} mac={mac} className="is-held" />
+                <span className="key-field-plus" aria-hidden="true">+ …</span>
+              </>
             ) : binding.accelerator ? (
-              <Keys value={binding.accelerator} struck={conflicted} mac={mac} />
+              <>
+                {isRecording && <span className="key-field-dot" aria-hidden="true" />}
+                <Keys
+                  value={binding.accelerator}
+                  struck={conflicted}
+                  mac={mac}
+                  className={isRecording ? "is-ghost" : ""}
+                />
+              </>
             ) : isRecording ? (
-              <span className="key-field-hint">{t("按下快捷键…")}</span>
+              <>
+                <span className="key-field-dot" aria-hidden="true" />
+                <span className="key-field-hint">{t("按下快捷键…")}</span>
+              </>
             ) : (
               <span className="key-field-hint" aria-hidden="true">—</span>
             )}

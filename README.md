@@ -25,7 +25,7 @@
   <a href="https://github.com/Maxwilldoit/Snapshot/releases"><img src="https://img.shields.io/github/downloads/Maxwilldoit/Snapshot/total?label=downloads" alt="Downloads" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-007aff" alt="Windows | macOS | Linux" />
   <img src="https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust-dea584?logo=rust" alt="Tauri 2 + Rust" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-2ea44f" alt="GPL-3.0-or-later" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea44f" alt="MIT" /></a>
 </p>
 
 <p align="center">
@@ -173,6 +173,8 @@ Click to cycle poses, drag for directional walking, with visual reactions for ca
   </tr>
 </table>
 
+> **Unofficial Fan-Derivative Disclaimer**: Third-party character previews (such as Makima) and optional external catalog packs are unofficial, non-commercial fan/AI-generated demonstrations unaffiliated with the original rightsholders. All character IP belongs to its respective owners and is excluded from the MIT commercial grant — **removed immediately upon rightsholder request**.
+
 ### Chubby Whale / 大肥鱼
 
 Adapted from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) — supports left-click bounce, drag-and-throw physics, double-click slingshot, double-click sleep, and 100+ transparent daily clips (right-click stays Snapshot's Quick Menu):
@@ -289,4 +291,4 @@ npm run tauri build    # release installers
 
 Copyright (C) 2026 Snapshot contributors.
 
-Source code is licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for third-party notices: behavior and physics logic adapted from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) are MIT-licensed; the "大肥鱼" preview GIFs in `docs/screenshots/dsh-pet/` and catalog pack are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (non-commercial only) and excluded from the GPL commercial grant.
+Source code is licensed under the [MIT License](LICENSE) (`MIT`). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for separate media terms: behavior and physics logic adapted from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) are MIT-licensed; the "大肥鱼" preview GIFs (`docs/screenshots/dsh-pet/`), bundled collision clips (`src-tauri/assets/pet-hit/dsh-*.webm`), and catalog pack are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (non-commercial only; strip before any commercial redistribution); unofficial fan/AI-generated character previews are non-commercial only and removed promptly upon rightsholder request.

@@ -291,7 +291,12 @@ describe("桌面伴侣页面滚动", () => {
     expect(scroll).toHaveProperty("tabIndex", 0);
     expect(scroll.contains(heading)).toBe(false);
     expect(heading.nextElementSibling).toBe(scroll);
-    expect(within(scroll).getByRole("radiogroup", { name: "预览动作" })).toBeTruthy();
+    const radiogroup = within(scroll).getByRole("radiogroup", { name: "预览动作" });
+    expect(radiogroup).toBeTruthy();
+    for (const actionBtn of within(radiogroup).getAllByRole("radio")) {
+      expect(actionBtn.style.getPropertyValue("--i")).toBe("");
+      expect(getComputedStyle(actionBtn).animation).not.toContain("rise-in");
+    }
   });
 
   it("没有动作时只保留预览和桌面设置，不留下空白右栏", async () => {

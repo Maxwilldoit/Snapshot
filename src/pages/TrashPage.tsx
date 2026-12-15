@@ -30,8 +30,8 @@ export function TrashPage() {
   const { t, language } = useI18n();
   const { trash } = pageCache;
   const { items: entries, error } = useSyncExternalStore(trash.subscribe, trash.getSnapshot);
-  const [pending, setPending] = useState<string[] | null>(null);
-  const [busy, setBusy] = useState(false);
+  const busy = useSyncExternalStore(pageCache.subscribeState, pageCache.isTrashBusy);
+  const [pending, setPending] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const swipe = useRef<Swipe | null>(null);
   const { hoverAnchor, handleHoverStart, handleHoverEnd, dismissHover, onPreviewScroll } = useImagePreview("trash-image");
@@ -47,6 +47,21 @@ export function TrashPage() {
   useEffect(() => {
     if (error) notify(errorText(error), "error");
   }, [error, notify]);
+
+  const clearSwipe = useCallback(() => {
+    const state = swipe.current;
+    if (!state) return;
+    swipe.current = null;
+    delete state.row.dataset.dragging;
+    state.row.style.removeProperty("--trash-drag-offset");
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!busy) return;
+    clearSwipe();
+    setOpenId(null);
+    dismissHover();
+  }, [busy, clearSwipe, dismissHover]);
 
   useEffect(() => {
     const viewport = focusTarget.current;
@@ -71,36 +86,25 @@ export function TrashPage() {
     return () => viewport.removeEventListener("wheel", onWheel);
   }, [busy, pending, dismissHover]);
 
-  const clearSwipe = useCallback(() => {
-    const state = swipe.current;
-    if (!state) return;
-    swipe.current = null;
-    delete state.row.dataset.dragging;
-    state.row.style.removeProperty("--trash-drag-offset");
-  }, []);
-
   const perform = useCallback(async (operation: () => Promise<void>, message?: string) => {
+    if (pageCache.isTrashBusy()) return;
     dismissHover();
     setOpenId(null);
-    setBusy(true);
     try {
-      await operation();
-      pageCache.history = null;
-      if (message) notify(message);
+      const ran = await pageCache.runTrash(operation);
+      if (ran && message) notify(message);
     } catch (error) {
       notify(errorText(error), "error");
     } finally {
-      await trash.invalidate();
-      setBusy(false);
       setPending(null);
       focusTarget.current?.focus();
     }
-  }, [dismissHover, notify, pageCache, trash]);
+  }, [dismissHover, notify, pageCache]);
 
-  const confirm = useCallback((ids: string[], trigger: HTMLButtonElement) => {
+  const confirm = useCallback((id: string, trigger: HTMLButtonElement) => {
     dismissHover();
     dialogTrigger.current = trigger;
-    setPending(ids);
+    setPending(id);
   }, [dismissHover]);
 
   function cancel() {
@@ -219,7 +223,7 @@ export function TrashPage() {
             <RotateCcw aria-hidden="true" />
           </button>
           <button type="button" className="tb-btn trash-action is-danger" aria-label={t("永久删除 {name}", { name: record.fileName })} title={t("永久删除")} disabled={busy}
-            onClick={(event) => confirm([entry.id], event.currentTarget)}>
+            onClick={(event) => confirm(entry.id, event.currentTarget)}>
             <Trash2 aria-hidden="true" />
           </button>
         </div>
@@ -231,14 +235,7 @@ export function TrashPage() {
     <div className="mw-page trash-page" onPointerDownCapture={(event) => {
       if (openId && (event.target as Element).closest<HTMLElement>(".trash-row")?.dataset.trashId !== openId) setOpenId(null);
     }}>
-      <Toolbar title={t("回收站")}>
-        {!error && !!entries?.length && (
-          <button type="button" className="tb-btn is-danger" aria-label={t("清空回收站")} title={t("清空回收站")} disabled={busy}
-            onClick={(event) => confirm(entries.map((entry) => entry.id), event.currentTarget)}>
-            <Trash2 aria-hidden="true" />
-          </button>
-        )}
-      </Toolbar>
+      <Toolbar title={t("回收站")} />
       <div className="mw-scroll" role="region" aria-label={t("回收站内容")} tabIndex={-1} ref={focusTarget}
         onScroll={() => { clearSwipe(); setOpenId(null); onPreviewScroll(); syncScroll(); }}>
         {error ? (
@@ -259,12 +256,12 @@ export function TrashPage() {
       {hoverAnchor && !pending && !busy && !error && <HoverPreview anchor={hoverAnchor} />}
       {pending && (
         <ConfirmDialog
-          title={t(pending.length === 1 ? "永久删除这项？" : "永久删除 {count} 项？", { count: pending.length })}
+          title={t("永久删除这项？")}
           body={t("文件会从本机一起删掉，没法恢复。")}
           confirmLabel={t("永久删除")}
           busy={busy}
           onCancel={cancel}
-          onConfirm={() => void perform(() => purgeTrash(pending))}
+          onConfirm={() => void perform(() => purgeTrash([pending]))}
         />
       )}
     </div>

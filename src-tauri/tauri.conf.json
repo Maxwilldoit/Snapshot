@@ -138,5 +138,14 @@
         "bundleMediaFramework": false
       }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDczQzQ3OTk5OUREQTFEQzAKUldUQUhkcWRtWG5FYzdVb0tBang5OSt5QmRXUk02T2h2aXhYU09rRUluK3JOMWlmL0tGc1E4RXUK",
+      "endpoints": [
+        "https://github.com/Maxwilldoit/Snapshot/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true
+    }
   }
 }

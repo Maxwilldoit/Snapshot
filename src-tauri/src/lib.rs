@@ -29,6 +29,7 @@ mod snapshots;
 mod storage;
 mod tracker;
 mod trash;
+mod updater;
 
 // 三端各一套原生实现（os/windows、os/macos、os/linux），对外提供同名的一组函数：
 // 录制、带光标截图、还原最小化、开机自启、取图标、打开文件夹、本机能力。
@@ -66,9 +67,11 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use storage::{json_backup_path, read_json_with_backup, write_cache_atomic, write_json_atomic};
+#[cfg(not(target_os = "macos"))]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::{
-    menu::{CheckMenuItem, Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    tray::TrayIconBuilder,
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent,
 };
 use xcap::Monitor;
@@ -124,6 +127,7 @@ struct AppState {
     unlock_pins_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     tray_open_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     tray_quit_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    tray_updater: updater::TrayUpdater,
     #[cfg(not(target_os = "macos"))]
     launch_catalog: launchpad_cache::CatalogCache,
     #[cfg(not(target_os = "macos"))]
@@ -300,6 +304,7 @@ pub fn run() {
         }))
         .plugin(shortcuts::plugin())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
         .manage(AppState {
             settings_path,
@@ -338,6 +343,7 @@ pub fn run() {
             unlock_pins_item: Mutex::new(None),
             tray_open_item: Mutex::new(None),
             tray_quit_item: Mutex::new(None),
+            tray_updater: updater::TrayUpdater::default(),
             #[cfg(not(target_os = "macos"))]
             launch_catalog: launchpad_cache::CatalogCache::new(
                 data_dir.join("launchpad-catalog.json"),
@@ -399,6 +405,7 @@ pub fn run() {
             launchpad::preload(app.handle().clone());
             pet_catalog::preload(app.handle().clone());
             overlay::preload(app.handle().clone());
+            updater::preload(app.handle().clone());
             #[cfg(target_os = "windows")]
             os::start_pet_visibility(app.handle().clone());
 
@@ -464,17 +471,28 @@ pub fn run() {
             )?;
             *state.tray_open_item.lock() = Some(open_settings.clone());
             *state.tray_quit_item.lock() = Some(quit.clone());
+            let top_sep = PredefinedMenuItem::separator(app)?;
+            let mid_sep = PredefinedMenuItem::separator(app)?;
+            let bottom_sep = PredefinedMenuItem::separator(app)?;
+            let (version_item, update_item) = updater::init_tray_items(app, &state)?;
             // 若 WebView 在 setup 期间抢先调用了 set_app_language，补同步一次确保无中英混排。
             let _ = actions::sync_tray_texts(&state);
             let mut menu_items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
-                vec![&open_settings, &unlock_pins, &pause_shortcuts];
+                vec![&open_settings, &unlock_pins, &top_sep, &pause_shortcuts];
             if let Some(item) = launch_on_boot.as_ref() {
                 menu_items.push(item);
             }
-            menu_items.push(&quit);
+            menu_items.extend([
+                &mid_sep as &dyn tauri::menu::IsMenuItem<tauri::Wry>,
+                &version_item,
+                &update_item,
+                &bottom_sep,
+                &quit,
+            ]);
             let menu = Menu::with_items(app, &menu_items)?;
             let mut tray = TrayIconBuilder::new()
                 .menu(&menu)
+                .show_menu_on_left_click(cfg!(target_os = "macos"))
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open-settings" => actions::show_main_window(app.clone()),
                     "unlock-pins" => {
@@ -489,6 +507,7 @@ pub fn run() {
                     }
                     "pause-shortcuts" => shortcuts::toggle_from_tray(app),
                     "launch-on-boot" => actions::toggle_autostart_from_tray(app),
+                    "check-update" => updater::handle_tray_click(app),
                     "quit" => {
                         if let Some(state) = app.try_state::<AppState>() {
                             recording::stop_for_quit(&state);
@@ -498,10 +517,9 @@ pub fn run() {
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
-                    // Left-click (and Windows double-click) opens the main window where the
-                    // tray backend emits click events. Linux tray-icon 0.24 via
-                    // libayatana-appindicator has no Activate/click callback — menu only.
-                    // Right-click / context menu (打开设置 / 退出) is unchanged.
+                    // macOS 菜单栏托盘与 Tailscale 一致：左键直接展开下拉菜单，点「打开设置」唤起主窗口；
+                    // Windows 托盘左键（或双击）打开主窗口、右键展开菜单。
+                    #[cfg(not(target_os = "macos"))]
                     match event {
                         TrayIconEvent::Click {
                             button: MouseButton::Left,
@@ -516,6 +534,8 @@ pub fn run() {
                         }
                         _ => {}
                     }
+                    #[cfg(target_os = "macos")]
+                    let _ = (tray, event);
                 });
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());

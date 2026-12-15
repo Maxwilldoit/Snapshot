@@ -1,11 +1,10 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { MutableRefObject, PointerEvent } from "react";
 import { Trash2 } from "lucide-react";
-import { copyClipboardHistory, deleteClipboardHistory } from "../lib/backend";
+import { copyClipboardHistory } from "../lib/backend";
 import { clipboardThumbUrl } from "../lib/media";
 import { formatClock, groupByDay } from "../lib/format";
 import { matchesSearchEntry } from "../lib/dateSearch";
-import { ConfirmDialog } from "../components/ConfirmDialog";
 import { HoverPreview } from "../components/HoverPreview";
 import { useImagePreview } from "../hooks/useImagePreview";
 import { useInitialThumbnails } from "../hooks/useInitialThumbnails";
@@ -68,10 +67,8 @@ export function ClipboardPage() {
   const { t } = useI18n();
   const { clipboard, clipboardChanged } = pageCache;
   const { items, error } = useSyncExternalStore(clipboard.subscribe, clipboard.getSnapshot);
+  const busy = useSyncExternalStore(pageCache.subscribeState, pageCache.isClipboardBusy);
   const [query, setQuery] = useState("");
-  const [confirmClear, setConfirmClear] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const swipeRef = useRef<Swipe | null>(null);
   const suppressClickRef = useRef(false);
@@ -97,13 +94,19 @@ export function ClipboardPage() {
   }, []);
 
   useLayoutEffect(dismissHover, [items, dismissHover]);
+  useLayoutEffect(() => {
+    if (!busy) return;
+    clearSwipe();
+    setOpenId(null);
+    dismissHover();
+  }, [busy, clearSwipe, dismissHover]);
   useEffect(() => {
     if (error) notify(errorText(error), "error");
   }, [error, notify]);
 
   useEffect(() => {
     const viewport = scrollRef.current;
-    if (!viewport || busy || confirmClear) return;
+    if (!viewport || busy) return;
     let last: { row: HTMLElement; time: number; delta: number } | null = null;
     function onWheel(event: WheelEvent) {
       if (event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.3) return;
@@ -122,11 +125,16 @@ export function ClipboardPage() {
     }
     viewport.addEventListener("wheel", onWheel, { passive: false });
     return () => viewport.removeEventListener("wheel", onWheel);
-  }, [busy, confirmClear, dismissHover]);
+  }, [busy, dismissHover]);
 
   const records = useMemo(() => {
     const deferred = deferredIdsRef.current;
-    return items && deferred.size ? items.filter((item) => !deferred.has(item.id)) : items;
+    if (!items || !deferred.size) return items;
+    const present = new Set(items.map((item) => item.id));
+    for (const id of deferred) {
+      if (!present.has(id)) deferred.delete(id);
+    }
+    return deferred.size ? items.filter((item) => !deferred.has(item.id)) : items;
   }, [items]);
   const filtered = useMemo(() => {
     const sorted = [...(records ?? [])].sort((a, b) => b.createdAt - a.createdAt);
@@ -191,7 +199,7 @@ export function ClipboardPage() {
   }, [dismissHover]);
 
   const copyById = useCallback(async (id: string) => {
-    if (busyRef.current) return;
+    if (pageCache.isClipboardBusy()) return;
     clearSwipe();
     setOpenId(null);
     dismissHover();
@@ -203,31 +211,22 @@ export function ClipboardPage() {
     } catch (error) {
       notify(errorText(error), "error");
     }
-  }, [clearSwipe, dismissHover, notify, clipboardChanged, t]);
+  }, [clearSwipe, dismissHover, notify, clipboardChanged, pageCache, t]);
 
   const remove = useCallback(async (ids: string[]) => {
-    if (busyRef.current) return;
-    busyRef.current = true;
+    if (pageCache.isClipboardBusy()) return;
     clearSwipe();
     setOpenId(null);
     dismissHover();
-    setBusy(true);
     try {
-      await deleteClipboardHistory(ids);
-      for (const id of ids) deferredIdsRef.current.delete(id);
-      // 删除期间可能收到新的复制事件，只从最新列表里移除已提交的 ID。
-      const { items: current } = clipboard.getSnapshot();
-      const deleted = new Set(ids);
-      if (current) clipboard.replace(current.filter((item) => !deleted.has(item.id)));
-      else clipboard.invalidate();
+      const removed = await pageCache.removeClipboard(ids);
+      if (removed) {
+        for (const id of ids) deferredIdsRef.current.delete(id);
+      }
     } catch (error) {
       notify(errorText(error), "error");
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-      setConfirmClear(false);
     }
-  }, [clearSwipe, clipboard, dismissHover, notify]);
+  }, [clearSwipe, dismissHover, notify, pageCache]);
 
   const deleteById = useCallback((id: string) => {
     void remove([id]);
@@ -236,18 +235,6 @@ export function ClipboardPage() {
   const toolbar = (
     <Toolbar title={t("剪贴板")}>
       <SearchField value={query} onChange={updateQuery} label={t("搜索剪贴板历史")} placeholder={t("搜索内容或日期")} />
-      {!error && (records?.length ?? 0) > 0 && (
-        <button
-          type="button"
-          className="tb-btn"
-          aria-label={t("清空剪贴板历史")}
-          title={t("清空剪贴板历史")}
-          disabled={busy || confirmClear}
-          onClick={() => { if (busyRef.current) return; clearSwipe(); setOpenId(null); dismissHover(); setConfirmClear(true); }}
-        >
-          <Trash2 aria-hidden="true" />
-        </button>
-      )}
     </Toolbar>
   );
 
@@ -279,14 +266,13 @@ export function ClipboardPage() {
         </p>
       );
     }
-    const disabled = busy || confirmClear;
     const row = (item: ClipboardHistoryEntry) => (
       <ClipboardRow
         key={item.id}
         record={item}
         rowHeight={virtualized ? clipboardRowHeight(item) : undefined}
         open={openId === item.id}
-        disabled={disabled}
+        disabled={busy}
         swipeRef={swipeRef}
         suppressClickRef={suppressClickRef}
         suppressResetTimerRef={suppressResetTimerRef}
@@ -360,7 +346,6 @@ export function ClipboardPage() {
     busy,
     clearSwipe,
     clipboard,
-    confirmClear,
     error,
     openId,
     records,
@@ -389,17 +374,7 @@ export function ClipboardPage() {
           {body}
         </div>
       </div>
-      {hoverAnchor && !confirmClear && <HoverPreview anchor={hoverAnchor} />}
-      {confirmClear && (
-        <ConfirmDialog
-          title={t("清空剪贴板历史？")}
-          body={t("所有记录和图片会被删除，无法恢复。")}
-          confirmLabel={t("清空")}
-          busy={busy}
-          onConfirm={() => void remove((items ?? []).map((item) => item.id))}
-          onCancel={() => setConfirmClear(false)}
-        />
-      )}
+      {hoverAnchor && !busy && <HoverPreview anchor={hoverAnchor} />}
     </div>
   );
 }

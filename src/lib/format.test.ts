@@ -21,7 +21,7 @@ describe("format helpers", () => {
   it("handles an empty path and both path separator styles", () => {
     expect(fileNameOf(null)).toBe("");
     expect(fileNameOf("")).toBe("");
-    expect(fileNameOf("C:\Users\demo\capture.mp4")).toBe("capture.mp4");
+    expect(fileNameOf("C:\\Users\\demo\\capture.mp4")).toBe("capture.mp4");
     expect(fileNameOf("/Users/demo/capture.mp4")).toBe("capture.mp4");
   });
 

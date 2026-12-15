@@ -25,7 +25,7 @@
   <a href="https://github.com/Maxwilldoit/Snapshot/releases"><img src="https://img.shields.io/github/downloads/Maxwilldoit/Snapshot/total?label=downloads" alt="Downloads" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-007aff" alt="Windows | macOS | Linux" />
   <img src="https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust-dea584?logo=rust" alt="Tauri 2 + Rust" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-2ea44f" alt="GPL-3.0-or-later" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea44f" alt="MIT" /></a>
 </p>
 
 <p align="center">
@@ -173,6 +173,8 @@
   </tr>
 </table>
 
+> **非官方非商用二创免责声明**：上述角色预览（如玛奇玛）及外部素材库中的同人/AI 二创角色包均为非官方、非商用的开源技术演示，与原权利人无任何关联；相关角色名称与形象权益归原著作权人所有，不纳入 MIT 商业授权范围，**如权利人认为不妥请联系即刻删除**。
+
 ### 大肥鱼
 
 适配自 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)，支持左键单击挤压、拖拽抛掷反弹、双击回拉弹弓、原地双击哄睡及百余段日常透明动画（右键仍为快捷菜单）：
@@ -289,4 +291,4 @@ npm run tauri build    # 构建安装包
 
 Copyright (C) 2026 Snapshot contributors.
 
-程序源码基于 [GNU General Public License v3.0 or later](LICENSE)（`GPL-3.0-or-later`）开源。第三方说明详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)：适配自 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) 的状态机与物理逻辑遵循 MIT；`docs/screenshots/dsh-pet/` 下的「大肥鱼」预览动图及对应素材包遵循 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)（仅限非商用），不纳入 GPL 商业授权范围。
+程序源码基于 [MIT License](LICENSE)（`MIT`）开源。第三方与独立美术资源说明详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)：适配自 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) 的状态机与物理逻辑遵循 MIT；`docs/screenshots/dsh-pet/` 预览图、`src-tauri/assets/pet-hit/dsh-*.webm` 内置受击动画及对应素材包遵循 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)（严禁商用，商业分发前须移除上述美术文件）；非官方二创角色演示仅限个人非商用学习交流，权利人联系即删。

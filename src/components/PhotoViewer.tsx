@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { RotateCcw, Volume2, VolumeX } from "lucide-react";
 import { recordingUrl, snapshotUrl } from "../lib/media";
+import { usePlayableMediaUrl } from "../lib/mediaBlob";
 import { annotateSnapshot, copySnapshot } from "../lib/backend";
 import { errorText } from "../app/context";
 import { NoticeLine, useNotices } from "../app/notices";
-import { formatBytes, formatClock, formatDuration, formatCalendarDate } from "../lib/format";
+import { formatDuration } from "../lib/format";
 import { motionReduced } from "../lib/motion";
 import { useI18n } from "../lib/i18n";
 import type { MediaItem } from "../lib/mediaTimeline";
@@ -44,6 +46,9 @@ const RAW_OVERSCROLL_CAP = 420;
 const QUICKLOOK_OPEN_MS = 160;
 const QUICKLOOK_CLOSE_MS = 140;
 const QUICKLOOK_SCALE_FROM = 0.95;
+/** 44px 环形进度圆扣外圈周长（r = 19.5） */
+const HALO_RADIUS = 19.5;
+const HALO_CIRCUMFERENCE = 2 * Math.PI * HALO_RADIUS;
 
 const SCALE_SOFT_MIN = 0.55;
 const SCALE_SOFT_MAX = 1.35;
@@ -107,6 +112,97 @@ function fitBoxFor(item: MediaItem, view: { w: number; h: number }): { width: nu
   return { width: Math.max(1, Math.round(item.width * scale)), height: Math.max(1, Math.round(item.height * scale)) };
 }
 
+function RecordingMedia({
+  item,
+  box,
+  active,
+  muted,
+  closingRef,
+  mediaRef,
+  onAutoMute,
+  onLoadedMetadata,
+  onPlayStateChange,
+  onTimeSync,
+  onEnded,
+}: {
+  item: MediaItem;
+  box: { width: number; height: number };
+  active: boolean;
+  muted: boolean;
+  closingRef: { current: boolean };
+  mediaRef: (node: HTMLVideoElement | null) => void;
+  onAutoMute: () => void;
+  onLoadedMetadata: (video: HTMLVideoElement) => void;
+  onPlayStateChange: (video: HTMLVideoElement, playing: boolean) => void;
+  onTimeSync: (video: HTMLVideoElement) => void;
+  onEnded: (video: HTMLVideoElement) => void;
+}) {
+  const src = usePlayableMediaUrl(recordingUrl(item.id), true);
+  const localRef = useRef<HTMLVideoElement | null>(null);
+  const setRef = useCallback((node: HTMLVideoElement | null) => {
+    localRef.current = node;
+    mediaRef(node);
+  }, [mediaRef]);
+
+  useEffect(() => {
+    const video = localRef.current;
+    if (!video || !active || !src || closingRef.current) return;
+    if (video.ended) {
+      try { video.currentTime = 0; } catch { /* unsupported */ }
+    }
+    let cancelled = false;
+    try {
+      const attempt = video.play();
+      if (attempt && typeof attempt.catch === "function") {
+        attempt.catch(() => {
+          if (cancelled || closingRef.current || video.muted) return;
+          video.muted = true;
+          onAutoMute();
+          try {
+            const retry = video.play();
+            if (retry && typeof retry.catch === "function") retry.catch(() => {});
+          } catch { /* unsupported */ }
+        });
+      }
+    } catch { /* unsupported in non-media test environments */ }
+    return () => {
+      cancelled = true;
+    };
+  }, [active, src, closingRef, onAutoMute]);
+
+  return (
+    <video
+      ref={setRef}
+      className="lightbox-image photo-media"
+      src={src ?? undefined}
+      style={{ width: box.width, height: box.height }}
+      muted={muted}
+      playsInline
+      preload={active ? "auto" : "metadata"}
+      aria-label={item.appName}
+      onLoadedMetadata={(event) => onLoadedMetadata(event.currentTarget)}
+      onDurationChange={(event) => {
+        if (active) onTimeSync(event.currentTarget);
+      }}
+      onTimeUpdate={(event) => {
+        if (active) onTimeSync(event.currentTarget);
+      }}
+      onSeeked={(event) => {
+        if (active) onTimeSync(event.currentTarget);
+      }}
+      onPlay={(event) => {
+        if (active) onPlayStateChange(event.currentTarget, true);
+      }}
+      onPause={(event) => {
+        if (active) onPlayStateChange(event.currentTarget, false);
+      }}
+      onEnded={(event) => {
+        if (active) onEnded(event.currentTarget);
+      }}
+    />
+  );
+}
+
 /**
  * Quick Look 式图片与录屏查看器：
  * - 打开与关闭采用原位 160ms/140ms 轻快微缩放（95% ↔ 100%）+ 淡入淡出，不做跨屏飞入飞出；
@@ -126,10 +222,22 @@ export function PhotoViewer({
   const [boxes, setBoxes] = useState<Record<string, { width: number; height: number }>>({});
   const [videoDims, setVideoDims] = useState<Record<string, { width: number; height: number }>>({});
   const [isClosing, setIsClosing] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [ended, setEnded] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [displayMs, setDisplayMs] = useState(0);
+  const [durationMs, setDurationMs] = useState(0);
+  const [scrubbing, setScrubbing] = useState(false);
   const { notify, noticeStore, dismissNotice } = useNotices();
-  const { t, language } = useI18n();
+  const { t } = useI18n();
   const stageRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
+  const hudRef = useRef<HTMLDivElement>(null);
+  const haloArcRef = useRef<SVGCircleElement>(null);
+  const scrubRef = useRef<HTMLDivElement>(null);
+  const rangeRef = useRef<HTMLInputElement>(null);
+  const progressRafRef = useRef(0);
+  const scrubbingRef = useRef(false);
   const paneRefs = useRef(new Map<string, HTMLDivElement>());
   const mediaRefs = useRef(new Map<string, HTMLElement>());
   const rootRef = useRef<HTMLDivElement>(null);
@@ -137,7 +245,16 @@ export function PhotoViewer({
   const closingRef = useRef(false);
   const openedRef = useRef(false);
   const indexRef = useRef(0);
-  const dragRef = useRef<{ id: number; x: number; y: number; tx: number; ty: number; pageX: number; moved: boolean } | null>(null);
+  const dragRef = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    tx: number;
+    ty: number;
+    pageX: number;
+    moved: boolean;
+    onVideo: boolean;
+  } | null>(null);
 
   const displayRecords = useMemo(
     () =>
@@ -163,10 +280,78 @@ export function PhotoViewer({
   useEffect(() => {
     for (const [id, node] of mediaRefs.current) {
       if (id !== currentId && node instanceof HTMLVideoElement && !node.paused) {
-        node.pause();
+        try { node.pause(); } catch { /* unsupported in non-media test environments */ }
       }
     }
   }, [currentId]);
+
+  const stopProgressLoop = useCallback(() => {
+    if (progressRafRef.current) {
+      cancelAnimationFrame(progressRafRef.current);
+      progressRafRef.current = 0;
+    }
+  }, []);
+
+  const recordDurationMsRef = useRef(0);
+  recordDurationMsRef.current = isRecording && record ? (record.durationMs ?? 0) : 0;
+
+  const applyProgressRatio = useCallback((ratio: number) => {
+    const clamped = clamp(ratio, 0, 1);
+    scrubRef.current?.style.setProperty("--video-progress", clamped.toFixed(4));
+    haloArcRef.current?.setAttribute("stroke-dashoffset", ((1 - clamped) * HALO_CIRCUMFERENCE).toFixed(2));
+  }, []);
+
+  const syncVideoProgress = useCallback((video: HTMLVideoElement, fallbackDurationMs = recordDurationMsRef.current) => {
+    const rawDuration = Number.isFinite(video.duration) && video.duration > 0
+      ? video.duration
+      : fallbackDurationMs / 1000;
+    const rawTime = Number.isFinite(video.currentTime) && video.currentTime >= 0 ? video.currentTime : 0;
+    const clampedTime = rawDuration > 0 ? Math.min(rawTime, rawDuration) : rawTime;
+    const ratio = rawDuration > 0 ? clamp(clampedTime / rawDuration, 0, 1) : 0;
+    applyProgressRatio(ratio);
+    if (rangeRef.current && !scrubbingRef.current) {
+      rangeRef.current.max = String(rawDuration > 0 ? rawDuration : 1);
+      rangeRef.current.value = String(clampedTime);
+    }
+    const nextDisplayMs = Math.floor(clampedTime) * 1000;
+    setDisplayMs((prev) => (prev === nextDisplayMs ? prev : nextDisplayMs));
+    if (rawDuration > 0) {
+      const nextDurationMs = Math.round(rawDuration * 1000);
+      setDurationMs((prev) => (prev === nextDurationMs ? prev : nextDurationMs));
+    }
+  }, [applyProgressRatio]);
+
+  const startProgressLoop = useCallback((video: HTMLVideoElement) => {
+    stopProgressLoop();
+    const tick = () => {
+      progressRafRef.current = 0;
+      if (!video.isConnected || video.paused || video.ended || closingRef.current) return;
+      syncVideoProgress(video);
+      progressRafRef.current = requestAnimationFrame(tick);
+    };
+    progressRafRef.current = requestAnimationFrame(tick);
+  }, [stopProgressLoop, syncVideoProgress]);
+
+  useEffect(() => () => {
+    stopProgressLoop();
+  }, [stopProgressLoop]);
+
+  const handleAutoMute = useCallback(() => setMuted(true), []);
+
+  // 切换到录屏或离开录屏时重置环形圆扣进度与抽屉状态
+  useEffect(() => {
+    stopProgressLoop();
+    setPlaying(false);
+    setEnded(false);
+    setDisplayMs(0);
+    const initialDuration = isRecording && record ? (record.durationMs ?? 0) : 0;
+    setDurationMs(initialDuration);
+    applyProgressRatio(0);
+    if (rangeRef.current) {
+      rangeRef.current.max = String(initialDuration > 0 ? initialDuration / 1000 : 1);
+      rangeRef.current.value = "0";
+    }
+  }, [currentId, isRecording, record?.id, record?.durationMs, stopProgressLoop, applyProgressRatio]);
 
   useEffect(() => {
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -247,6 +432,35 @@ export function PhotoViewer({
   onCloseRef.current = onClose;
   const commitPageRef = useRef<(next: number) => void>(() => {});
   const settleRef = useRef<(now: number, immediate: boolean) => void>(() => {});
+  const togglePlaybackRef = useRef<() => void>(() => {});
+
+  const togglePlayback = useCallback(() => {
+    const node = mediaRefs.current.get(currentIdRef.current);
+    if (!(node instanceof HTMLVideoElement) || closingRef.current) return;
+    if (node.paused || node.ended) {
+      if (node.ended || (Number.isFinite(node.duration) && node.duration > 0 && node.currentTime >= node.duration - 0.02)) {
+        try { node.currentTime = 0; } catch { /* unsupported */ }
+        syncVideoProgress(node);
+      }
+      setEnded(false);
+      try {
+        const attempt = node.play();
+        if (attempt && typeof attempt.catch === "function") attempt.catch(() => {});
+      } catch { /* unsupported in non-media test environments */ }
+    } else {
+      try { node.pause(); } catch { /* unsupported in non-media test environments */ }
+    }
+  }, [syncVideoProgress]);
+  togglePlaybackRef.current = togglePlayback;
+
+  const toggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      const node = mediaRefs.current.get(currentIdRef.current);
+      if (node instanceof HTMLVideoElement) node.muted = next;
+      return next;
+    });
+  }, []);
 
   const stopAnimation = useCallback(() => {
     const engine = engineRef.current;
@@ -627,6 +841,7 @@ export function PhotoViewer({
 
     const onWheel = (event: WheelEvent) => {
       if (closingRef.current || dragRef.current) return;
+      if ((event.target as HTMLElement | null)?.closest(".video-hud")) return;
       event.preventDefault();
       event.stopPropagation();
       const now = performance.now();
@@ -731,7 +946,9 @@ export function PhotoViewer({
 
     const onPointerDown = (event: PointerEvent) => {
       if (closingRef.current || event.button !== 0 || dragRef.current !== null) return;
-      if ((event.target as HTMLElement).closest("video")) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest(".video-hud")) return;
+      const onVideo = Boolean(target?.closest("video"));
       if (!interrupt()) return;
       try { stage.setPointerCapture(event.pointerId); } catch { /* unsupported */ }
       dragRef.current = {
@@ -742,6 +959,7 @@ export function PhotoViewer({
         ty: engine.cur.ty,
         pageX: engine.pageX,
         moved: false,
+        onVideo,
       };
       engine.tracker.clear();
       engine.phase = { kind: "gesture", last: performance.now() };
@@ -793,6 +1011,7 @@ export function PhotoViewer({
       } catch { /* unsupported */ }
       if (!drag.moved) {
         engine.phase = { kind: "idle" };
+        if (drag.onVideo) togglePlaybackRef.current();
         return;
       }
       settleGesture(performance.now(), true);
@@ -852,7 +1071,7 @@ export function PhotoViewer({
     settleRef.current = settleGesture;
 
     const onDoubleClick = (event: MouseEvent) => {
-      if (closingRef.current || (event.target as HTMLElement).closest("video")) return;
+      if (closingRef.current || (event.target as HTMLElement | null)?.closest(".video-hud, video")) return;
       event.preventDefault();
       const { x, y } = pointIn(event.clientX, event.clientY);
       zoomAtPoint(x, y);
@@ -884,7 +1103,7 @@ export function PhotoViewer({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Tab" && rootRef.current) {
         const focusable = [...rootRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), video[controls], [tabindex="0"]',
+          'button:not([disabled]), input[type="range"]:not([disabled]), [tabindex="0"]',
         )];
         if (focusable.length > 0) {
           const first = focusable[0];
@@ -908,22 +1127,31 @@ export function PhotoViewer({
         event.stopPropagation();
         return;
       }
-      const inVideo = (event.target as HTMLElement | null)?.tagName === "VIDEO";
+      const targetEl = event.target as HTMLElement | null;
+      const inRange = targetEl?.tagName === "INPUT";
+      const inButton = targetEl?.tagName === "BUTTON";
       if (event.key === "Escape") {
         event.preventDefault();
         close();
-      } else if (event.key === "ArrowLeft" && !inVideo) {
+      } else if (event.key === "ArrowLeft" && !inRange) {
         event.preventDefault();
         step(-1);
-      } else if (event.key === "ArrowRight" && !inVideo) {
+      } else if (event.key === "ArrowRight" && !inRange) {
         event.preventDefault();
         step(1);
       } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") {
         if (isRecording) return;
         event.preventDefault();
         void runImageAction(copySnapshot);
+      } else if (event.key === " " && isRecording) {
+        if (inButton) return;
+        event.preventDefault();
+        togglePlayback();
+      } else if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === "m" && isRecording) {
+        event.preventDefault();
+        toggleMute();
       } else if (event.key === "Enter" || event.key === " ") {
-        if ((event.target as HTMLElement | null)?.tagName === "BUTTON" || inVideo) return;
+        if (inButton || inRange) return;
         event.preventDefault();
         const engine = engineRef.current;
         zoomAtPoint(engine.view.w / 2, engine.view.h / 2);
@@ -934,13 +1162,15 @@ export function PhotoViewer({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [close, runImageAction, step, isRecording, zoomAtPoint]);
+  }, [close, runImageAction, step, isRecording, zoomAtPoint, togglePlayback, toggleMute]);
 
   useEffect(() => () => stopAnimation(), [stopAnimation]);
 
   if (!record) return null;
 
   const width = (stageWidth || engineRef.current.view.w) + PAGE_GAP;
+  const playLabel = playing ? t("暂停") : ended ? t("重播") : t("播放");
+  const muteLabel = muted ? t("开启声音") : t("关闭声音");
   // 优先挂载在主窗口不透明且带圆角裁切的 .mw .main 隔离合成层内，避免在 macOS 透明毛玻璃窗口的 body 顶层拆装 video/3D 图层引起整窗闪烁
   const portalTarget = (typeof document !== "undefined" && document.querySelector<HTMLElement>(".mw .main")) || document.body;
 
@@ -983,19 +1213,37 @@ export function PhotoViewer({
                   aria-hidden={slot !== 0 || undefined}
                 >
                   {itemBox && (item.kind === "recording" ? (
-                    <video
-                      ref={(node) => { if (node) mediaRefs.current.set(item.id, node); else mediaRefs.current.delete(item.id); }}
-                      className="lightbox-image photo-media"
-                      src={recordingUrl(item.id)}
-                      style={{ width: itemBox.width, height: itemBox.height }}
-                      controls={slot === 0}
-                      playsInline
-                      aria-label={item.appName}
-                      onLoadedMetadata={(event) => {
-                        const video = event.currentTarget;
+                    <RecordingMedia
+                      item={item}
+                      box={itemBox}
+                      active={slot === 0}
+                      muted={muted}
+                      closingRef={closingRef}
+                      mediaRef={(node) => { if (node) mediaRefs.current.set(item.id, node); else mediaRefs.current.delete(item.id); }}
+                      onAutoMute={handleAutoMute}
+                      onLoadedMetadata={(video) => {
                         if (video.videoWidth > 0 && video.videoHeight > 0) {
                           setVideoDims((current) => current[item.id] ? current : { ...current, [item.id]: { width: video.videoWidth, height: video.videoHeight } });
                         }
+                        if (slot === 0) syncVideoProgress(video, item.durationMs ?? 0);
+                      }}
+                      onPlayStateChange={(video, isNowPlaying) => {
+                        setPlaying(isNowPlaying);
+                        if (isNowPlaying) {
+                          setEnded(false);
+                          startProgressLoop(video);
+                        } else {
+                          stopProgressLoop();
+                          syncVideoProgress(video, item.durationMs ?? 0);
+                        }
+                      }}
+                      onTimeSync={(video) => syncVideoProgress(video, item.durationMs ?? 0)}
+                      onEnded={(video) => {
+                        stopProgressLoop();
+                        setPlaying(false);
+                        setEnded(true);
+                        syncVideoProgress(video, item.durationMs ?? 0);
+                        applyProgressRatio(1);
                       }}
                     />
                   ) : (
@@ -1012,23 +1260,107 @@ export function PhotoViewer({
               );
             })}
           </div>
+          {isRecording && (
+            <div
+              ref={hudRef}
+              className={`video-hud ${scrubbing ? "is-scrubbing" : ""}`}
+            >
+              <button
+                type="button"
+                className={`video-halo-disc ${!playing && !ended ? "is-play" : ""}`}
+                aria-label={playLabel}
+                title={playLabel}
+                onClick={togglePlayback}
+              >
+                <svg className="video-halo-ring" viewBox="0 0 44 44" aria-hidden="true">
+                  <circle className="video-halo-ring-track" cx="22" cy="22" r={HALO_RADIUS} />
+                  <circle
+                    ref={haloArcRef}
+                    className="video-halo-ring-arc"
+                    cx="22"
+                    cy="22"
+                    r={HALO_RADIUS}
+                    strokeDasharray={HALO_CIRCUMFERENCE.toFixed(2)}
+                    strokeDashoffset={HALO_CIRCUMFERENCE.toFixed(2)}
+                  />
+                </svg>
+                {playing ? (
+                  <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true">
+                    <rect x="2.9" y="2.2" width="2.9" height="9.6" rx="1.1" fill="currentColor" />
+                    <rect x="8.2" y="2.2" width="2.9" height="9.6" rx="1.1" fill="currentColor" />
+                  </svg>
+                ) : ended ? (
+                  <RotateCcw size={13} strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true">
+                    <path d="M3.7 2.35c0-.7.78-1.12 1.38-.75l7.15 4.65c.55.36.55 1.14 0 1.5L5.08 12.4c-.6.37-1.38-.05-1.38-.75v-9.3Z" fill="currentColor" />
+                  </svg>
+                )}
+              </button>
+              <div className="video-halo-whisper">
+                <span className="video-halo-time mono">{formatDuration(displayMs)}</span>
+                <div ref={scrubRef} className="video-halo-scrub">
+                  <div className="video-halo-bar" aria-hidden="true">
+                    <div className="video-halo-fill" />
+                  </div>
+                  <input
+                    ref={rangeRef}
+                    type="range"
+                    className="video-hud-range"
+                    aria-label={t("播放进度")}
+                    min={0}
+                    max={durationMs > 0 ? durationMs / 1000 : 1}
+                    step={0.01}
+                    defaultValue={0}
+                    onPointerDown={() => {
+                      scrubbingRef.current = true;
+                      setScrubbing(true);
+                    }}
+                    onPointerUp={() => {
+                      scrubbingRef.current = false;
+                      setScrubbing(false);
+                    }}
+                    onPointerCancel={() => {
+                      scrubbingRef.current = false;
+                      setScrubbing(false);
+                    }}
+                    onChange={(event) => {
+                      const node = mediaRefs.current.get(currentIdRef.current);
+                      if (!(node instanceof HTMLVideoElement)) return;
+                      const nextSec = Number(event.currentTarget.value);
+                      if (!Number.isFinite(nextSec)) return;
+                      try { node.currentTime = nextSec; } catch { /* unsupported */ }
+                      const totalSec = Number.isFinite(node.duration) && node.duration > 0
+                        ? node.duration
+                        : (record.durationMs ?? 0) / 1000;
+                      const ratio = totalSec > 0 ? clamp(nextSec / totalSec, 0, 1) : 0;
+                      applyProgressRatio(ratio);
+                      setDisplayMs(Math.floor(nextSec) * 1000);
+                      if (ended && (totalSec <= 0 || nextSec < totalSec - 0.02)) setEnded(false);
+                    }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="video-halo-mute"
+                  aria-label={muteLabel}
+                  title={muteLabel}
+                  onClick={toggleMute}
+                >
+                  {muted ? (
+                    <VolumeX size={13} strokeWidth={1.9} aria-hidden="true" />
+                  ) : (
+                    <Volume2 size={13} strokeWidth={1.9} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
         <button type="button" className="lightbox-arrow" aria-label={t("下一张")} disabled={index >= records.length - 1} onClick={() => step(1)}>
           <svg width="12" height="22" viewBox="0 0 12 22" aria-hidden="true"><path d="M1 1l10 10L1 21" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
         </button>
       </div>
-
-      {isRecording && (
-        <div className="lightbox-foot">
-          <span className="mono lightbox-meta">
-            {record.durationMs != null && `${formatDuration(record.durationMs)} · `}
-            {formatBytes(record.sizeBytes)} · MP4 ·{" "}
-            <time dateTime={new Date(record.createdAt).toISOString()}>
-              {formatCalendarDate(record.createdAt, Date.now(), language)} {formatClock(record.createdAt)}
-            </time>
-          </span>
-        </div>
-      )}
     </div>,
     portalTarget,
   );
