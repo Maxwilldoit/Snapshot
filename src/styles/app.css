@@ -229,7 +229,7 @@
   animation: none; transition: none;
   background: color-mix(in srgb, var(--overlay) calc(var(--viewer-backdrop, 1) * 100%), transparent);
 }
-.photo-viewer .lightbox-head, .photo-viewer .lightbox-foot, .photo-viewer .lightbox-arrow { animation: none; transition: none; opacity: var(--viewer-backdrop, 1); }
+.photo-viewer .lightbox-head, .photo-viewer .lightbox-arrow { animation: none; transition: none; opacity: var(--viewer-backdrop, 1); }
 .photo-stage {
   position: relative; display: block; overflow: hidden; padding: 0;
   overscroll-behavior: none; touch-action: none; user-select: none; -webkit-user-select: none;
@@ -243,8 +243,8 @@
 }
 /* 关的时候：图缩回缩略图，底色和四周的字同时退掉（photo-viewer 由 --viewer-backdrop 逐帧驱动，不走 CSS 过渡） */
 .lightbox.is-closing:not(.photo-viewer) { background-color: transparent; }
-.lightbox.is-closing:not(.photo-viewer) :is(.lightbox-head, .lightbox-foot, .lightbox-arrow) { opacity: 0; transition: opacity var(--t-exit) var(--ease-exit); }
-.lightbox-head, .lightbox-foot, .lightbox-arrow { animation: fade-in var(--t-open) var(--ease-out) 80ms both; }
+.lightbox.is-closing:not(.photo-viewer) :is(.lightbox-head, .lightbox-arrow) { opacity: 0; transition: opacity var(--t-exit) var(--ease-exit); }
+.lightbox-head, .lightbox-arrow { animation: fade-in var(--t-open) var(--ease-out) 80ms both; }
 .lightbox-head { display: flex; align-items: center; gap: 20px; height: 40px; padding: 0 20px; flex: 0 0 auto; }
 .lightbox-back { display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--overlay-ink); }
 .lightbox-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: center; }
@@ -255,8 +255,6 @@
 .lightbox-arrow:hover:not(:disabled) { background: color-mix(in srgb, var(--overlay-ink) 5%, transparent); }
 .lightbox-stage { display: grid; place-items: center; flex: 1 1 auto; min-width: 0; padding: 12px 0; }
 .lightbox-image { display: block; object-fit: contain; outline: 1px solid color-mix(in srgb, var(--overlay-ink) 12%, transparent); background: #000; }
-.lightbox-foot { display: flex; align-items: center; gap: 22px; height: 48px; padding: 0 20px; flex: 0 0 auto; font-size: var(--text-small); }
-.lightbox-meta { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--overlay-ink-2); font-size: 12px; }
 
 /* ---------- 桌面伴侣 ---------- */
 

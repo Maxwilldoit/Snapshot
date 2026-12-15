@@ -115,6 +115,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
   const confirming = deleteIds !== null;
   const [deleting, setDeleting] = useState(false);
+  const deletingRef = useRef(false);
   const [leaving, setLeaving] = useState<Set<string>>(new Set());
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const [scrollBand, setScrollBand] = useState(0);
@@ -590,11 +591,14 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
   }
 
   async function remove(ids: string[]) {
-    if (!ids.length) return false;
+    if (!ids.length || deletingRef.current) return false;
+    deletingRef.current = true;
     setDeleting(true);
     try {
-      setLeaving(new Set(ids));
-      await wait(DURATION.fade);
+      if (activeRef.current) {
+        setLeaving(new Set(ids));
+        await wait(DURATION.fade);
+      }
       const all = items ?? [];
       const idSet = new Set(ids);
       const snapIds: string[] = [];
@@ -604,7 +608,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
         if (item.kind === "snapshot") snapIds.push(item.id);
         else if (item.managed !== false) recIds.push(item.id);
       }
-      flip.capture();
+      if (activeRef.current) flip.capture();
       const deleteGroup = async (kind: MediaItem["kind"], group: string[]) => {
         if (!group.length) return;
         const removeGroup = kind === "snapshot" ? deleteSnapshots : deleteRecordings;
@@ -617,6 +621,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
       setSelected((current) => new Set([...current].filter((id) => !idSet.has(id))));
       const removedCount = snapIds.length + recIds.length;
       if (removedCount > 0) {
+        void pageCache.trash.invalidate();
         notify(t(removedCount === 1 ? "已将 1 项移入回收站" : "已将 {count} 项移入回收站", { count: removedCount }));
       }
       return true;
@@ -625,6 +630,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
       notify(errorText(error), "error");
       return false;
     } finally {
+      deletingRef.current = false;
       setDeleting(false);
       setDeleteIds(null);
     }
@@ -710,6 +716,15 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
 
   const total = items?.length ?? 0;
   const selectableTotal = useMemo(() => (items ?? []).filter((item) => item.managed !== false).length, [items]);
+  const clearHistory = useEffectEvent(async () => {
+    const ids = (items ?? []).filter((item) => item.managed !== false).map((item) => item.id);
+    if (!ids.length) return;
+    if (await remove(ids)) exitSelecting();
+  });
+  useEffect(() => {
+    pageCache.setClearSource("history", selectableTotal, deleting, clearHistory);
+  }, [pageCache, selectableTotal, deleting]);
+  useEffect(() => () => pageCache.resetClearSource("history"), [pageCache]);
   const previewRecords = filtered.length ? filtered : (items ?? []);
   const allDeleting = selectableTotal > 0 && deleteIds?.length === selectableTotal;
   const allVisibleSelected = visibleIds.length > 0 && selected.size >= visibleIds.length && visibleIds.every((id) => selected.has(id));

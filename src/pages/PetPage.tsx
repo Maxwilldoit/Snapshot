@@ -6,7 +6,6 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { deletePetAsset, hidePet, showPetCatalog } from "../lib/backend";
 import { petUrl } from "../lib/media";
 import { commonPrefix, entryLabel } from "../lib/petNames";
-import { stagger } from "../lib/motion";
 import { errorText, useApp } from "../app/context";
 import { Toolbar } from "../app/Shell";
 import { usePetImport } from "../app/usePetImport";
@@ -179,14 +178,13 @@ export function PetPage() {
               <h2 id="pet-actions-title" className="group-title">{t("动作")}</h2>
               <div className="pet-actions-scroll" role="region" aria-label={t("动作列表")} tabIndex={0}>
                 <div className="group pet-actions-grid" role="radiogroup" aria-label={t("预览动作")}>
-                  {asset.animations.map((entry, index) => (
+                  {asset.animations.map((entry) => (
                     <button
                       key={entry}
                       type="button"
                       role="radio"
                       aria-checked={activeEntry === entry}
                       className={`pet-action ${activeEntry === entry ? "is-on" : ""}`}
-                      style={stagger(index)}
                       onClick={() => setActiveEntry(entry)}
                     >
                       <span>{entryLabel(entry, prefix, t)}</span>

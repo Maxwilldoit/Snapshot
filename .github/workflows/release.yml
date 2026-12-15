@@ -106,12 +106,18 @@ jobs:
             case "$ARCHS" in *arm64*) ;; *) echo "error: $bin 缺 arm64 切片" >&2; exit 1 ;; esac
             case "$ARCHS" in *x86_64*) ;; *) echo "error: $bin 缺 x86_64 切片" >&2; exit 1 ;; esac
           done
+          codesign --force --deep --sign - "$APP"
           mkdir -p dist/release
           ditto -c -k --keepParent "$APP" "dist/release/snapshot-${VERSION}-macos-universal.zip"
+          COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata \
+            -czf "dist/release/snapshot-${VERSION}-macos-universal.app.tar.gz" \
+            -C "$(dirname "$APP")" "$(basename "$APP")"
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: dist/release/snapshot-*-macos-universal.zip
+          path: |
+            dist/release/snapshot-*-macos-universal.zip
+            dist/release/snapshot-*-macos-universal.app.tar.gz
           if-no-files-found: error
 
   windows:
@@ -194,14 +200,27 @@ jobs:
       PLATFORMS: ${{ needs.version.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
       - uses: actions/download-artifact@v8
         with:
           path: dist/release
           merge-multiple: true
-      - name: Verify set and checksums
-        working-directory: dist/release
+      - name: Render notes
+        run: |
+          template=.github/release-notes.md
+          if [ "$PLATFORMS" = "windows" ]; then template=.github/release-notes-windows.md; fi
+          sed "s/{{VERSION}}/${VERSION}/g" "$template" > /tmp/release-notes.md
+      - name: Verify set, sign updater manifest, and compute checksums
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           set -euo pipefail
+          cd dist/release
           expected=(
             "snapshot-${VERSION}-windows-x64.exe"
             "snapshot-${VERSION}-windows-arm64.exe"
@@ -209,6 +228,7 @@ jobs:
           if [ "$PLATFORMS" = "all" ]; then
             expected+=(
               "snapshot-${VERSION}-macos-universal.zip"
+              "snapshot-${VERSION}-macos-universal.app.tar.gz"
               "snapshot-${VERSION}-linux-x86_64.deb"
               "snapshot-${VERSION}-linux-x86_64.AppImage"
               "snapshot-${VERSION}-linux-aarch64.deb"
@@ -218,15 +238,77 @@ jobs:
           for f in "${expected[@]}"; do
             test -f "$f" || { echo "missing $f" >&2; ls -la; exit 1; }
           done
+
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "error: TAURI_SIGNING_PRIVATE_KEY secret is missing" >&2
+            exit 1
+          fi
+
+          sign_asset() {
+            (cd ../.. && npx tauri signer sign -p "" --app-version "$VERSION" "dist/release/$1" >/dev/null)
+            tr -d '\r\n' < "$1.sig"
+            rm -f "$1.sig"
+          }
+
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          WIN_X64_SIG="$(sign_asset "snapshot-${VERSION}-windows-x64.exe")"
+          WIN_ARM64_SIG="$(sign_asset "snapshot-${VERSION}-windows-arm64.exe")"
+
+          PLATFORMS_JSON="$(jq -n \
+            --arg base "$BASE_URL" \
+            --arg ver "$VERSION" \
+            --arg wx64 "$WIN_X64_SIG" \
+            --arg warm "$WIN_ARM64_SIG" \
+            '{
+              "windows-x86_64": { url: "\($base)/snapshot-\($ver)-windows-x64.exe", signature: $wx64 },
+              "windows-x86_64-nsis": { url: "\($base)/snapshot-\($ver)-windows-x64.exe", signature: $wx64 },
+              "windows-aarch64": { url: "\($base)/snapshot-\($ver)-windows-arm64.exe", signature: $warm },
+              "windows-aarch64-nsis": { url: "\($base)/snapshot-\($ver)-windows-arm64.exe", signature: $warm }
+            }')"
+
+          if [ "$PLATFORMS" = "all" ]; then
+            MAC_SIG="$(sign_asset "snapshot-${VERSION}-macos-universal.app.tar.gz")"
+            LIN_X64_APP_SIG="$(sign_asset "snapshot-${VERSION}-linux-x86_64.AppImage")"
+            LIN_X64_DEB_SIG="$(sign_asset "snapshot-${VERSION}-linux-x86_64.deb")"
+            LIN_ARM_APP_SIG="$(sign_asset "snapshot-${VERSION}-linux-aarch64.AppImage")"
+            LIN_ARM_DEB_SIG="$(sign_asset "snapshot-${VERSION}-linux-aarch64.deb")"
+
+            PLATFORMS_JSON="$(jq -n \
+              --argjson existing "$PLATFORMS_JSON" \
+              --arg base "$BASE_URL" \
+              --arg ver "$VERSION" \
+              --arg mac "$MAC_SIG" \
+              --arg lxapp "$LIN_X64_APP_SIG" \
+              --arg lxdeb "$LIN_X64_DEB_SIG" \
+              --arg laapp "$LIN_ARM_APP_SIG" \
+              --arg ladeb "$LIN_ARM_DEB_SIG" \
+              '$existing + {
+                "darwin-aarch64": { url: "\($base)/snapshot-\($ver)-macos-universal.app.tar.gz", signature: $mac },
+                "darwin-aarch64-app": { url: "\($base)/snapshot-\($ver)-macos-universal.app.tar.gz", signature: $mac },
+                "darwin-x86_64": { url: "\($base)/snapshot-\($ver)-macos-universal.app.tar.gz", signature: $mac },
+                "darwin-x86_64-app": { url: "\($base)/snapshot-\($ver)-macos-universal.app.tar.gz", signature: $mac },
+                "linux-x86_64": { url: "\($base)/snapshot-\($ver)-linux-x86_64.AppImage", signature: $lxapp },
+                "linux-x86_64-appimage": { url: "\($base)/snapshot-\($ver)-linux-x86_64.AppImage", signature: $lxapp },
+                "linux-x86_64-deb": { url: "\($base)/snapshot-\($ver)-linux-x86_64.deb", signature: $lxdeb },
+                "linux-aarch64": { url: "\($base)/snapshot-\($ver)-linux-aarch64.AppImage", signature: $laapp },
+                "linux-aarch64-appimage": { url: "\($base)/snapshot-\($ver)-linux-aarch64.AppImage", signature: $laapp },
+                "linux-aarch64-deb": { url: "\($base)/snapshot-\($ver)-linux-aarch64.deb", signature: $ladeb }
+              }')"
+          fi
+
+          jq -n \
+            --arg version "$VERSION" \
+            --rawfile notes /tmp/release-notes.md \
+            --arg pub_date "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
+            --argjson platforms "$PLATFORMS_JSON" \
+            '{ version: $version, notes: $notes, pub_date: $pub_date, platforms: $platforms }' \
+            > latest.json
+
+          expected+=("latest.json")
           sha256sum "${expected[@]}" | tee SHA256SUMS.txt
           # 下一步按这份清单上传，和上面校验的是同一组文件
           printf '%s\n' "${expected[@]}" SHA256SUMS.txt > ../assets.txt
-      - name: Render notes
-        run: |
-          template=.github/release-notes.md
-          if [ "$PLATFORMS" = "windows" ]; then template=.github/release-notes-windows.md; fi
-          sed "s/{{VERSION}}/${VERSION}/g" "$template" > /tmp/release-notes.md
-      - name: Create draft pre-release
+      - name: Create draft release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -236,7 +318,6 @@ jobs:
           # tag 还不存在时（手工触发），发布那一刻才会建出来；钉在这次构建的提交上，免得打到那时 main 的最新提交
           gh release create "$TAG" "${assets[@]}" \
             --draft \
-            --prerelease \
             --target "$GITHUB_SHA" \
             --title "snapshot ${VERSION}" \
             --notes-file /tmp/release-notes.md

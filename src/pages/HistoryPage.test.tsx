@@ -712,7 +712,9 @@ describe("history mixes recordings into the timeline", () => {
     expect(screen.getByRole("button", { name: "标注：Alpha" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "播放：Gamma" }));
     const player = screen.getByRole("dialog");
-    expect(within(player).getByLabelText("Gamma")).toHaveProperty("controls", true);
+    expect(within(player).getByLabelText("Gamma")).toHaveProperty("controls", false);
+    expect(within(player).getByRole("slider", { name: "播放进度" })).toBeTruthy();
+    expect(within(player).getByRole("button", { name: "关闭声音" })).toBeTruthy();
     // 查看器现在混排截图与录屏：录屏最新排第一，共 3 项，可翻到下一张截图
     expect(within(player).getByText("1 / 3")).toBeTruthy();
     expect(within(player).getByRole("button", { name: "下一张" })).toHaveProperty("disabled", false);

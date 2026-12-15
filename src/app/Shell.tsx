@@ -1,7 +1,10 @@
-import { useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { errorText, useApp } from "./context";
-import { selectPetAppearance } from "../lib/backend";
+import type { LibraryPage } from "./pageCache";
+import { purgeTrash, selectPetAppearance } from "../lib/backend";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { Menu, MenuItem } from "../components/Menu";
 import { WindowControls } from "../components/WindowTitleBar";
 import { usePetImport } from "./usePetImport";
 import type { NavPage, PetAsset, PlatformCapabilities } from "../types";
@@ -47,6 +50,7 @@ export function Toolbar({ title, lead, children }: { title: ReactNode; lead?: Re
 }
 
 type NavItem = { page: NavPage; label: string; trailing?: ReactNode };
+type LibraryNavItem = { page: LibraryPage; label: string };
 
 /** 侧栏里伴侣的顺序：后导入的在前；导入时间一样就照原顺序。应用图标总在最后 */
 function sortedPets(assets: PetAsset[]) {
@@ -54,12 +58,117 @@ function sortedPets(assets: PetAsset[]) {
 }
 
 export function SideNav() {
-  const { page, navigate, conflicts, settings, viewedPetId, onSaved, notify, caps } = useApp();
+  const { page, navigate, conflicts, settings, viewedPetId, onSaved, notify, caps, pageCache } = useApp();
   const { t } = useI18n();
   const { importing, pickFiles } = usePetImport();
   const pets = useMemo(() => sortedPets(settings.petAssets), [settings.petAssets]);
   const viewing = viewedPetId ?? settings.selectedAppearanceId;
   const switching = useRef(false);
+  const [libraryMenu, setLibraryMenu] = useState<{
+    page: LibraryPage;
+    label: string;
+    anchor: HTMLElement;
+    point?: { x: number; y: number };
+  } | null>(null);
+  const [confirmTarget, setConfirmTarget] = useState<{
+    page: LibraryPage;
+    anchor: HTMLElement;
+    count: number;
+  } | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const confirmingRef = useRef(false);
+
+  const activeClearPage = libraryMenu?.page ?? confirmTarget?.page ?? null;
+  const getActiveClearState = useCallback(
+    () => pageCache.getClearState(activeClearPage),
+    [activeClearPage, pageCache],
+  );
+  const activeClearState = useSyncExternalStore(pageCache.subscribeState, getActiveClearState);
+
+  const closeLibraryMenu = useCallback(() => setLibraryMenu(null), []);
+
+  function openLibraryMenu(entry: LibraryNavItem, anchor: HTMLElement, point?: { x: number; y: number }) {
+    if (entry.page === "clipboard" && pageCache.clipboard.getSnapshot().items === null) {
+      void pageCache.clipboard.read();
+    } else if (entry.page === "trash" && pageCache.trash.getSnapshot().items === null) {
+      void pageCache.trash.read();
+    }
+    setLibraryMenu({ page: entry.page, label: entry.label, anchor, point });
+  }
+
+  function clearMenuLabel(target: LibraryPage): string {
+    switch (target) {
+      case "history":
+        return t("清空历史");
+      case "clipboard":
+        return t("清空剪贴板历史");
+      case "prompts":
+        return t("清空润色历史");
+      case "trash":
+        return t("清空回收站");
+    }
+  }
+
+  function clearDialogCopy(target: LibraryPage, count: number): { title: string; body: string; confirmLabel: string } {
+    switch (target) {
+      case "history":
+        return {
+          title: t("清空历史？"),
+          body: t("可在资料库的回收站中恢复这些文件。"),
+          confirmLabel: t("清空"),
+        };
+      case "clipboard":
+        return {
+          title: t("清空剪贴板历史？"),
+          body: t("所有记录和图片会被删除，无法恢复。"),
+          confirmLabel: t("清空"),
+        };
+      case "prompts":
+        return {
+          title: t("清空润色历史？"),
+          body: t("将永久删除 {count} 条润色记录，Prompt 库不受影响。", { count }),
+          confirmLabel: t("清空"),
+        };
+      case "trash":
+        return {
+          title: t("清空回收站？"),
+          body: t("文件会从本机一起删掉，没法恢复。"),
+          confirmLabel: t("清空回收站"),
+        };
+    }
+  }
+
+  async function confirmClear() {
+    if (!confirmTarget || confirmingRef.current || activeClearState.busy) return;
+    confirmingRef.current = true;
+    setConfirming(true);
+    const target = confirmTarget;
+    try {
+      if (target.page === "history" || target.page === "prompts") {
+        await pageCache.clearRegistered(target.page);
+      } else if (target.page === "clipboard") {
+        const ids = (pageCache.clipboard.getSnapshot().items ?? []).map((entry) => entry.id);
+        if (ids.length) await pageCache.removeClipboard(ids);
+      } else {
+        const ids = (pageCache.trash.getSnapshot().items ?? []).map((entry) => entry.id);
+        if (ids.length) await pageCache.runTrash(() => purgeTrash(ids));
+      }
+    } catch (error) {
+      notify(errorText(error), "error");
+    } finally {
+      confirmingRef.current = false;
+      setConfirming(false);
+      setConfirmTarget(null);
+      target.anchor.focus({ preventScroll: true });
+    }
+  }
+
+  function cancelClear() {
+    if (!confirmTarget || confirmingRef.current || activeClearState.busy) return;
+    const anchor = confirmTarget.anchor;
+    setConfirmTarget(null);
+    anchor.focus({ preventScroll: true });
+  }
 
   async function switchPet(id: string, unavailable: boolean) {
     if (unavailable || switching.current || (settings.selectedAppearanceId === id && !settings.petHidden)) return;
@@ -73,7 +182,7 @@ export function SideNav() {
     }
   }
 
-  const library: NavItem[] = [
+  const library: LibraryNavItem[] = [
     { page: "history", label: t("历史") },
     ...(caps?.clipboardHistory?.available ? [{ page: "clipboard" as const, label: t("剪贴板") }] : []),
     { page: "prompts", label: t("Prompt") },
@@ -88,13 +197,42 @@ export function SideNav() {
     },
   ];
 
+  const libraryItem = (entry: LibraryNavItem) => (
+    <button
+      key={entry.page}
+      type="button"
+      className={`nav-item ${page === entry.page ? "is-on" : ""}`}
+      aria-current={page === entry.page ? "page" : undefined}
+      onClick={() => {
+        closeLibraryMenu();
+        navigate(entry.page);
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        const point = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined;
+        openLibraryMenu(entry, event.currentTarget, point);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+          event.preventDefault();
+          openLibraryMenu(entry, event.currentTarget);
+        }
+      }}
+    >
+      <span className="nav-label">{entry.label}</span>
+    </button>
+  );
+
   const item = (entry: NavItem) => (
     <button
       key={entry.page}
       type="button"
       className={`nav-item ${page === entry.page ? "is-on" : ""}`}
       aria-current={page === entry.page ? "page" : undefined}
-      onClick={() => navigate(entry.page)}
+      onClick={() => {
+        closeLibraryMenu();
+        navigate(entry.page);
+      }}
     >
       <span className="nav-label">{entry.label}</span>
       {entry.trailing}
@@ -121,6 +259,7 @@ export function SideNav() {
           aria-description={broken ? t("原文件丢了") : t("双击切换桌面伴侣，或按 Enter / 空格")}
           title={`${name} — ${broken ? t("原文件丢了") : t("双击切换桌面伴侣，或按 Enter / 空格")}`}
           onClick={(event) => {
+            closeLibraryMenu();
             navigate("pet", { petId: id });
             if (event.detail === 0) void switchPet(id, broken);
           }}
@@ -132,11 +271,15 @@ export function SideNav() {
     );
   };
 
+  const dialog = confirmTarget
+    ? clearDialogCopy(confirmTarget.page, activeClearState.count || confirmTarget.count)
+    : null;
+
   return (
     <nav className="side-nav" aria-label={t("主导航")}>
       <div className="nav-group">
         <h2 className="nav-heading">{t("资料库")}</h2>
-        {library.map(item)}
+        {library.map(libraryItem)}
       </div>
       <div className="nav-group">
         <h2 className="nav-heading">{t("设置")}</h2>
@@ -152,6 +295,40 @@ export function SideNav() {
         {petRow(null)}
         {pets.map(petRow)}
       </div>
+      {libraryMenu && (
+        <Menu
+          className="side-nav-menu"
+          anchor={libraryMenu.anchor}
+          align="start"
+          point={libraryMenu.point}
+          onClose={closeLibraryMenu}
+          label={libraryMenu.label}
+        >
+          <MenuItem
+            danger
+            disabled={activeClearState.busy || activeClearState.count === 0}
+            onSelect={() => {
+              const current = libraryMenu;
+              const count = activeClearState.count;
+              closeLibraryMenu();
+              if (!count) return;
+              setConfirmTarget({ page: current.page, anchor: current.anchor, count });
+            }}
+          >
+            {clearMenuLabel(libraryMenu.page)}
+          </MenuItem>
+        </Menu>
+      )}
+      {confirmTarget && dialog && (
+        <ConfirmDialog
+          title={dialog.title}
+          body={dialog.body}
+          confirmLabel={dialog.confirmLabel}
+          busy={confirming || activeClearState.busy}
+          onCancel={cancelClear}
+          onConfirm={() => void confirmClear()}
+        />
+      )}
     </nav>
   );
 }

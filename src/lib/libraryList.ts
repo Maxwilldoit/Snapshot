@@ -16,6 +16,7 @@ export function createLibraryList<T extends { id: string }>(
   firstScreen: (items: T[]) => string[],
 ) {
   const listeners = new Set<() => void>();
+  const observers = new Set<() => void>();
   let snapshot: ListSnapshot<T> = { items: null, error: null };
   let pending: Promise<void> | null = null;
   let cancelIdle: (() => void) | undefined;
@@ -71,6 +72,7 @@ export function createLibraryList<T extends { id: string }>(
   function publish(next: ListSnapshot<T>) {
     snapshot = next;
     listeners.forEach((notify) => notify());
+    observers.forEach((notify) => notify());
   }
 
   function replace(items: T[]) {
@@ -119,6 +121,12 @@ export function createLibraryList<T extends { id: string }>(
       return () => {
         listeners.delete(listener);
         schedule();
+      };
+    },
+    observe(listener: () => void) {
+      observers.add(listener);
+      return () => {
+        observers.delete(listener);
       };
     },
     start() {

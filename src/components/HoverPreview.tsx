@@ -1,11 +1,7 @@
 import { useEffect, useState } from "react";
-import { Star } from "lucide-react";
 import { createPortal } from "react-dom";
-import { formatBytes, formatCalendarDate, formatClock, formatDuration } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import {
-  appIconUrl,
-  appNameIconUrl,
   clipboardImageUrl,
   clipboardThumbUrl,
   recordingUrl,
@@ -45,13 +41,11 @@ type HoverPreviewBox = {
   padding: number;
   mediaWidth: number;
   mediaHeight: number;
-  hasRealDims: boolean;
 };
 
 const MARGIN = 12;
 const GAP = 12;
-const RECORDING_FOOTER_H = 26;
-const MIN_RECORDING_W = 228;
+const PAD = 4;
 const MAX_CARD_W = 760;
 
 /**
@@ -68,9 +62,6 @@ export function computeHoverPreviewBox(
   const vh = Math.max(240, viewport.height);
   const { item, rect } = anchor;
   const isRecording = item.kind === "recording";
-  const padding = isRecording ? 6 : 4;
-  const footerHeight = isRecording ? RECORDING_FOOTER_H : 0;
-  const minCardWidth = isRecording ? MIN_RECORDING_W : 0;
 
   const rightSpace = vw - rect.right - GAP - MARGIN;
   const leftSpace = rect.left - GAP - MARGIN;
@@ -86,24 +77,20 @@ export function computeHoverPreviewBox(
     const rightFromCursor = vw - px - 24 - MARGIN;
     const leftFromCursor = px - 24 - MARGIN;
     side = rightFromCursor >= leftFromCursor ? "right" : "left";
-    availWidth = Math.max(
-      minCardWidth,
-      Math.min(MAX_CARD_W, Math.floor(vw * 0.56), side === "right" ? rightFromCursor : leftFromCursor),
-    );
+    availWidth = Math.min(MAX_CARD_W, Math.floor(vw * 0.56), side === "right" ? rightFromCursor : leftFromCursor);
   }
 
   const isPlaceholderRecording = isRecording && item.width <= 16 && item.height <= 9;
-  const hasRealDims = !isPlaceholderRecording && item.width > 0 && item.height > 0;
   const natW = isPlaceholderRecording ? 1280 : Math.max(1, item.width || 1280);
   const natH = isPlaceholderRecording ? 720 : Math.max(1, item.height || 800);
 
-  const maxMediaW = Math.max(1, availWidth - padding * 2);
-  const maxMediaH = Math.max(1, vh - MARGIN * 2 - footerHeight - padding * 2);
+  const maxMediaW = Math.max(1, availWidth - PAD * 2);
+  const maxMediaH = Math.max(1, vh - MARGIN * 2 - PAD * 2);
   const scale = Math.min(maxMediaW / natW, maxMediaH / natH, 1);
   const mediaWidth = Math.max(isRecording ? 48 : 1, Math.round(natW * scale));
   const mediaHeight = Math.max(isRecording ? 36 : 1, Math.round(natH * scale));
-  const cardWidth = Math.max(minCardWidth, mediaWidth + padding * 2);
-  const cardHeight = mediaHeight + padding * 2 + footerHeight;
+  const cardWidth = mediaWidth + PAD * 2;
+  const cardHeight = mediaHeight + PAD * 2;
 
   let left: number;
   if (tileSideAvailable) {
@@ -121,43 +108,10 @@ export function computeHoverPreviewBox(
     left: Math.round(left),
     top: Math.round(top),
     cardWidth,
-    padding,
+    padding: PAD,
     mediaWidth,
     mediaHeight,
-    hasRealDims,
   };
-}
-
-function RecordingFooter({ item, hasRealDims }: { item: MediaItem; hasRealDims: boolean }) {
-  const { language, t } = useI18n();
-  const [iconFailed, setIconFailed] = useState(false);
-  const specs = [];
-  if (hasRealDims) specs.push(`${item.width} × ${item.height}`);
-  if (item.durationMs != null) specs.push(formatDuration(item.durationMs));
-  specs.push("MP4", formatBytes(item.sizeBytes));
-
-  return (
-    <div className="hover-preview-foot mono">
-      <span className="hover-preview-lead">
-        {item.favorite && (
-          <Star className="preview-favorite" size={12} fill="currentColor" role="img" aria-label={t("已收藏")} />
-        )}
-        {!iconFailed && (
-          <img
-            className="hover-preview-app-icon"
-            src={item.appId ? appIconUrl(item.appId, 16) : appNameIconUrl(item.appName, 16)}
-            alt=""
-            decoding="async"
-            onError={() => setIconFailed(true)}
-          />
-        )}
-        <span className="hover-preview-specs">{specs.join(" · ")}</span>
-      </span>
-      <time className="hover-preview-time" dateTime={new Date(item.createdAt).toISOString()}>
-        {formatCalendarDate(item.createdAt, Date.now(), language)} {formatClock(item.createdAt)}
-      </time>
-    </div>
-  );
 }
 
 export function HoverPreview({
@@ -238,7 +192,6 @@ export function HoverPreview({
           </>
         )}
       </div>
-      {isRecording && <RecordingFooter key={item.id} item={item} hasRealDims={box.hasRealDims} />}
     </div>,
     document.body,
   );

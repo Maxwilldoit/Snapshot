@@ -319,9 +319,8 @@ describe("翻页", () => {
 });
 
 describe("操作与可访问性", () => {
-  it("图片不留信息栏，切换到录屏显示时长、格式与日期，返回图片时收起", () => {
+  it("图片与录屏预览均不显示底部信息栏", () => {
     setupTauriMock();
-    vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 10, 17, 12).getTime());
     render(<PhotoViewer records={[
       { ...records[0], createdAt: new Date(2026, 10, 17, 9, 11).getTime() },
       { ...records[1], kind: "recording", durationMs: 12000, createdAt: new Date(2025, 11, 31, 22, 19).getTime() },
@@ -332,8 +331,8 @@ describe("操作与可访问性", () => {
     expect(screen.getByRole("dialog").textContent).not.toContain("PNG");
     fireEvent.click(screen.getByRole("button", { name: "下一张" }));
     pump(200);
-    expect(footer()?.textContent).toMatch(/0:12.*MP4/);
-    expect(footer()?.querySelector("time")?.textContent).toBe("2025年12月31日 22:19");
+    expect(footer()).toBeNull();
+    expect(screen.getByRole("dialog").textContent).not.toContain("MP4");
     fireEvent.click(screen.getByRole("button", { name: "上一张" }));
     pump(200);
     expect(footer()).toBeNull();
@@ -398,7 +397,7 @@ describe("操作与可访问性", () => {
     expect((await screen.findByRole("status")).textContent).toContain("已复制 first");
   });
 
-  it("标注按钮打开标注窗口；录屏不显示标注、保留播放控件", () => {
+  it("标注按钮打开标注窗口；录屏不显示标注、使用悬浮胶囊播放控件", () => {
     const annotate = vi.fn();
     setupTauriMock((command, args) => {
       if (command === "annotate_snapshot") annotate(invokeArgs(args).id);
@@ -409,18 +408,106 @@ describe("操作与可访问性", () => {
     expect(annotate).toHaveBeenCalledWith("first");
   });
 
-  it("录屏保留原生播放控件，复制快捷键与标注都不可用", async () => {
+  it("录屏打开即自动播放，以光学环形圆扣展示圆弧进度并支持点击画面、空格、微导轨拖动与静音", async () => {
     const copied = vi.fn();
     setupTauriMock((command) => {
       if (command === "copy_snapshot") copied();
     });
-    render(<PhotoViewer records={[{ ...records[0], kind: "recording", fileName: "first.mp4", durationMs: 3000 }]} startId="first" onClose={() => {}} />);
-    pump(120);
-    expect(screen.getByLabelText("first").tagName).toBe("VIDEO");
-    expect(screen.getByLabelText("first")).toHaveProperty("controls", true);
-    expect(screen.queryByRole("button", { name: "标注" })).toBeNull();
-    await userEvent.setup().keyboard("{Control>}c{/Control}{Meta>}c{/Meta}");
-    expect(copied).not.toHaveBeenCalled();
+    let isPaused = true;
+    let currentSec = 0;
+    const origPaused = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "paused");
+    const origDuration = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "duration");
+    const origCurrentTime = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime");
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
+      isPaused = false;
+      this.dispatchEvent(new Event("play"));
+      return Promise.resolve();
+    });
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (this: HTMLMediaElement) {
+      isPaused = true;
+      this.dispatchEvent(new Event("pause"));
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, "paused", { configurable: true, get: () => isPaused });
+    Object.defineProperty(HTMLMediaElement.prototype, "duration", { configurable: true, get: () => 12 });
+    Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+      configurable: true,
+      get: () => currentSec,
+      set: (val: number) => { currentSec = val; },
+    });
+
+    try {
+      render(
+        <PhotoViewer
+          records={[
+            { ...records[0], kind: "recording", fileName: "first.mp4", durationMs: 12000 },
+            records[1],
+          ]}
+          startId="first"
+          onClose={() => {}}
+        />,
+      );
+      pump(20);
+      const video = screen.getByLabelText("first") as HTMLVideoElement;
+      expect(video.tagName).toBe("VIDEO");
+      expect(video.controls).toBe(false);
+      expect(screen.queryByRole("button", { name: "标注" })).toBeNull();
+
+      // 打开即自动调用 play()，光学环形圆扣显示「暂停」且不设长条
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      const hud = document.querySelector<HTMLElement>(".video-hud")!;
+      const disc = document.querySelector<HTMLElement>(".video-halo-disc")!;
+      const arc = document.querySelector<SVGCircleElement>(".video-halo-ring-arc")!;
+      expect(hud).toBeTruthy();
+      expect(disc).toBeTruthy();
+      expect(Number(arc.getAttribute("stroke-dashoffset"))).toBeCloseTo(122.52, 1);
+      expect(screen.getByRole("button", { name: "暂停" })).toBeTruthy();
+
+      const stage = document.querySelector<HTMLElement>(".photo-stage")!;
+
+      // 按空格暂停播放（绝不误触发图片的 2.5x 缩放）
+      fireEvent.keyDown(window, { key: " " });
+      expect(pauseSpy).toHaveBeenCalledTimes(1);
+      expect(transformOf(media()).scale).toBe(1);
+      expect(screen.getByRole("button", { name: "播放" })).toBeTruthy();
+
+      // 点击视频画面（未发生拖动）恢复播放
+      fireEvent.pointerDown(video, { pointerId: 2, button: 0, clientX: 450, clientY: 320 });
+      fireEvent.pointerUp(stage, { pointerId: 2, button: 0, clientX: 450, clientY: 320 });
+      expect(playSpy).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("button", { name: "暂停" })).toBeTruthy();
+
+      // 拖动悬停抽屉内的微导轨立即寻址并同步外圈圆弧与微进度条
+      const range = screen.getByRole("slider", { name: "播放进度" });
+      fireEvent.pointerDown(range);
+      expect(hud.classList.contains("is-scrubbing")).toBe(true);
+      fireEvent.change(range, { target: { value: "6" } });
+      fireEvent.pointerUp(range);
+      expect(hud.classList.contains("is-scrubbing")).toBe(false);
+      expect(currentSec).toBe(6);
+      const scrub = document.querySelector<HTMLElement>(".video-halo-scrub")!;
+      expect(Number(scrub.style.getPropertyValue("--video-progress"))).toBeCloseTo(0.5, 3);
+      expect(Number(arc.getAttribute("stroke-dashoffset"))).toBeCloseTo(61.26, 1);
+      expect(screen.getByText("00:06")).toBeTruthy();
+
+      // 声音开关按钮与 M 快捷键切换静音
+      fireEvent.click(screen.getByRole("button", { name: "关闭声音" }));
+      expect(video.muted).toBe(true);
+      expect(screen.getByRole("button", { name: "开启声音" })).toBeTruthy();
+      fireEvent.keyDown(window, { key: "m" });
+      expect(video.muted).toBe(false);
+
+      // 录屏不响应图片复制快捷键
+      fireEvent.keyDown(window, { key: "c", ctrlKey: true });
+      fireEvent.keyDown(window, { key: "c", metaKey: true });
+      expect(copied).not.toHaveBeenCalled();
+    } finally {
+      if (origPaused) Object.defineProperty(HTMLMediaElement.prototype, "paused", origPaused);
+      else Reflect.deleteProperty(HTMLMediaElement.prototype, "paused");
+      if (origDuration) Object.defineProperty(HTMLMediaElement.prototype, "duration", origDuration);
+      else Reflect.deleteProperty(HTMLMediaElement.prototype, "duration");
+      if (origCurrentTime) Object.defineProperty(HTMLMediaElement.prototype, "currentTime", origCurrentTime);
+      else Reflect.deleteProperty(HTMLMediaElement.prototype, "currentTime");
+    }
   });
 
   it("Enter 键盘缩放（可访问性）与 reduced-motion 直接落位", () => {
@@ -546,5 +633,28 @@ describe("操作与可访问性", () => {
     pump(15);
     expect(onClose).toHaveBeenCalledOnce();
     expect(viewer.style.getPropertyValue("--viewer-backdrop")).toBe("0.000");
+  });
+
+  it("录屏查看器以单枚光学环形圆扣承载外圈圆弧进度，拖拽与播完同步更新圆环偏移", () => {
+    setupTauriMock();
+    render(
+      <PhotoViewer
+        records={[{ ...records[0], id: "rec", kind: "recording", fileName: "rec.mp4", durationMs: 10_000 }]}
+        startId="rec"
+        onClose={() => {}}
+      />,
+    );
+    const arc = document.querySelector<SVGCircleElement>(".video-halo-ring-arc")!;
+    expect(Number(arc.getAttribute("stroke-dashoffset"))).toBeCloseTo(122.52, 1);
+
+    const slider = screen.getByRole<HTMLInputElement>("slider", { name: "播放进度" });
+    fireEvent.change(slider, { target: { value: "5" } });
+    expect(Number(arc.getAttribute("stroke-dashoffset"))).toBeCloseTo(61.26, 1);
+    expect(screen.getByText("00:05")).toBeTruthy();
+
+    const video = document.querySelector<HTMLVideoElement>("video.photo-media")!;
+    fireEvent.ended(video);
+    expect(Number(arc.getAttribute("stroke-dashoffset"))).toBeCloseTo(0, 1);
+    expect(screen.getByRole("button", { name: "重播" })).toBeTruthy();
   });
 });

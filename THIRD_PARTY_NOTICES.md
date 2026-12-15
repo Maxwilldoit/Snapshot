@@ -38,12 +38,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### 2. "大肥鱼" character & documentation preview GIFs (CC BY-NC-SA 4.0 — Separate Non-Commercial Asset Notice)
+### 2. "大肥鱼" character & companion media (CC BY-NC-SA 4.0 — Separate Non-Commercial Asset Notice)
 
-The documentation preview GIFs under `docs/screenshots/dsh-pet/` (and the optional
-`dsh-pet-whale` companion package downloadable from the external Pets catalog) depict
-the community fan-derivative character **「大肥鱼」** (Whale Maid). They are **separate
-creative media works**, not program source code, and are **not** licensed under GPL-3.0:
+The documentation preview GIFs under `docs/screenshots/dsh-pet/`, the bundled collision reaction clips under `src-tauri/assets/pet-hit/dsh-*.webm`, and the optional `dsh-pet-whale` companion package downloadable from the external Pets catalog depict the community fan-derivative character **「大肥鱼」** (Whale Maid). They are **separate creative media works**, not program source code, and are **excluded from Snapshot's MIT commercial grant** (any commercial redistribution of Snapshot must remove these media assets first):
 
 - Upstream animation project: https://github.com/PC2005-cloud/dsh-pet
 - Character origin: Community derivative of DeepSeek "大肥鱼" (**not** an official DeepSeek mascot);
@@ -53,3 +50,10 @@ creative media works**, not program source code, and are **not** licensed under 
   (Attribution-NonCommercial-ShareAlike 4.0 International)
 - Original license declaration: https://www.bilibili.com/opus/1247156596114456581
   ("大肥鱼是遵守 CC BY-NC-SA 4.0 协议的形象，不可以以任何形式商业化。")
+
+## Unofficial fan-derivative & AI-generated companion preview disclaimer (非官方非商用二创免责声明)
+
+Companion character previews in `docs/screenshots/` (such as `docs/screenshots/makima/`) and optional character packs hosted in the external [Pets catalog](https://github.com/Maxwilldoit/Pets) are **unofficial, non-commercial fan/AI-generated derivative works** provided solely for open-source desktop companion demonstration and personal study:
+
+- All referenced third-party character names, likenesses, and related intellectual property belong exclusively to their respective copyright and trademark owners. This project is **not** affiliated with, sponsored by, or endorsed by any rightsholder, and these character assets are **excluded from the MIT commercial license** and must never be used for commercial purposes.
+- **Takedown policy (权利人联系即删)**: If you are a copyright or trademark owner (or authorized representative) and object to the inclusion of any preview image or companion asset, open an issue on this repository and the relevant files will be removed promptly.

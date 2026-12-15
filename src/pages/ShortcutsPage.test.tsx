@@ -259,8 +259,14 @@ describe("global shortcut editing", () => {
     const row = screen.getByRole("button", { name: "快捷键：窗口截图，当前按键：Alt+Shift+2" });
     await user.click(row);
     expect(row.classList.contains("is-recording")).toBe(true);
+    expect(row.querySelector(".key-field-dot")).toBeTruthy();
+    expect(row.querySelector(".keys")?.classList.contains("is-ghost")).toBe(true);
     expect(row.textContent).toContain("2");
     expect(screen.queryByText("按下快捷键…")).toBeNull();
+
+    fireEvent.keyDown(window, { key: "Control", code: "ControlLeft", ctrlKey: true });
+    expect(row.querySelector(".keys")?.classList.contains("is-held")).toBe(true);
+    fireEvent.keyUp(window, { key: "Control", code: "ControlLeft", ctrlKey: false });
 
     await user.keyboard("{Control>}{Shift>}k{/Shift}{/Control}");
     await waitFor(() => expect(save).toHaveBeenCalledOnce());

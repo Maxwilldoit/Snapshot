@@ -3,7 +3,7 @@ name = "snapshot"
 version = "0.4.2"
 description = "统一的应用快照、Prompt 润色、桌宠和快捷键桌面端"
 authors = ["App Snapshot"]
-license = "GPL-3.0-or-later"
+license = "MIT"
 repository = "https://github.com/Maxwilldoit/Snapshot"
 edition = "2021"
 
@@ -41,6 +41,7 @@ tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
 xcap = "0.9.8"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 

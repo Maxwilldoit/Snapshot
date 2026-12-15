@@ -46,8 +46,8 @@ afterEach(() => vi.unstubAllGlobals());
 const props = { src: "media://localhost/pet/fish/idle.webm", alphaSrc: "media://localhost/pet-alpha/fish/idle.webm", entry: "idle.webm", playing: false };
 const flush = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); };
 
-function decoded(video: HTMLVideoElement, readyState = 2) {
-  for (const [key, value] of Object.entries({ readyState, videoWidth: 1, videoHeight: 1 })) {
+function decoded(video: HTMLVideoElement, readyState = 2, videoWidth = 1, videoHeight = 1) {
+  for (const [key, value] of Object.entries({ readyState, videoWidth, videoHeight })) {
     Object.defineProperty(video, key, { configurable: true, value });
   }
 }
@@ -431,11 +431,14 @@ describe("MacPetVideo", () => {
     const next = render(<MacPetVideo {...props} hidden />);
     await flush();
     const [colour, alpha] = [...container.querySelectorAll("video")];
-    decoded(colour);
-    decoded(alpha);
+    const visibleCanvas = container.querySelector("canvas")!;
+    expect([visibleCanvas.width, visibleCanvas.height]).toEqual([300, 150]);
+    decoded(colour, 2, 720, 1280);
+    decoded(alpha, 2, 720, 1280);
     fireEvent.loadedData(colour);
     fireEvent.loadedData(alpha);
 
+    expect([visibleCanvas.width, visibleCanvas.height]).toEqual([720, 1280]);
     expect(ready).toHaveBeenCalledExactlyOnceWith(colour);
     expect(texImage2D).toHaveBeenCalledTimes(2);
     expect(drawArrays).toHaveBeenCalledTimes(1);

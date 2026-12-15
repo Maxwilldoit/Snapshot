@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emit } from "@tauri-apps/api/event";
@@ -474,5 +474,165 @@ describe("capture feedback", () => {
     expect(await screen.findByRole("button", { name: "标注：Gamma" })).toBeTruthy();
     const alphaTile = screen.getByRole("button", { name: "标注：Alpha" });
     expect(alphaTile.querySelector(".tile-preview img")).toBe(imgBefore);
+  });
+});
+
+describe("侧栏资料库右键清空与二次确认", () => {
+  it("去掉页内工具栏清空按钮，统一通过侧栏右键唤出清空菜单并在空列表时置灰禁用", async () => {
+    let snapshots = [
+      { id: "snap-1", fileName: "1.png", appName: "Alpha", width: 800, height: 600, sizeBytes: 1024, createdAt: 1000 },
+    ];
+    let recordings = [
+      { id: "rec-managed", fileName: "rec.mp4", appName: "Recorder", sizeBytes: 2048, createdAt: 2000, managed: true },
+      { id: "rec-external", fileName: "ext.mp4", appName: "External", sizeBytes: 4096, createdAt: 3000, managed: false },
+    ];
+    let clipboardEntries = [
+      { id: "clip-1", createdAt: 4000, kind: "text" as const, text: "copied note", width: 0, height: 0, hash: "h1" },
+    ];
+    let promptHistory = [
+      { id: "ph-1", createdAt: 5000, template: "默认", original: "原始文本", polished: "润色文本" },
+    ];
+    const savedPrompts = [
+      { id: "saved-1", title: "保留的模板", content: "不应被删除", createdAt: 6000, updatedAt: 6000 },
+    ];
+    let trashEntries: Array<{
+      id: string;
+      trashedAt: number;
+      kind: "snapshot" | "recording";
+      record: Record<string, unknown>;
+    }> = [];
+
+    const deletedSnapshots = vi.fn();
+    const deletedRecordings = vi.fn();
+    const deletedClipboard = vi.fn();
+    const deletedPromptHistory = vi.fn();
+    const purgedTrash = vi.fn();
+
+    await renderApp((command, payload) => {
+      if (command === "load_settings") return settings;
+      if (command === "platform_capabilities") return { ...capabilities, clipboardHistory: { available: true } };
+      if (command === "get_shortcut_conflicts") return [];
+      if (command === "list_snapshots") return structuredClone(snapshots);
+      if (command === "list_recordings") return structuredClone(recordings);
+      if (command === "list_clipboard_history") return structuredClone(clipboardEntries);
+      if (command === "list_prompt_history") return structuredClone(promptHistory);
+      if (command === "list_saved_prompts") return structuredClone(savedPrompts);
+      if (command === "list_trash") return structuredClone(trashEntries);
+      if (command === "delete_snapshots") {
+        const ids = invokeArgs(payload).ids as string[];
+        deletedSnapshots(ids);
+        for (const snap of snapshots.filter((item) => ids.includes(item.id))) {
+          trashEntries.push({ id: `trash-${snap.id}`, trashedAt: 9000, kind: "snapshot", record: snap });
+        }
+        snapshots = snapshots.filter((item) => !ids.includes(item.id));
+        return;
+      }
+      if (command === "delete_recordings") {
+        const ids = invokeArgs(payload).ids as string[];
+        deletedRecordings(ids);
+        for (const rec of recordings.filter((item) => ids.includes(item.id))) {
+          trashEntries.push({ id: `trash-${rec.id}`, trashedAt: 9001, kind: "recording", record: rec });
+        }
+        recordings = recordings.filter((item) => !ids.includes(item.id));
+        return;
+      }
+      if (command === "delete_clipboard_history") {
+        const ids = invokeArgs(payload).ids as string[];
+        deletedClipboard(ids);
+        clipboardEntries = clipboardEntries.filter((item) => !ids.includes(item.id));
+        return;
+      }
+      if (command === "delete_prompt_history") {
+        const ids = invokeArgs(payload).ids as string[];
+        deletedPromptHistory(ids);
+        promptHistory = promptHistory.filter((item) => !ids.includes(item.id));
+        return;
+      }
+      if (command === "purge_trash") {
+        const ids = invokeArgs(payload).ids as string[];
+        purgedTrash(ids);
+        trashEntries = trashEntries.filter((item) => !ids.includes(item.id));
+        return;
+      }
+      return undefined;
+    });
+
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: "标注：Alpha" });
+    const nav = (name: string) => within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name });
+
+    // 非资料库项右键不弹清空菜单
+    fireEvent.contextMenu(nav("截图与录制"));
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    // 初始回收站为空：右键「回收站」仍弹出紧凑菜单，但「清空回收站」置灰禁用
+    fireEvent.contextMenu(nav("回收站"));
+    expect(screen.getByRole("menu").classList.contains("side-nav-menu")).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("menuitem", { name: "清空回收站" }).disabled).toBe(true);
+    await user.keyboard("{Escape}");
+
+    // 各页顶栏不再渲染清空按钮
+    await user.click(nav("剪贴板"));
+    await screen.findByText("copied note");
+    expect(screen.queryByRole("button", { name: "清空剪贴板历史" })).toBeNull();
+    await user.click(nav("Prompt"));
+    await screen.findAllByText("原始文本");
+    expect(screen.queryByRole("button", { name: "清空润色历史" })).toBeNull();
+
+    // 停留在「截图与录制」页时，跨页右键清空四个资料库项目均不跳页且有二次确认
+    await user.click(nav("截图与录制"));
+    await screen.findByRole("heading", { name: "截图与录制" });
+
+    // 1. 右键「历史」→「清空历史」：二次确认取消不执行，确定后仅将受管截图与录屏移入回收站
+    fireEvent.contextMenu(nav("历史"));
+    await user.click(screen.getByRole("menuitem", { name: "清空历史" }));
+    expect(screen.getByRole("heading", { name: "清空历史？" })).toBeTruthy();
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "取消" }));
+    expect(deletedSnapshots).not.toHaveBeenCalled();
+
+    fireEvent.contextMenu(nav("历史"));
+    await user.click(screen.getByRole("menuitem", { name: "清空历史" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "清空" }));
+    await waitFor(() => expect(deletedSnapshots).toHaveBeenCalledWith(["snap-1"]));
+    expect(deletedRecordings).toHaveBeenCalledWith(["rec-managed"]);
+    expect(screen.getByRole("heading", { name: "截图与录制" })).toBeTruthy();
+
+    // 受管历史已清空（仅剩外部非受管录屏）：再次右键「历史」，「清空历史」置灰禁用
+    fireEvent.contextMenu(nav("历史"));
+    expect(screen.getByRole<HTMLButtonElement>("menuitem", { name: "清空历史" }).disabled).toBe(true);
+    await user.keyboard("{Escape}");
+
+    // 2. 右键「Prompt」→「清空润色历史」：删除润色历史，保留 Prompt 库模板
+    fireEvent.contextMenu(nav("Prompt"));
+    await user.click(screen.getByRole("menuitem", { name: "清空润色历史" }));
+    expect(screen.getByRole("heading", { name: "清空润色历史？" })).toBeTruthy();
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "清空" }));
+    await waitFor(() => expect(deletedPromptHistory).toHaveBeenCalledWith(["ph-1"]));
+    fireEvent.contextMenu(nav("Prompt"));
+    expect(screen.getByRole<HTMLButtonElement>("menuitem", { name: "清空润色历史" }).disabled).toBe(true);
+    await user.keyboard("{Escape}");
+
+    // 3. 右键「剪贴板」→「清空剪贴板历史」
+    fireEvent.contextMenu(nav("剪贴板"));
+    await user.click(await screen.findByRole("menuitem", { name: "清空剪贴板历史" }));
+    expect(screen.getByRole("heading", { name: "清空剪贴板历史？" })).toBeTruthy();
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "清空" }));
+    await waitFor(() => expect(deletedClipboard).toHaveBeenCalledWith(["clip-1"]));
+
+    // 4. 刚才清空历史移入回收站的两项，现在右键「回收站」→「清空回收站」可永久清空
+    await waitFor(() => {
+      fireEvent.contextMenu(nav("回收站"));
+      expect(screen.getByRole<HTMLButtonElement>("menuitem", { name: "清空回收站" }).disabled).toBe(false);
+    });
+    await user.click(screen.getByRole("menuitem", { name: "清空回收站" }));
+    expect(screen.getByRole("heading", { name: "清空回收站？" })).toBeTruthy();
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "清空回收站" }));
+    await waitFor(() => expect(purgedTrash).toHaveBeenCalledWith(["trash-snap-1", "trash-rec-managed"]));
+
+    // 切到 Prompt 库确认收藏模板完好无损
+    await user.click(nav("Prompt"));
+    expect(await screen.findByRole("heading", { name: "还没有 Prompt 记录" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Prompt 库" }));
+    expect(await screen.findByText("保留的模板")).toBeTruthy();
   });
 });

@@ -48,8 +48,17 @@ describe("pet complete media shapes", () => {
     expect(loadPetMediaShapes({ ...asset, importedAt: 789 }).has(mediaShapeKey(asset.id, "wave.webm"))).toBe(false);
   });
 
-  it("ignores corrupt localStorage records", () => {
+  it("ignores corrupt or v1 localStorage records", () => {
     localStorage.setItem(`snapshot-pet-media-shapes:${asset.id}`, "{broken");
     expect(loadPetMediaShapes(asset).size).toBe(1);
+    localStorage.setItem(
+      `snapshot-pet-media-shapes:${asset.id}`,
+      JSON.stringify({
+        version: 1,
+        source: JSON.stringify([asset.path, asset.sizeBytes, asset.importedAt, null]),
+        shapes: { "wave.webm": { width: 384, height: 576, bounds: { left: 0, top: 0, width: .5, height: .26 } } },
+      }),
+    );
+    expect(loadPetMediaShapes(asset).has(mediaShapeKey(asset.id, "wave.webm"))).toBe(false);
   });
 });

@@ -155,8 +155,9 @@ html[data-surface="app"] .mw-menu-label { flex: 1 1 auto; min-width: 0; overflow
 html[data-surface="app"] .mw-menu-trailing { flex: 0 0 auto; margin-left: 16px; color: var(--text3); }
 html[data-surface="app"] .mw-menu-sep { height: 0.5px; margin: 5px 8px; background: var(--sep); }
 html[data-surface="app"] .history-actions-menu { min-width: 128px; padding: 4px; }
-html[data-surface="app"] .history-actions-menu .mw-menu-item { padding-inline: 10px; }
-html[data-surface="app"] .history-actions-menu .mw-menu-check { display: none; }
+html[data-surface="app"] .side-nav-menu { min-width: 0; width: max-content; padding: 4px; }
+html[data-surface="app"] :is(.history-actions-menu, .side-nav-menu) .mw-menu-item { padding-inline: 10px; }
+html[data-surface="app"] :is(.history-actions-menu, .side-nav-menu) .mw-menu-check { display: none; }
 html[data-surface="app"] .mw-window-item { display: flex; align-items: center; gap: 7px; min-width: 0; }
 html[data-surface="app"] .mw-window-icon { display: grid; place-items: center; flex: 0 0 16px; width: 16px; height: 16px; }
 html[data-surface="app"] .mw-window-icon img { width: 16px; height: 16px; object-fit: contain; }
@@ -259,23 +260,6 @@ html[data-surface="app"] .hover-preview-full {
   opacity: 0;
 }
 html[data-surface="app"] .hover-preview-full.is-loaded { opacity: 1; }
-html[data-surface="app"] .hover-preview-foot {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-  gap: 2px 10px; padding: 5px 4px 1px; min-width: 0;
-}
-html[data-surface="app"] .hover-preview-lead {
-  display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;
-}
-html[data-surface="app"] .hover-preview-app-icon {
-  width: 15px; height: 15px; flex: 0 0 15px; border-radius: 3.5px; object-fit: contain;
-}
-html[data-surface="app"] .hover-preview-specs {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 11px; line-height: 16px; color: var(--text2);
-}
-html[data-surface="app"] .hover-preview-time {
-  flex: 0 0 auto; font-size: 11px; line-height: 16px; color: var(--text3);
-}
 html[data-surface="app"] .jrow { display: flex; align-items: flex-start; min-width: 0; }
 html[data-surface="app"] .jrow.is-wrap { flex-wrap: wrap; row-gap: 12px; }
 html[data-surface="app"] .mw .shot { flex: 0 0 auto; min-width: 0; max-width: none; margin: 0; contain: layout style paint; }
@@ -411,14 +395,8 @@ html[data-surface="app"] .photo-viewer .lightbox-head {
 html[data-surface="app"] .photo-viewer .lightbox-head > * {
   opacity: var(--viewer-backdrop, 1);
 }
-html[data-surface="app"] .photo-viewer :is(.lightbox-body, .lightbox-foot) {
+html[data-surface="app"] .photo-viewer .lightbox-body {
   background: color-mix(in srgb, var(--stage) calc(var(--viewer-backdrop, 1) * 100%), transparent);
-}
-html[data-surface="app"] .photo-viewer .lightbox-foot {
-  opacity: 1;
-}
-html[data-surface="app"] .photo-viewer .lightbox-foot > * {
-  opacity: var(--viewer-backdrop, 1);
 }
 html[data-surface="app"] .lightbox-back {
   height: 26px; gap: 6px; padding: 0 9px; border-radius: 6px; color: var(--text1); font-size: 13px;
@@ -439,13 +417,143 @@ html[data-surface="app"] .lightbox-arrow:disabled { color: transparent; }
 html[data-surface="app"] .lightbox-stage { padding: 14px 0 6px; }
 html[data-surface="app"] .photo-stage { padding: 0; margin: 14px 0 6px; }
 html[data-surface="app"] .lightbox-body:last-child .photo-stage { margin-bottom: 14px; }
-html[data-surface="app"] .lightbox-image { outline: 0; border-radius: 6px; background: var(--fill); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 6px 24px rgba(0, 0, 0, 0.14); }
+html[data-surface="app"] .lightbox-image { outline: 0; border-radius: 7px; background: var(--fill); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 8px 28px rgba(0, 0, 0, 0.14); }
+html[data-surface="app"][data-theme="dark"] .lightbox-image { box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 12px 36px rgba(0, 0, 0, 0.5); }
+html[data-surface="app"] .photo-viewer video.photo-media { cursor: pointer; }
 html[data-surface="app"] .lightbox-annotate {
   height: 26px; padding: 0 9px; border: 0; border-radius: 6px; background: none; color: var(--text1); font-size: 13px;
 }
 html[data-surface="app"] .lightbox-annotate:hover { background: var(--fill); }
-html[data-surface="app"] .lightbox-foot { justify-content: center; gap: 12px; height: 34px; font-size: 11px; color: var(--text2); }
-html[data-surface="app"] .lightbox-meta { flex: 0 1 auto; color: var(--text3); font-size: 11px; font-family: var(--font-sans); }
+
+/* 无长条环形圆扣（Halo Disc）：平时仅一枚 44px 斜向折射光学圆扣、外圈圆环即进度；悬停/聚焦/拖拽时轻巧滑出时间与微导轨 */
+html[data-surface="app"] .video-hud {
+  position: absolute; left: 50%; bottom: 16px; z-index: 4;
+  display: flex; align-items: center; padding: 6px; margin: -6px;
+  opacity: var(--viewer-backdrop, 1);
+  transform: translate3d(-50%, 0, 0);
+}
+html[data-surface="app"] .photo-viewer.is-closing .video-hud {
+  transition: none; pointer-events: none;
+}
+html[data-surface="app"] .video-halo-disc,
+html[data-surface="app"] .video-halo-whisper {
+  position: relative; color: var(--text1);
+  background: linear-gradient(145deg, rgba(246, 247, 252, 0.78) 0%, rgba(232, 234, 242, 0.62) 54%, rgba(244, 245, 250, 0.72) 100%);
+  -webkit-backdrop-filter: blur(32px) saturate(200%) brightness(1.04);
+  backdrop-filter: blur(32px) saturate(200%) brightness(1.04);
+  box-shadow:
+    0 0 0 0.5px rgba(15, 18, 28, 0.1),
+    0 14px 34px -8px rgba(15, 18, 28, 0.22),
+    0 3px 10px -2px rgba(15, 18, 28, 0.1),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.9);
+}
+html[data-surface="app"][data-theme="dark"] .video-halo-disc,
+html[data-surface="app"][data-theme="dark"] .video-halo-whisper {
+  background: linear-gradient(145deg, rgba(56, 58, 66, 0.72) 0%, rgba(32, 33, 38, 0.6) 55%, rgba(46, 48, 56, 0.68) 100%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%) brightness(1.08);
+  backdrop-filter: blur(32px) saturate(190%) brightness(1.08);
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.45),
+    0 18px 40px -8px rgba(0, 0, 0, 0.56),
+    0 4px 12px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.24);
+}
+html[data-surface="app"] .video-halo-disc::before,
+html[data-surface="app"] .video-halo-whisper::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 0.8px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.26) 45%, rgba(15, 18, 28, 0.08) 74%, rgba(255, 255, 255, 0.55) 100%);
+  -webkit-mask: linear-gradient(#ffffff 0 0) content-box, linear-gradient(#ffffff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+html[data-surface="app"][data-theme="dark"] .video-halo-disc::before,
+html[data-surface="app"][data-theme="dark"] .video-halo-whisper::before {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.46) 0%, rgba(255, 255, 255, 0.1) 48%, rgba(255, 255, 255, 0.04) 74%, rgba(255, 255, 255, 0.24) 100%);
+}
+html[data-surface="app"] .video-halo-disc {
+  display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; padding: 0;
+  border: 0; border-radius: 999px; cursor: pointer;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+html[data-surface="app"] .video-halo-disc.is-play > svg:not(.video-halo-ring) { transform: translateX(0.6px); }
+html[data-surface="app"] .video-halo-disc:hover { transform: scale(1.06); }
+html[data-surface="app"] .video-halo-disc:active { transform: scale(0.93); }
+html[data-surface="app"] .video-halo-disc:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 999px;
+}
+html[data-surface="app"] .video-halo-ring {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  transform: rotate(-90deg); pointer-events: none;
+}
+html[data-surface="app"] .video-halo-ring-track {
+  fill: none; stroke: currentColor; stroke-opacity: 0.14; stroke-width: 2.2;
+}
+html[data-surface="app"] .video-halo-ring-arc {
+  fill: none; stroke: currentColor; stroke-opacity: 0.88; stroke-width: 2.2; stroke-linecap: round;
+}
+html[data-surface="app"] .video-halo-whisper {
+  display: flex; align-items: center; gap: 9px;
+  max-width: 0; height: 32px; margin-left: 0; padding: 0; box-sizing: border-box;
+  border-radius: 999px; overflow: hidden; opacity: 0; pointer-events: none;
+  transition:
+    max-width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms var(--ease-out),
+    padding 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-left 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+html[data-surface="app"] .video-hud:hover .video-halo-whisper,
+html[data-surface="app"] .video-hud:focus-within .video-halo-whisper,
+html[data-surface="app"] .video-hud.is-scrubbing .video-halo-whisper {
+  max-width: 186px; margin-left: 8px; padding: 0 11px;
+  opacity: 1; pointer-events: auto;
+}
+html[data-surface="app"] .video-halo-time {
+  flex: 0 0 auto; min-width: 30px; font-size: 11px; line-height: 1; font-weight: 500;
+  letter-spacing: 0.01em; color: var(--text1); opacity: 0.86;
+}
+html[data-surface="app"] .video-halo-scrub {
+  --video-progress: 0;
+  position: relative; flex: 0 0 82px; width: 82px; height: 22px;
+  display: flex; align-items: center; cursor: pointer;
+}
+html[data-surface="app"] .video-halo-bar {
+  position: relative; width: 100%; height: 5px; border-radius: 999px; overflow: hidden;
+  background: color-mix(in srgb, var(--text1) 16%, transparent);
+  transition: height 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms var(--ease-out);
+}
+html[data-surface="app"] .video-halo-scrub:hover .video-halo-bar,
+html[data-surface="app"] .video-hud.is-scrubbing .video-halo-bar,
+html[data-surface="app"] .video-halo-scrub:focus-within .video-halo-bar {
+  height: 7.5px; background: color-mix(in srgb, var(--text1) 22%, transparent);
+}
+html[data-surface="app"] .video-halo-fill {
+  height: 100%; width: calc(var(--video-progress, 0) * 100%);
+  border-radius: 999px; background: currentColor;
+}
+html[data-surface="app"] .video-halo-scrub:has(.video-hud-range:focus-visible) .video-halo-bar {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+html[data-surface="app"] .video-hud-range {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
+  opacity: 0; cursor: pointer;
+}
+html[data-surface="app"] .video-halo-mute {
+  display: grid; place-items: center; flex: 0 0 22px; width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: 999px; background: none; color: var(--text1); opacity: 0.72; cursor: pointer;
+  transition: opacity var(--t-press) var(--ease-out), transform var(--t-press) var(--ease-out);
+}
+html[data-surface="app"] .video-halo-mute:hover { opacity: 1; }
+html[data-surface="app"] .video-halo-mute:active { transform: scale(0.9); }
+html[data-surface="app"] .video-halo-mute:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 999px;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-surface="app"] .video-halo-disc,
+  html[data-surface="app"] .video-halo-whisper,
+  html[data-surface="app"] .video-halo-bar,
+  html[data-surface="app"] .video-halo-mute { transition: none; }
+}
 
 /* ---------- 分组设置 ---------- */
 
@@ -545,40 +653,92 @@ html[data-surface="app"] .kbd {
 html[data-surface="app"] .keys { gap: 3px; }
 html[data-surface="app"] .keys.is-struck .kbd { color: var(--red); }
 
-/* 快捷键：两组，每行右边是同一种录制框。暂停/恢复只在菜单栏托盘；暂停时本页只读并给一行说明。
-   已绑定的键点一下保留原组合、蓝边待录；Delete 先置空，再点框内或框外才落盘清除。 */
+/* 快捷键：两组，每行右边平时展示独立微立体小键帽；点中录制时切换为无外发光的内凹键槽（Inset Well），
+   旧键退为半透明幽灵底纹并带琥珀呼吸点，按住修饰键时实体键帽实时点亮浮起。 */
+@keyframes key-rec-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.34; transform: scale(0.82); }
+}
+@keyframes key-cap-pop {
+  from { opacity: 0.5; transform: translateY(1.5px) scale(0.94); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
 html[data-surface="app"] .mw .shortcuts-panel { display: flex; flex-direction: column; gap: 22px; }
 html[data-surface="app"] .mw .shortcuts-paused-note { margin: 0 6px -12px; }
 html[data-surface="app"] .mw .panel-shortcuts { transition: opacity 0.2s; }
 html[data-surface="app"] .mw .panel-shortcuts.is-off { opacity: 0.5; }
-html[data-surface="app"] .mw .shortcut-row { align-items: center; }
+html[data-surface="app"] .mw .shortcut-row { align-items: center; min-height: 42px; }
 html[data-surface="app"] .mw .shortcut-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
 html[data-surface="app"] .mw .shortcut-text > .small { font-size: 11px; line-height: 1.4; }
 html[data-surface="app"] .mw .key-field-wrap { position: relative; display: inline-flex; flex: 0 0 auto; }
 html[data-surface="app"] .mw .key-field {
-  display: inline-flex; align-items: center; justify-content: center; min-width: 116px; height: 24px; padding: 0 10px;
-  border: 0; border-radius: 6px; background: var(--btn); color: var(--text1); font-size: 12px;
-  box-shadow: 0 0 0 0.5px var(--btn-line), 0 0.5px 1px rgba(0, 0, 0, 0.05); cursor: default;
-  transition: box-shadow 0.15s, background-color 0.15s;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 0; height: 28px; padding: 0 5px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--text1); font-size: 12px;
+  box-shadow: none; cursor: default;
+  transition: background-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
 }
-html[data-surface="app"] .mw .key-field:hover:not(:disabled) { background: color-mix(in srgb, var(--btn) 94%, var(--text1)); }
-html[data-surface="app"] .mw .key-field:focus-visible { outline: none; box-shadow: 0 0 0 0.5px var(--accent), 0 0 0 3.5px color-mix(in srgb, var(--accent) 35%, transparent); }
+html[data-surface="app"] .mw .key-field.is-empty:not(.is-recording) {
+  min-width: 68px; height: 26px; padding: 0 10px;
+  background: var(--fill); box-shadow: inset 0 0 0 0.5px var(--sep);
+}
+html[data-surface="app"] .mw .key-field:hover:not(:disabled):not(.is-recording) {
+  background: var(--fill);
+}
+html[data-surface="app"] .mw .key-field.is-empty:hover:not(:disabled):not(.is-recording) {
+  background: var(--fill2);
+}
+html[data-surface="app"] .mw .key-field:focus-visible:not(.is-recording) {
+  outline: none;
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--text1) 36%, transparent);
+}
 html[data-surface="app"] .mw .key-field.is-recording,
-html[data-surface="app"] .mw .key-field.is-recording:hover {
-  background: var(--win); color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent);
+html[data-surface="app"] .mw .key-field.is-recording:hover,
+html[data-surface="app"] .mw .key-field.is-recording:focus-visible {
+  outline: none;
+  min-width: 118px; padding: 0 10px;
+  background: rgba(0, 0, 0, 0.066); color: var(--text1);
+  box-shadow: inset 0 1px 2.5px rgba(0, 0, 0, 0.12), 0 0 0 0.5px var(--btn-line);
+}
+html[data-surface="app"][data-theme="dark"] .mw .key-field.is-recording,
+html[data-surface="app"][data-theme="dark"] .mw .key-field.is-recording:hover,
+html[data-surface="app"][data-theme="dark"] .mw .key-field.is-recording:focus-visible {
+  background: rgba(0, 0, 0, 0.34);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.52), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
 }
 html[data-surface="app"] .mw .key-field:disabled { cursor: default; }
-html[data-surface="app"] .mw .key-field-hint { color: var(--text3); white-space: nowrap; }
-html[data-surface="app"] .mw .key-field.is-recording .key-field-hint { color: var(--accent); }
-html[data-surface="app"] .mw .key-field.is-clearing { background: var(--win); }
+html[data-surface="app"] .mw .key-field-dot {
+  width: 5.5px; height: 5.5px; flex: 0 0 5.5px; border-radius: 999px;
+  background: rgba(255, 159, 10, 0.95);
+  animation: key-rec-pulse 1.35s ease-in-out infinite;
+}
+html[data-surface="app"] .mw .key-field-hint { color: var(--text3); white-space: nowrap; font-size: 12px; }
+html[data-surface="app"] .mw .key-field.is-recording .key-field-hint { color: var(--text2); }
 html[data-surface="app"] .mw .key-field.is-clearing .key-field-hint { color: var(--text3); }
-html[data-surface="app"] .mw .key-field .keys { gap: 2px; }
+html[data-surface="app"] .mw .key-field-plus { color: var(--text3); font-size: 11.5px; white-space: nowrap; }
+html[data-surface="app"] .mw .key-field .keys { gap: 3.5px; transition: opacity 140ms var(--ease-out); }
+html[data-surface="app"] .mw .key-field .keys.is-ghost { opacity: 0.35; }
 html[data-surface="app"] .mw .key-field .kbd {
-  min-width: 0; height: auto; padding: 0 1px; border: 0; background: none; box-shadow: none;
-  font-size: 12.5px; font-weight: 500; letter-spacing: 0.02em; color: inherit;
+  min-width: 22px; height: 22px; padding: 0 6px; border: 0; border-radius: 5px;
+  background: var(--win); color: var(--text1);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.14), 0 0 0 0.5px rgba(0, 0, 0, 0.13);
+  font-family: var(--font-sans); font-size: 12px; font-weight: 500; line-height: 1; letter-spacing: 0.01em;
+}
+html[data-surface="app"][data-theme="dark"] .mw .key-field .kbd {
+  background: rgba(255, 255, 255, 0.11);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45), inset 0 0.5px 0 rgba(255, 255, 255, 0.14), 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+}
+html[data-surface="app"] .mw .key-field .keys.is-held .kbd {
+  background: var(--text1); color: var(--win);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  animation: key-cap-pop 120ms cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
 }
 html[data-surface="app"] .mw .key-field .keys.is-struck .kbd { color: var(--red); text-decoration: line-through; }
+@media (prefers-reduced-motion: reduce) {
+  html[data-surface="app"] .mw .key-field,
+  html[data-surface="app"] .mw .key-field-dot,
+  html[data-surface="app"] .mw .key-field .keys.is-held .kbd { animation: none; transition: none; }
+}
 /* 润色规则 */
 html[data-surface="app"] .mw .rules { position: relative; overflow: hidden; }
 html[data-surface="app"] .mw .rules-bar { left: 0; width: 3px; border-radius: 0 2px 2px 0; background: var(--accent); }
@@ -643,7 +803,7 @@ html[data-surface="app"] .pet-actions-scroll:focus-visible { outline-offset: -3p
   html[data-surface="app"] .pet-grid.is-single { grid-template-rows: minmax(0, 1fr); }
 }
 html[data-surface="app"] .mw .pet-stage {
-  position: relative; display: flex; flex: 0 0 auto; align-items: center; justify-content: center;
+  position: relative; display: grid; place-items: center; flex: 0 0 auto;
   min-height: var(--pet-stage-height); height: var(--pet-stage-height);
   overflow: hidden; border-radius: 8px; background: var(--stage2); box-shadow: 0 0 0 0.5px var(--sep);
 }
@@ -652,7 +812,9 @@ html[data-surface="app"] .mw .pet-stage::after {
   border-radius: 50%; background: radial-gradient(closest-side, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0)); pointer-events: none;
 }
 html[data-surface="app"][data-theme="dark"] .mw .pet-stage::after { background: radial-gradient(closest-side, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0)); }
-html[data-surface="app"] .mw .pet-stage-image { position: relative; z-index: 1; max-width: 80%; max-height: 240px; }
+html[data-surface="app"] .mw .pet-stage-image {
+  position: relative; z-index: 1; width: auto; height: auto; max-width: 80%; max-height: 240px; object-fit: contain;
+}
 /* macOS 透明 WebM：真正显示的是 canvas，取色用的 video 不能占位 */
 html[data-surface="app"] .mw .pet-stage > .pet-alpha-colour { position: absolute; }
 html[data-surface="app"] .mw .pet-stage .cat-shape { margin: 0; }
@@ -668,7 +830,6 @@ html[data-surface="app"] .mw .pet-actions-grid > * + * { border-top: 0.5px solid
 html[data-surface="app"] .pet-action {
   display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 0; border-top: 0.5px solid var(--sep);
   background: none; color: var(--text1); font-size: 13px; text-align: left;
-  animation: rise-in var(--t-open) var(--ease-enter) both; animation-delay: calc(var(--i, 0) * var(--stagger));
 }
 html[data-surface="app"] .pet-action > span { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 html[data-surface="app"] .pet-action:first-child { border-top: 0; }

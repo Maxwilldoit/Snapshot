@@ -22,6 +22,7 @@ pub(crate) fn sync_tray_texts(state: &AppState) -> Result<(), String> {
         item.set_text(ui_text("退出", "Quit Snapshot"))
             .map_err(|error| error.to_string())?;
     }
+    updater::sync_tray_texts(state)?;
     Ok(())
 }
 

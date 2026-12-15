@@ -191,6 +191,7 @@ export const backendErrorEnglish: Record<string, string> = {
   "音效文件太大（上限 20 MB）": "That sound file is too large. The limit is 20 MB.",
   "Base URL 无效": "The base URL isn’t valid.",
   "Base URL 须以 https:// 开头，本机服务可用 http://": "The base URL must start with https://. Use http:// only for a server on this computer.",
+  "正在下载并安装更新，请稍候": "An update is already installing. Wait for it to finish.",
   "操作失败": "Something went wrong. Try again.",
 };
 
@@ -293,4 +294,7 @@ export const backendErrorPatterns: Array<[RegExp, string]> = [
   [/^润色服务返回错误（(\d+)）：(.+)$/s, "The model returned an error ($1). $2"],
   [/^无法保存音效：(.+)$/s, "Couldn’t save the sound. $1"],
   [/^无法访问系统钥匙串：(.+)$/s, "Couldn’t access the system keyring. $1"],
+  [/^检查更新失败：(.+)$/s, "Couldn’t check for updates. $1"],
+  [/^下载更新失败：(.+)$/s, "Couldn’t download the update. $1"],
+  [/^安装更新失败：(.+)$/s, "Couldn’t install the update. $1"],
 ];

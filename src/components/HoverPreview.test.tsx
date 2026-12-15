@@ -120,31 +120,22 @@ describe("HoverPreview geometry and rendering", () => {
     expect(full?.classList.contains("is-loaded")).toBe(true);
   });
 
-  it.each([
-    { appId: "/usr/bin/figma", iconRoute: "/app-icon/" },
-    { appId: undefined, iconRoute: "/app-name-icon/" },
-  ])("keeps recording metadata if the $iconRoute source icon fails", ({ appId, iconRoute }) => {
+  it("shows only the recording video without a bottom metadata footer", () => {
     setupTauriMock(() => undefined);
     render(
       <HoverPreview
         anchor={{
-          item: makeItem({ kind: "recording", fileName: "clip.mp4", favorite: true, appId }),
+          item: makeItem({ kind: "recording", fileName: "clip.mp4", favorite: true, appId: "/usr/bin/figma" }),
           rect: { left: 204, top: 120, right: 384, bottom: 260, width: 180, height: 140 },
         }}
       />,
     );
     const tip = screen.getByRole("tooltip");
-    const icon = tip.querySelector<HTMLImageElement>("img.hover-preview-app-icon");
-    expect(icon).not.toBeNull();
-    if (!icon) throw new Error("Missing source app icon");
-    expect(decodeURIComponent(icon.src)).toContain(iconRoute);
-    expect(icon.alt).toBe("");
-    fireEvent.error(icon);
+    expect(tip.textContent).toBe("");
+    expect(tip.querySelector(".hover-preview-foot")).toBeNull();
     expect(tip.querySelector("img.hover-preview-app-icon")).toBeNull();
-    expect(tip.textContent).toContain("1920 × 1080 · MP4 · 256 KB");
+    expect(tip.querySelector("time")).toBeNull();
     expect(tip.querySelector("video")?.muted).toBe(true);
-    expect(tip.querySelector("time")).toBeTruthy();
-    expect(screen.getByLabelText("已收藏")).toBeTruthy();
   });
 
   it("renders lossless clipboard image previews without a source app icon", () => {

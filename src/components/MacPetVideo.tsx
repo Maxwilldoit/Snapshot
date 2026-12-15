@@ -165,6 +165,12 @@ function createCompositor(canvas: HTMLCanvasElement): PetVideoCompositor | null 
     draw(colour, alpha, width, height) {
       if (gpu?.lost()) gpu = createWebGLCompositor();
       if (!gpu) throw new Error("Pet WebGL context unavailable");
+      // transferFromImageBitmap 不会自动改写 HTMLCanvasElement 的 width/height 属性；
+      // 若不显式同步，可见 <canvas> 会停留在默认 300×150（2:1）固有宽高比，把竖向或方形角色纵向压扁。
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
       display.transferFromImageBitmap(gpu.draw(colour, alpha, width, height));
     },
     dispose() {

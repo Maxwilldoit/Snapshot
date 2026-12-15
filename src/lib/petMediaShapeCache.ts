@@ -8,7 +8,7 @@ export type PetMediaShape = {
 };
 
 const CACHE_PREFIX = "snapshot-pet-media-shapes:";
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 
 export function mediaShapeKey(assetId: string, entry: string, walk = false): string {
   return JSON.stringify([assetId, entry, walk]);
