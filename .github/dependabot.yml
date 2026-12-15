@@ -29,6 +29,10 @@ updates:
       # pull zbus 5; move together once they upgrade
       - dependency-name: zbus
         update-types: ["version-update:semver-major"]
+      # glib 0.18 is pinned transitively by Tauri 2 / wry / tao GTK3 bindings;
+      # upgrade once upstream Tauri moves to gtk-rs 0.20+
+      - dependency-name: glib
+        update-types: ["version-update:semver-major"]
 
   # Actions 的版本最容易被忘掉，而过期的 action 会在某天突然被平台下线
   - package-ecosystem: github-actions
