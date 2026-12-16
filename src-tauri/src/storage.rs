@@ -6,6 +6,12 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+pub(crate) fn hash_bytes(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 pub(crate) enum Durability {
     Persistent,
     Cache,
@@ -98,6 +104,7 @@ pub(crate) fn write_json_atomic<T: Serialize + ?Sized>(
 
 /// A delete must not succeed while a recoverable copy still contains the deleted records.
 /// Write the reduced backup first. A failed primary write leaves the active file untouched.
+#[cfg(not(feature = "lite"))]
 pub(crate) fn write_pruned_json<T: Serialize + ?Sized>(
     path: &Path,
     value: &T,

@@ -1,3 +1,4 @@
+import { LITE } from "../lib/edition";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { saveShortcuts, setShortcutCapture } from "../lib/backend";
 import { isMacPlatform, normalizeKey, shortcutKeys } from "../lib/format";
@@ -23,7 +24,7 @@ const ACTION_LABELS: Record<ShortcutAction, { name: string }> = {
 
 const GROUPS: Array<{ title: string; actions: ShortcutAction[] }> = [
   { title: "截图与录制", actions: ["record", "snapshot", "region", "scrolling", "markup", "pin", "pins"] },
-  { title: "Prompt", actions: ["polish", "prompts", "palette"] },
+  { title: LITE ? "快速操作" : "Prompt", actions: ["polish", "prompts", "palette"] },
 ];
 
 const MODIFIERS = ["Control", "Shift", "Alt", "Meta", "AltGraph", "OS"];

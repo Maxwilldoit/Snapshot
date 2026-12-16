@@ -4,8 +4,10 @@
 //! 共享代码只经 `os::` 调用，不再到处写 `#[cfg(target_os = …)]`。
 //! 实现都用系统原生能力：WGC + Media Foundation 录制、注册表自启。
 
+#[cfg(not(feature = "lite"))]
 mod apps;
 mod autostart;
+#[cfg(not(feature = "lite"))]
 mod clipboard;
 #[path = "../tesseract.rs"]
 mod text;
@@ -13,6 +15,7 @@ pub(crate) use text::{recognize_text, text_recognition_available};
 mod cursor;
 mod icon;
 mod own_capture;
+#[cfg(not(feature = "lite"))]
 mod pet_visibility;
 mod recorder;
 mod window;
@@ -24,19 +27,26 @@ use image::RgbaImage;
 use std::{os::windows::ffi::OsStrExt, path::Path};
 use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
 
+#[cfg(not(feature = "lite"))]
 pub(crate) use apps::{installed_apps, launch_icon_png, launch_target};
 pub(crate) use autostart::apply as apply_autostart;
+#[cfg(not(feature = "lite"))]
 pub(crate) use clipboard::{
     current_marker as clipboard_marker, sample as clipboard_sample,
     supported as clipboard_history_supported,
 };
 pub(crate) use icon::app_icon_png;
 pub(crate) use own_capture::{capture_own_window, capture_own_window_bounds};
+#[cfg(not(feature = "lite"))]
 pub(crate) use pet_visibility::{refresh as refresh_pet_visibility, start as start_pet_visibility};
+#[cfg(not(feature = "lite"))]
+pub(crate) use window::set_window_region;
 pub(crate) use window::{
-    place_decorated_window, restore_minimized, set_window_bounds, set_window_region,
-    wait_until_hidden,
+    place_decorated_window, restore_minimized, set_window_bounds, wait_until_hidden,
 };
+
+/// 打包应用的启动目标写成 `shell:AppsFolder\AUMID`，ShellExecute 和 shell 取图标都认。
+pub(crate) const APPS_FOLDER: &str = "shell:AppsFolder\\";
 
 pub(crate) fn autostart_available() -> bool {
     true
@@ -153,6 +163,8 @@ pub(crate) fn capabilities() -> PlatformCapabilities {
             available: text_recognition_available(),
         },
         region: CapabilityStatus { available: true },
-        clipboard_history: CapabilityStatus::yes(),
+        clipboard_history: CapabilityStatus {
+            available: !cfg!(feature = "lite"),
+        },
     }
 }

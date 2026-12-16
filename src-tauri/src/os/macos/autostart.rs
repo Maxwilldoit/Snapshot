@@ -8,6 +8,9 @@ use crate::AUTOSTART_ARG;
 use std::fs;
 use std::path::PathBuf;
 
+#[cfg(feature = "lite")]
+const LABEL: &str = "com.appsnapshot.snapshot.lite";
+#[cfg(not(feature = "lite"))]
 const LABEL: &str = "com.appsnapshot.snapshot";
 
 fn agents_dir() -> PathBuf {
@@ -106,7 +109,7 @@ mod tests {
     #[test]
     fn plist_declares_label_and_run_at_load() {
         let body = plist_body("/Applications/snapshot.app/Contents/MacOS/snapshot");
-        assert!(body.contains("<string>com.appsnapshot.snapshot</string>"));
+        assert!(body.contains(&format!("<string>{LABEL}</string>")));
         assert!(body.contains("<key>RunAtLoad</key>"));
         assert!(
             body.contains("<string>/Applications/snapshot.app/Contents/MacOS/snapshot</string>")
@@ -125,6 +128,6 @@ mod tests {
     #[test]
     fn plist_path_sits_in_launch_agents() {
         let path = plist_path();
-        assert!(path.ends_with("Library/LaunchAgents/com.appsnapshot.snapshot.plist"));
+        assert!(path.ends_with(format!("Library/LaunchAgents/{LABEL}.plist")));
     }
 }

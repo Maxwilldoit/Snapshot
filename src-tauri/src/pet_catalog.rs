@@ -49,29 +49,16 @@ impl PetCatalogCache {
     }
 }
 
-/// 延迟创建独立窗口；重复打开复用它，关闭隐藏以保留下载和筛选状态。
+/// 在用户浏览伴侣时预热。窗口保持隐藏，不抢焦点。
+#[tauri::command]
+pub(crate) async fn prepare_pet_catalog(app: AppHandle) -> Result<(), String> {
+    configured_window(&app, "pet-catalog").map(|_| ())
+}
+
+/// 关闭后复用窗口，保留下载和筛选状态。预热失败时在这里重试。
 #[tauri::command]
 pub(crate) async fn show_pet_catalog(app: AppHandle) -> Result<(), String> {
-    // async command 在工作线程创建 WebView，避免 Windows 主线程死锁。
-    // 创建期间串行化，防止快速点击产生两个相同 label 的窗口。
-    static OPEN_LOCK: Mutex<()> = Mutex::new(());
-    let _guard = OPEN_LOCK.lock();
-    let window = match app.get_webview_window("pet-catalog") {
-        Some(window) => window,
-        None => tauri::WebviewWindowBuilder::new(
-            &app,
-            "pet-catalog",
-            tauri::WebviewUrl::App("index.html".into()),
-        )
-        .title("桌宠素材库 · Snapshot")
-        .inner_size(920.0, 720.0)
-        .min_inner_size(560.0, 440.0)
-        .resizable(true)
-        .center()
-        .visible(false)
-        .build()
-        .map_err(|error| format!("无法创建素材库窗口：{error}"))?,
-    };
+    let window = configured_window(&app, "pet-catalog")?;
     window.unminimize().map_err(|error| error.to_string())?;
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())

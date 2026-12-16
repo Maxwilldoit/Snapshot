@@ -50,6 +50,37 @@ async function renderApp(handle: (command: string, payload?: InvokeArgs) => unkn
   render(<App />);
 }
 
+describe("Snapshot Lite", () => {
+  afterEach(() => vi.doUnmock("./lib/edition"));
+
+  it("只加载核心页面，快速操作和停止录制均可直达", async () => {
+    vi.doMock("./lib/edition", () => ({ LITE: true }));
+    const calls: Array<[string, InvokeArgs | undefined]> = [];
+    await renderApp((command, payload) => {
+      calls.push([command, payload]);
+      if (command === "load_settings") return { ...settings, petAssets: undefined, templates: undefined };
+      if (command === "platform_capabilities") return { ...capabilities, clipboardHistory: { available: true } };
+      if (command === "list_snapshots" || command === "list_recordings" || command === "list_trash") return [];
+    });
+    const nav = within(await screen.findByRole("navigation", { name: "主导航" }));
+    const user = userEvent.setup();
+    expect(nav.getAllByRole("button").map((item) => item.textContent)).toEqual([
+      "快速操作", "历史", "回收站", "截图和录屏", "快捷键",
+    ]);
+    await user.click(nav.getByRole("button", { name: "快速操作" }));
+    expect(calls).toContainEqual(["run_action", { action: "palette", targetId: null }]);
+    await act(async () => {
+      await emit("recording-changed", { phase: "recording", target: "Notes", startedAt: 123 });
+    });
+    await user.click(nav.getByRole("button", { name: "停止录制 · Notes" }));
+    expect(calls).toContainEqual(["stop_recording", { startedAt: 123 }]);
+    expect(calls.map(([name]) => name)).not.toContain("list_trash");
+    await user.click(nav.getByRole("button", { name: "回收站" }));
+    expect(calls.map(([name]) => name)).toContain("list_trash");
+    expect(calls.filter(([name]) => /clipboard_history|prompts|prompt_history|pet_catalog|search_image_text/.test(name))).toEqual([]);
+  });
+});
+
 describe("主窗口后台预读", () => {
   it("只预读数据，切页复用结果，连续复制和收藏不重读整份列表", async () => {
     const clip = (id: string, createdAt: number) => ({

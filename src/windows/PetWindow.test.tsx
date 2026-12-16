@@ -1468,6 +1468,16 @@ async function renderWhale(overrides: Partial<Settings> = {}) {
 }
 
 describe("桌宠：DSH 动作交互", () => {
+  it("收起时不加载视频，显示后可播放，再收起会卸载所有解码器", async () => {
+    const { container } = await renderWhale({ petHidden: true });
+    expect(container.querySelector("video")).toBeNull();
+    await act(async () => { await emit("settings-changed", settingsWith(whale)); });
+    await loadPetVideos();
+    expect(container.querySelector("video")).not.toBeNull();
+    await act(async () => { await emit("settings-changed", { ...settingsWith(whale), petHidden: true }); });
+    expect(container.querySelector("video, canvas, .pet-window")).toBeNull();
+  });
+
   it("透明视频的碰撞形变作用在可见合成画布，而不是隐藏的颜色解码器", async () => {
     const monitor = {
       name: "test", scaleFactor: 1,

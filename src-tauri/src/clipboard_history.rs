@@ -223,10 +223,7 @@ fn encode_thumbnail(image: &RgbaImage) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-pub(crate) fn hash_bytes(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
-}
+pub(crate) use crate::storage::hash_bytes;
 
 /// 图片统一按原始 RGBA 像素与宽高计算哈希，保证 PNG（带色彩配置元数据）与 arboard TIFF 重编码后哈希一致。
 pub(crate) fn hash_rgba(width: u32, height: u32, rgba: &[u8]) -> String {

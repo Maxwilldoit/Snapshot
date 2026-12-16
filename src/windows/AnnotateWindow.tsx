@@ -3,6 +3,7 @@ import "../styles/annotate.css";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
+import { Choices } from "../components/ui/Choices";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { markupUrl } from "../lib/media";
 import { Check, Copy, Crop, Highlighter, MousePointer2, PenLine, Redo2, Undo2 } from "lucide-react";
@@ -205,9 +206,10 @@ export function AnnotateWindow() {
     highlight: loadBrushStyle("highlight"),
   }));
   const [mosaicSize, setMosaicSize] = useState<Size>(loadMosaicSize);
+  const [solid, setSolid] = useState(false);
   /** 拖粗细滑杆时实时改选中的对象，松手才记一步撤销 */
   const sizeBefore = useRef<Shape[] | null>(null);
-  /** 样式弹层：画笔/荧光笔调颜色和粗细，马赛克单独调粗细，悬浮在工具下方 */
+  /** 样式弹层：画笔/荧光笔调颜色和粗细，打码可切换马赛克和实色遮盖，悬浮在工具下方 */
   const [styleOpen, setStyleOpen] = useState(false);
   const [styleX, setStyleX] = useState<number | null>(null);
   const [done, setDone] = useState(false);
@@ -557,7 +559,7 @@ export function AnnotateWindow() {
     const id = nextId.current++;
     const shape: Shape =
       tool === "mosaic"
-        ? { id, type: "mosaic", size: mosaicSize, x: point.x, y: point.y, w: 0, h: 0 }
+        ? { id, type: "mosaic", solid: showSolid, size: mosaicSize, x: point.x, y: point.y, w: 0, h: 0 }
         : { id, type: tool, ...brushStyles[tool], points: [point] };
     hoverRef.current = null;
     drag.current = { kind: "draw", id, before, anchor: point, pick: hit?.id ?? null };
@@ -785,6 +787,17 @@ export function AnnotateWindow() {
     commit(shapesRef.current, replace(shapesRef.current, { ...shape, color: value }));
   }
 
+  function changeMask(style: "pixel" | "solid") {
+    if (busy) return;
+    endSize();
+    const next = style === "solid";
+    setSolid(next);
+    const shape = shapeById(selectedRef.current);
+    if (shape?.type === "mosaic" && shape.solid !== next) {
+      commit(shapesRef.current, replace(shapesRef.current, { ...shape, solid: next }));
+    }
+  }
+
   /** 粗细只更新当前工具（画笔/荧光笔/马赛克）各自的独立记忆；拖动滑杆时实时改到同类选中项上，松手才记一步撤销 */
   function applySize(value: number) {
     if (busy || !activeSizedTool) return;
@@ -834,6 +847,9 @@ export function AnnotateWindow() {
       }
     }
   }
+
+  const selectedShape = shapes.find((shape) => shape.id === selectedId);
+  const showSolid = selectedShape?.type === "mosaic" ? selectedShape.solid : solid;
 
   // ---------- 导出 ----------
 
@@ -1114,15 +1130,19 @@ export function AnnotateWindow() {
       const pop = stylePopRef.current;
       const button = toolsRef.current?.querySelector<HTMLElement>(`[data-tool="${tool}"]`);
       if (!root || !pop || !button) return;
-      const center = button.offsetLeft + button.offsetWidth / 2 + (toolsRef.current?.offsetLeft ?? 0);
+      // 打码样式切换时只有粗细滑杆伸缩，两个选项留在按钮下方。
+      const bounds = button.getBoundingClientRect();
+      const center = bounds.left + bounds.width / 2;
+      const choices = pop.querySelector<HTMLElement>('[role="radiogroup"]');
       const half = pop.offsetWidth / 2;
-      const max = root.clientWidth - half - 8;
-      setStyleX(Math.max(half + 8, Math.min(max, center)));
+      const anchor = choices ? choices.offsetLeft + choices.offsetWidth / 2 : half;
+      const left = Math.max(8, Math.min(root.clientWidth - pop.offsetWidth - 8, center - anchor));
+      setStyleX(left + half);
     };
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [styleOpen, tool, ready]);
+  }, [styleOpen, tool, ready, showSolid]);
 
   // 导出和「已保存」确认这一小会儿只拦操作（各命令自己看 busy），不把整条工具栏变灰，免得闪一下
   const locked = !ready || busy;
@@ -1144,7 +1164,6 @@ export function AnnotateWindow() {
   const colorNames: Record<string, string> = {
     "#ff3b30": t("红色"), "#ffcc00": t("黄色"), "#34c759": t("绿色"), "#007aff": t("蓝色"), "#1d1d1f": t("黑色"), "#ffffff": t("白色"),
   };
-  const selectedShape = shapes.find((shape) => shape.id === selectedId);
   const editableStroke = activeBrush && selectedShape?.type === activeBrush ? selectedShape : null;
   const editableSized = activeSizedTool && selectedShape?.type === activeSizedTool ? selectedShape : null;
   const shownColor = editableStroke ? editableStroke.color : activeBrush ? brushStyles[activeBrush].color : DEFAULT_PEN_COLOR;
@@ -1169,7 +1188,9 @@ export function AnnotateWindow() {
           <span className="annotate-sep" aria-hidden="true" />
           {toolButton("pen", t("画笔"), <PenLine aria-hidden="true" />)}
           {toolButton("highlight", t("荧光笔"), <Highlighter aria-hidden="true" />)}
-          {toolButton("mosaic", t("马赛克"), <MosaicIcon />)}
+          {toolButton("mosaic", showSolid ? t("实色遮盖") : t("马赛克"), showSolid
+            ? <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2" width="14" height="12" rx="2" fill="currentColor" /></svg>
+            : <MosaicIcon />)}
           <span className="annotate-sep" aria-hidden="true" />
           {toolButton("crop", t("裁剪"), <Crop aria-hidden="true" />)}
         </div>
@@ -1208,7 +1229,7 @@ export function AnnotateWindow() {
           ref={stylePopRef}
           className="annotate-pop"
           role="dialog"
-          aria-label={activeBrush ? t("颜色和粗细") : t("粗细")}
+          aria-label={activeBrush ? t("颜色和粗细") : t("打码样式")}
           style={{ left: styleX ?? undefined, visibility: styleX == null ? "hidden" : undefined }}
         >
           {activeBrush ? (
@@ -1231,8 +1252,15 @@ export function AnnotateWindow() {
               </div>
               <span className="annotate-sep" aria-hidden="true" />
             </>
-          ) : null}
-          <div className="annotate-size">
+          ) : (
+            <Choices
+              ariaLabel={t("打码样式")}
+              value={showSolid ? "solid" : "pixel"}
+              options={[{ value: "pixel", label: t("马赛克") }, { value: "solid", label: t("实色遮盖") }]}
+              onChange={changeMask}
+            />
+          )}
+          {!showSolid && <div className="annotate-size">
             <input
               type="range"
               aria-label={t("粗细")}
@@ -1259,7 +1287,7 @@ export function AnnotateWindow() {
                 />
               )}
             </span>
-          </div>
+          </div>}
         </div>
       )}
       <div className="annotate-stage" ref={stageRef}>

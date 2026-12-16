@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MacPetVideo } from "./MacPetVideo";
+import { clearPetVideoData, preloadMacPetVideoData } from "../lib/macPetVideoSource";
 import { petVideoPixels } from "../lib/petVideoAlpha";
 import petStyles from "../styles/pet.css?raw";
 
@@ -59,7 +60,12 @@ function mockMediaSource() {
     static isTypeSupported = (type: string) => type === "video/webm";
     readyState = "open";
     onsourceopen: (() => void) | null = null;
-    buffer = { appendBuffer: vi.fn(), onupdateend: null as (() => void) | null };
+    buffer = {
+      appendBuffer: vi.fn(),
+      onupdateend: null as (() => void) | null,
+      updating: false,
+      buffered: { length: 1, start: () => 0, end: () => 1 },
+    };
     addSourceBuffer = vi.fn(() => this.buffer);
     endOfStream = vi.fn();
   }
@@ -69,6 +75,88 @@ function mockMediaSource() {
 }
 
 describe("MacPetVideo", () => {
+  it("evicts cold bytes first and keeps sharing the recently used clip", async () => {
+    mockMediaSource();
+    const reads: string[] = [];
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      reads.push(String(url));
+      const bytes = String(url).startsWith("large") ? 17 : 4;
+      return { ok: true, arrayBuffer: async () => new ArrayBuffer(bytes * 1024 * 1024) } as Response;
+    });
+    const preload = async (key: string) => {
+      preloadMacPetVideoData(key, "mask");
+      await flush();
+    };
+    await preload("idle");
+    await preload("drag");
+    await preload("jump");
+    await preload("idle");
+    await preload("turn");
+    await preload("large");
+    await preload("idle");
+    expect(reads).toEqual(["idle", "mask", "drag", "jump", "turn", "large"]);
+    await preload("drag");
+    expect(reads.at(-1)).toBe("drag");
+    clearPetVideoData();
+    await preload("idle");
+    expect(reads.slice(-2)).toEqual(["idle", "mask"]);
+  });
+
+  it("primes both standby planes and resumes the same buffers on play without losing bytes", async () => {
+    const sources = mockMediaSource();
+    const bytes = new ArrayBuffer(1024 * 1024);
+    vi.mocked(fetch).mockImplementation(async () => ({ ok: true, arrayBuffer: async () => bytes } as Response));
+    const { container, rerender } = render(<MacPetVideo {...props} hidden standby />);
+    await flush();
+    const videos = [...container.querySelectorAll("video")];
+    for (const source of sources) {
+      source.onsourceopen!();
+      source.buffer.onupdateend!();
+      expect(source.endOfStream).not.toHaveBeenCalled();
+      expect(source.buffer.appendBuffer).toHaveBeenCalledOnce();
+    }
+    rerender(<MacPetVideo {...props} playing />);
+    await flush();
+    expect(sources).toHaveLength(2);
+    for (const [i, video] of videos.entries()) {
+      fireEvent.play(video);
+      fireEvent.play(video);
+      const source = sources[i];
+      expect(source.buffer.appendBuffer).toHaveBeenCalledTimes(2);
+      const [[head], [tail]] = source.buffer.appendBuffer.mock.calls;
+      expect([head.buffer, tail.buffer]).toEqual([bytes, bytes]);
+      expect(head.byteOffset).toBe(0);
+      expect(tail.byteOffset).toBe(head.byteLength);
+      expect(tail.byteLength + head.byteLength).toBe(bytes.byteLength);
+      source.buffer.onupdateend!();
+      expect(source.endOfStream).toHaveBeenCalledOnce();
+    }
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("finishes a short preroll or one overtaken by play, and never appends after teardown", async () => {
+    const sources = mockMediaSource();
+    vi.mocked(fetch).mockImplementation(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1024 * 1024) } as Response));
+    const { container, unmount } = render(<MacPetVideo {...props} hidden standby />);
+    await flush();
+    const [colour, alpha] = [...container.querySelectorAll("video")];
+    for (const source of sources) source.onsourceopen!();
+    sources[0].buffer.buffered.length = 0;
+    sources[0].buffer.onupdateend!();
+    expect(sources[0].buffer.appendBuffer).toHaveBeenCalledTimes(2);
+    sources[1].buffer.updating = true;
+    await alpha.play();
+    fireEvent.play(alpha);
+    expect(sources[1].buffer.appendBuffer).toHaveBeenCalledOnce();
+    sources[1].buffer.updating = false;
+    sources[1].buffer.onupdateend!();
+    expect(sources[1].buffer.appendBuffer).toHaveBeenCalledTimes(2);
+    unmount();
+    fireEvent.play(colour);
+    expect(sources[0].buffer.appendBuffer).toHaveBeenCalledTimes(2);
+    expect(sources[1].buffer.onupdateend).toBeNull();
+  });
+
   it("composites both first frames and keeps them visible until both decoders resume", async () => {
     mockMediaSource();
     const create = document.createElement.bind(document);

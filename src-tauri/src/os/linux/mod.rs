@@ -4,8 +4,10 @@
 //! 共享代码只经 `os::` 调用。成熟的系统能力直接用（ffmpeg / xdotool / XDG / Freedesktop /
 //! portal），不为了语言统一重写。不可用时返回可读错误，不静默假装成功。
 
+#[cfg(not(feature = "lite"))]
 mod apps;
 mod autostart;
+#[cfg(not(feature = "lite"))]
 mod clipboard;
 #[path = "../tesseract.rs"]
 mod text;
@@ -24,8 +26,10 @@ use crate::recording::RecordOptions;
 use image::RgbaImage;
 use std::{path::Path, process::Command};
 
+#[cfg(not(feature = "lite"))]
 pub(crate) use apps::{installed_apps, launch_icon_png, launch_target};
 pub(crate) use autostart::apply_launch_on_boot as apply_autostart;
+#[cfg(not(feature = "lite"))]
 pub(crate) use clipboard::{
     current_marker as clipboard_marker, sample as clipboard_sample,
     supported as clipboard_history_supported,
@@ -148,6 +152,9 @@ pub(crate) fn capabilities() -> PlatformCapabilities {
         region: CapabilityStatus {
             available: region_available(),
         },
+        #[cfg(feature = "lite")]
+        clipboard_history: CapabilityStatus::no(),
+        #[cfg(not(feature = "lite"))]
         clipboard_history: if clipboard::supported() {
             CapabilityStatus::yes()
         } else {

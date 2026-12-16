@@ -234,10 +234,10 @@ describe("截图标注：精简工具栏与独立笔刷", () => {
     expect((screen.getByRole("slider", { name: "粗细" }) as HTMLInputElement).value).toBe("9");
   });
 
-  it("颜色/粗细弹层只被画笔、荧光笔和马赛克唤起；马赛克弹层只调粗细不带色板", async () => {
+  it("颜色/粗细弹层只被画笔、荧光笔和马赛克唤起；打码样式不带色板", async () => {
     const { canvas } = await editor();
     const brushPop = () => screen.queryByRole("dialog", { name: "颜色和粗细" });
-    const mosaicPop = () => screen.queryByRole("dialog", { name: "粗细" });
+    const mosaicPop = () => screen.queryByRole("dialog", { name: "打码样式" });
     expect(brushPop()).toBeNull();
     expect(mosaicPop()).toBeNull();
     for (const letter of ["v", "c"]) {
@@ -255,7 +255,7 @@ describe("截图标注：精简工具栏与独立笔刷", () => {
     // 画笔 ↔ 荧光笔互切保持打开
     key({ key: "h" });
     expect(brushPop()).toBeTruthy();
-    // 切到马赛克：弹层变为纯「粗细」调节，不含颜色单选组
+    // 切到马赛克：可切换样式和调整粗细，不含颜色单选组
     key({ key: "m" });
     expect(brushPop()).toBeNull();
     expect(mosaicPop()).toBeTruthy();
@@ -270,6 +270,32 @@ describe("截图标注：精简工具栏与独立笔刷", () => {
     fireEvent.pointerDown(canvas, { button: 0, clientX: 10, clientY: 10 });
     fireEvent.pointerUp(canvas);
     expect(brushPop()).toBeNull();
+  });
+
+  it("实色遮盖向外取整，导出时直接覆盖，选中后可切回马赛克再撤销", async () => {
+    const { context, drag, click, calls } = await editor();
+    key({ key: "m" });
+    fireEvent.click(screen.getByRole("radio", { name: "实色遮盖" }));
+    expect(screen.queryByRole("slider")).toBeNull();
+    drag([31.5, 23.25], [5.75, 6.5]);
+    const copy = async () => {
+      const count = calls.length;
+      context.fillRect.mockClear();
+      context.getImageData.mockClear();
+      key({ key: "c", ctrlKey: true });
+      await waitFor(() => expect(calls.slice(count).some((call) => call.command === "commit_markup")).toBe(true));
+    };
+    await copy();
+    expect(context.fillRect).toHaveBeenCalledWith(11, 13, 52, 34);
+    expect(context.getImageData).not.toHaveBeenCalled();
+    click(14, 13);
+    key({ key: "m" });
+    fireEvent.click(screen.getByRole("radio", { name: "马赛克" }));
+    await copy();
+    expect(context.getImageData).toHaveBeenCalled();
+    key({ key: "z", ctrlKey: true });
+    await copy();
+    expect(context.fillRect).toHaveBeenCalledWith(11, 13, 52, 34);
   });
 
   it("马赛克是顶栏独立像素格图标工具（⇧ 正方形），独立记忆颗粒粗细并支持四角缩放与撤销", async () => {

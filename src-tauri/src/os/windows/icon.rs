@@ -162,7 +162,7 @@ pub(crate) fn png_for_path(path: &Path, size: u32) -> Option<Vec<u8>> {
 }
 
 fn packaged(path: &Path) -> bool {
-    path.to_string_lossy().starts_with(super::apps::APPS_FOLDER)
+    path.to_string_lossy().starts_with(super::APPS_FOLDER)
 }
 
 /// 商店应用用 Shell 命名空间取图标，沿用快捷方式的串行 STA 线程。

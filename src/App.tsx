@@ -1,5 +1,5 @@
+import { LITE } from "./lib/edition";
 import "./styles.css";
-import "./styles/pet.css";
 import "./styles/app.css";
 import "./styles/surface.css";
 import "./styles/main-window.css";
@@ -46,9 +46,9 @@ function directionFor(from: NavPage, to: NavPage): TransitionDirection {
 function PageView({ page }: { page: NavPage }) {
   switch (page) {
     case "pet":
-      return <PetPage />;
+      return LITE ? null : <PetPage />;
     case "clipboard":
-      return <ClipboardPage />;
+      return LITE ? null : <ClipboardPage />;
     case "trash":
       return <TrashPage />;
     case "capture":
@@ -62,7 +62,7 @@ function PageView({ page }: { page: NavPage }) {
 
 export function App() {
   const { t } = useI18n();
-  useWindowTitle(t("应用快照"));
+  useWindowTitle(LITE ? `${t("应用快照")} Lite` : t("应用快照"));
   // 默认值只在后端有一份；拿到之前显示加载态，不在前端再抄一份默认设置
   const [settings, setSettings] = useState<Settings | null>(null);
   const [page, setPage] = useState<NavPage>("history");
@@ -74,7 +74,7 @@ export function App() {
   const recentCaptureShots = useRef<string[]>([]);
   const [pendingPreviewId, setPendingPreviewId] = useState<string | null>(null);
   const { notify, noticeStore, dismissNotice } = useNotices();
-  const pageCache = usePageCache(settings !== null, !!caps?.clipboardHistory?.available);
+  const pageCache = usePageCache(settings !== null, !LITE && !!caps?.clipboardHistory?.available);
   const mainRef = useRef<HTMLElement>(null);
 
   const recording = useRecordingStatus();
@@ -194,6 +194,7 @@ export function App() {
   }, [pageCache]);
 
   useEffect(() => {
+    if (LITE) return;
     const pending = onPromptLibraryOpened(() => {
       setLibraryRequest((value) => value + 1);
       navigate("prompts");
@@ -259,20 +260,20 @@ export function App() {
         {!keptAlive && <PageView page={page} />}
       </div>
       {/* Prompt 页常驻挂载：换页保留库的编辑草稿，隐藏时不接管搜索、保存或 Esc。 */}
-      <div
+      {!LITE && <div
         hidden={page !== "prompts"}
         aria-hidden={page !== "prompts" ? "true" : undefined}
         inert={page !== "prompts" ? true : undefined}
         className={`page-view page-prompts ${page === "prompts" && pageEnters.current ? "is-entering" : ""}`}
       >
         <PromptsPage active={page === "prompts"} libraryRequest={libraryRequest} />
-      </div>
+      </div>}
     </main>
   );
 
   return (
     <AppContext.Provider value={value}>
-      <div className={`window mw ${caps?.os === "macos" ? "is-mac" : ""}`}>
+      <div className={`window mw ${LITE ? "is-lite" : ""} ${caps?.os === "macos" ? "is-mac" : ""}`}>
         <div className="shell">
           <aside className="sidebar">
             <WindowChrome placement="sidebar" />

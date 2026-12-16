@@ -11,11 +11,11 @@ import "./styles/base.css";
 
 // Only load the window selected by the native label. A pin needs no gallery, pet or editor.
 const App = lazy(() => import("./App").then((module) => ({ default: module.App })));
-const PetWindow = lazy(() => import("./windows/PetWindow").then((module) => ({ default: module.PetWindow })));
+const PetWindow = import.meta.env.MODE === "lite" ? null : lazy(() => import("./windows/PetWindow").then((module) => ({ default: module.PetWindow })));
 const QuickMenuWindow = lazy(() => import("./windows/QuickMenuWindow").then((module) => ({ default: module.QuickMenuWindow })));
 const AnnotateWindow = lazy(() => import("./windows/AnnotateWindow").then((module) => ({ default: module.AnnotateWindow })));
-const LaunchpadWindow = lazy(() => import("./windows/LaunchpadWindow").then((module) => ({ default: module.LaunchpadWindow })));
-const PetCatalogWindow = lazy(() => import("./windows/PetCatalogWindow").then((module) => ({ default: module.PetCatalogWindow })));
+const LaunchpadWindow = import.meta.env.MODE === "lite" ? null : lazy(() => import("./windows/LaunchpadWindow").then((module) => ({ default: module.LaunchpadWindow })));
+const PetCatalogWindow = import.meta.env.MODE === "lite" ? null : lazy(() => import("./windows/PetCatalogWindow").then((module) => ({ default: module.PetCatalogWindow })));
 const OverlayWindow = lazy(() => import("./windows/OverlayWindow"));
 
 function mount() {
@@ -54,11 +54,11 @@ function mount() {
 
   const CurrentWindow =
     overlay ? OverlayWindow
-    : label === "pet" ? PetWindow
+    : label === "pet" && PetWindow ? PetWindow
     : label === "quick-menu" ? QuickMenuWindow
     : label === "annotate" ? AnnotateWindow
-    : label === "launchpad" ? LaunchpadWindow
-    : label === "pet-catalog" ? PetCatalogWindow
+    : label === "launchpad" && LaunchpadWindow ? LaunchpadWindow
+    : label === "pet-catalog" && PetCatalogWindow ? PetCatalogWindow
     : App;
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
@@ -72,7 +72,7 @@ function mount() {
 // 直接在浏览器里打开页面（npm run dev）时没有 Tauri 后端：先装一层假后端再挂载
 if ("__TAURI_INTERNALS__" in window) {
   mount();
-} else {
+} else if (import.meta.env.DEV || import.meta.env.MODE !== "lite") {
   void import("./lib/preview").then(({ installPreviewBackend }) => {
     installPreviewBackend();
     mount();

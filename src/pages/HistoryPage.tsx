@@ -1,3 +1,4 @@
+import { LITE } from "../lib/edition";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CheckCheck, FolderOpen, Trash2, X } from "lucide-react";
 import {
@@ -315,7 +316,7 @@ export function HistoryPage({ active = true }: { active?: boolean } = {}) {
     }
     known.current = new Set(items.map((item) => item.id));
   }, [items]);
-  const textSearchAvailable = Boolean(caps?.textRecognition?.available);
+  const textSearchAvailable = !LITE && Boolean(caps?.textRecognition?.available);
   const textMatches = useImageText(query, active && textSearchAvailable);
   const { filtered, groups, visibleIds } = useMemo(() => {
     void language;

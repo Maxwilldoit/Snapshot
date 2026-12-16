@@ -1,3 +1,4 @@
+import { LITE } from "../lib/edition";
 import "../styles.css";
 import "../styles/quick-menu.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -100,7 +101,7 @@ export function QuickMenuWindow() {
   const refresh = useCallback(() => {
     const pinRev = ++overlayRevision.current;
     overlayStatus().then((value) => value && pinRev === overlayRevision.current && setOverlays(value)).catch(() => {});
-    loadSettings().then(setSettings).catch(() => {});
+    if (!LITE) loadSettings().then(setSettings).catch(() => {});
     platformCapabilities().then((value) => setCaps(value ?? null)).catch(() => {});
     const revision = ++recordingRevision.current;
     getRecordingStatus().then((value) => value && revision === recordingRevision.current && applyRecording(value)).catch(() => {});
@@ -151,7 +152,7 @@ export function QuickMenuWindow() {
     });
     const recordingListener = onRecordingChanged(applyRecording);
     const overlaysListener = onOverlaysChanged((next) => { ++overlayRevision.current; setOverlays(next); });
-    const settingsListener = onSettingsChanged(setSettings);
+    const settingsListener = LITE ? null : onSettingsChanged(setSettings);
     const focus = getCurrentWindow().onFocusChanged(({ payload }) => {
       setVisible(payload);
       if (!payload) void hideQuickMenu();
@@ -160,7 +161,7 @@ export function QuickMenuWindow() {
       void opened.then((unlisten) => unlisten()).catch(() => {});
       void recordingListener.then((off) => off()).catch(() => {});
       void overlaysListener.then((off) => off()).catch(() => {});
-      void settingsListener.then((unlisten) => unlisten()).catch(() => {});
+      void settingsListener?.then((unlisten) => unlisten()).catch(() => {});
       void focus.then((unlisten) => unlisten()).catch(() => {});
       // 自动收起那次 hideQuickMenu 还挂在计时器上。不撤掉的话，窗口已经关了它才触发，
       // 对着已经卸掉的 WebView 发调用（测试里表现为卸载后的 unhandled rejection）。
@@ -478,6 +479,8 @@ export function QuickMenuWindow() {
         label: t(overlays?.visible ? "隐藏贴图" : "显示贴图"),
         run: () => void runAction("pins").catch((e) => showStatus({kind:"error",text:errorText(e)})),
       },
+    ];
+    if (!LITE) list.push(
       {
         id: "polish",
         label: t("润色 Prompt"),
@@ -488,7 +491,7 @@ export function QuickMenuWindow() {
         label: t("Prompt 库"),
         run: () => void openPromptLibrary(),
       },
-    ];
+    );
     // An active session always keeps its Stop entry, even if a capability
     // probe fails after recording has already started.
     return list.filter((item) => item.id === "unlock-pins" ? overlays?.locked?.length :
@@ -502,7 +505,7 @@ export function QuickMenuWindow() {
 
   // 进润色后键盘焦点落在结果区，Tab / ↵ / Esc 才接得住
   useEffect(() => {
-    if (view === "polish") resultRef.current?.focus();
+    if (!LITE && view === "polish") resultRef.current?.focus();
     else rootRef.current?.focus();
   }, [opening, view]);
 
@@ -521,7 +524,7 @@ export function QuickMenuWindow() {
   }, [cursor, view, windows]);
 
   function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (view === "polish") {
+    if (!LITE && view === "polish") {
       if (event.key === "Escape") {
         event.preventDefault();
         runToken.current += 1;
@@ -580,7 +583,7 @@ export function QuickMenuWindow() {
     >
       <div className="palette-wrap" key={opening} style={{ width: PANEL_WIDTH[view] }}>
         <div className="palette" ref={panelRef} role="dialog" aria-label={t("应用快照快捷菜单")}>
-          {view === "polish" ? (
+          {!LITE && view === "polish" ? (
             <div className="palette-polish">
               <div className="palette-source small">
                 <span className="quiet">{t("原文")}</span>

@@ -3,23 +3,34 @@ mod capabilities;
 mod capture;
 mod capture_timing;
 mod clipboard;
+#[cfg(not(feature = "lite"))]
 mod clipboard_history;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", feature = "lite")))]
 mod launchpad;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", feature = "lite")))]
 mod launchpad_cache;
 mod library;
 mod media;
 mod overlay;
+#[cfg(not(feature = "lite"))]
 mod pet;
+#[cfg(not(feature = "lite"))]
 mod pet_alpha;
+#[cfg(not(feature = "lite"))]
 mod pet_catalog;
+#[cfg(not(feature = "lite"))]
 mod pet_key;
+#[cfg(not(feature = "lite"))]
 mod pet_layout;
+#[cfg(not(feature = "lite"))]
 mod pet_position;
+#[cfg(not(feature = "lite"))]
 mod pet_walk;
+#[cfg(not(feature = "lite"))]
 mod polish;
+#[cfg(not(feature = "lite"))]
 mod prompt_history;
+#[cfg(not(feature = "lite"))]
 mod prompt_library;
 mod recognition;
 mod recording;
@@ -89,20 +100,27 @@ struct AppState {
     trash_dir: PathBuf,
     trash_lock: Mutex<()>,
     /// 导入时复制进来的伴侣素材与它们的缩略图
+    #[cfg(not(feature = "lite"))]
     pets_dir: PathBuf,
     /// 导入时复制进来的自定义快门声（只留当前那一份）
     sounds_dir: PathBuf,
+    #[cfg(not(feature = "lite"))]
     prompt_history: Mutex<prompt_history::PromptHistory>,
+    #[cfg(not(feature = "lite"))]
     clipboard_history: Mutex<clipboard_history::ClipboardHistory>,
+    #[cfg(not(feature = "lite"))]
     saved_prompts: Mutex<prompt_library::PromptLibrary>,
+    #[cfg(not(feature = "lite"))]
     pet_catalog_cache: pet_catalog::PetCatalogCache,
     settings: Mutex<settings::Settings>,
     tracker: Arc<Mutex<tracker::TrackerState>>,
     recorder: Mutex<recording::Recorder>,
     /// 移动事件不拿设置锁；停稳后由唯一后台任务保存最新位置。
+    #[cfg(not(feature = "lite"))]
     pet_position_persistence: pet_position::PositionPersistence,
     /// 放大去容纳超出基准画布的动作时，窗口左上角相对平时那个方窗的偏移（物理像素）。
     /// 存位置时减掉它，下次启动仍从方窗的位置摆。
+    #[cfg(not(feature = "lite"))]
     pet_frame_shift: Mutex<(i32, i32)>,
     quick_menu_anchor: Mutex<Option<(f64, f64)>>,
     quick_menu_pending_show: AtomicU64,
@@ -128,15 +146,20 @@ struct AppState {
     tray_open_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     tray_quit_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     tray_updater: updater::TrayUpdater,
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", feature = "lite")))]
     launch_catalog: launchpad_cache::CatalogCache,
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", feature = "lite")))]
     launch_icons: Mutex<HashMap<String, Vec<u8>>>,
     /// 快照索引的读改写必须原子化；否则并发截图会互相覆盖历史记录。
     snapshot_index_lock: Mutex<()>,
 }
 
 static INTERFACE_ENGLISH: AtomicBool = AtomicBool::new(false);
+pub(crate) const MEDIA_FOLDER: &str = if cfg!(feature = "lite") {
+    "Snapshot Lite"
+} else {
+    "Snapshot"
+};
 pub(crate) const AUTOSTART_ARG: &str = "--autostart";
 
 /// 交给系统去开的辅助进程（open、xdg-open、启动的应用）不用等，但得有人回收，免得留下僵尸进程。
@@ -213,6 +236,36 @@ fn should_show_main_window(started_at_login: bool, tray_available: bool) -> bool
     !started_at_login || !tray_available
 }
 
+/// Called from worker threads. A click can arrive while the same view is warming up.
+fn configured_window(app: &AppHandle, label: &str) -> Result<tauri::WebviewWindow, String> {
+    static BUILD: Mutex<()> = Mutex::new(());
+    if let Some(window) = app.get_webview_window(label) {
+        return Ok(window);
+    }
+    let _guard = BUILD.lock();
+    if let Some(window) = app.get_webview_window(label) {
+        return Ok(window);
+    }
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == label)
+        .ok_or_else(|| {
+            format!(
+                "{}: {label}",
+                ui_text("缺少窗口配置", "Missing window configuration")
+            )
+        })?;
+    let window = tauri::WebviewWindowBuilder::from_config(app, config)
+        .and_then(|builder| builder.build())
+        .map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    os::refresh_scroll_bounce(&window);
+    Ok(window)
+}
+
 pub(crate) fn truncate(value: &str, max: usize) -> String {
     if value.chars().count() <= max {
         return value.into();
@@ -243,11 +296,24 @@ fn init_x11_threads() {
 fn init_x11_threads() {}
 
 fn configure_platform_windows(config: &mut tauri::Config) {
-    // 配置窗口在 setup 之前创建，必须先过滤，不能创建后再隐藏。
-    config
-        .app
-        .windows
-        .retain(|window| !cfg!(target_os = "macos") || window.label != "launchpad");
+    // Filter before Tauri allocates webviews. Lite opens the editor on first use.
+    config.app.windows.retain_mut(|window| {
+        if cfg!(feature = "lite") {
+            match window.label.as_str() {
+                "pet" | "pet-catalog" | "launchpad" => return false,
+                "annotate" => window.create = false,
+                "main" => {
+                    window.title = "Snapshot Lite".into();
+                    window.width = 740.;
+                    window.height = 500.;
+                    window.min_width = Some(640.);
+                    window.min_height = Some(420.);
+                }
+                _ => {}
+            }
+        }
+        !cfg!(target_os = "macos") || window.label != "launchpad"
+    });
 }
 
 pub fn run() {
@@ -281,10 +347,13 @@ pub fn run() {
     let default_recording_dirs =
         recording::default_recording_dirs_for_mode(&data_dir.join("recordings"), dev_isolated);
     let thumbs_dir = data_dir.join("thumbs");
+    #[cfg(not(feature = "lite"))]
     let pets_dir = data_dir.join("pets");
     let sounds_dir = data_dir.join("sounds");
     let recording_meta_path = data_dir.join("recording-meta.json");
+    #[cfg(not(feature = "lite"))]
     let prompt_history_path = data_dir.join("prompt-history.json");
+    #[cfg(not(feature = "lite"))]
     let saved_prompts_path = data_dir.join("saved-prompts.json");
     let mut settings = settings::read_settings(&settings_path);
     if settings::adopt_custom_sound(&mut settings, &sounds_dir) {
@@ -294,6 +363,7 @@ pub fn run() {
     }
 
     #[cfg(target_os = "linux")]
+    #[cfg(not(feature = "lite"))]
     let can_place_pet = os::global_coordinates_available();
     tauri::Builder::default()
         // 必须第一个注册：WebView2 的用户数据目录是独占锁，
@@ -315,19 +385,26 @@ pub fn run() {
             text_dir: data_dir.join("recognized-text"),
             trash_dir: data_dir.join("trash"),
             trash_lock: Mutex::new(()),
+            #[cfg(not(feature = "lite"))]
             pets_dir,
             sounds_dir,
+            #[cfg(not(feature = "lite"))]
             prompt_history: Mutex::new(prompt_history::PromptHistory::load(prompt_history_path)),
+            #[cfg(not(feature = "lite"))]
             clipboard_history: Mutex::new(clipboard_history::ClipboardHistory::load(
                 data_dir.join("clipboard-history.json"),
                 data_dir.join("clipboard-history"),
             )),
+            #[cfg(not(feature = "lite"))]
             saved_prompts: Mutex::new(prompt_library::PromptLibrary::load(saved_prompts_path)),
+            #[cfg(not(feature = "lite"))]
             pet_catalog_cache: pet_catalog::PetCatalogCache::new(data_dir.join("pet-catalog.json")),
             settings: Mutex::new(settings),
             tracker: Arc::new(Mutex::new(tracker::TrackerState::default())),
             recorder: Mutex::new(recording::Recorder::default()),
+            #[cfg(not(feature = "lite"))]
             pet_position_persistence: pet_position::PositionPersistence::default(),
+            #[cfg(not(feature = "lite"))]
             pet_frame_shift: Mutex::new((0, 0)),
             quick_menu_anchor: Mutex::new(None),
             quick_menu_pending_show: AtomicU64::new(0),
@@ -344,71 +421,81 @@ pub fn run() {
             tray_open_item: Mutex::new(None),
             tray_quit_item: Mutex::new(None),
             tray_updater: updater::TrayUpdater::default(),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", feature = "lite")))]
             launch_catalog: launchpad_cache::CatalogCache::new(
                 data_dir.join("launchpad-catalog.json"),
             ),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", feature = "lite")))]
             launch_icons: Mutex::new(HashMap::new()),
             snapshot_index_lock: Mutex::new(()),
         })
         .setup(move |app| {
             clipboard::keep_alive();
-            clipboard_history::start(app.handle().clone());
-            let ocr_handle = app.handle().clone();
-            thread::spawn(move || {
-                let _ = recognition::reset(&ocr_handle, &ocr_handle.state::<AppState>());
-            });
+            #[cfg(not(feature = "lite"))]
+            {
+                clipboard_history::start(app.handle().clone());
+                let ocr_handle = app.handle().clone();
+                thread::spawn(move || {
+                    let _ = recognition::reset(&ocr_handle, &ocr_handle.state::<AppState>());
+                });
+            }
             INTERFACE_ENGLISH.store(system_locale_is_english(), Ordering::Relaxed);
             let state = app.state::<AppState>();
             let settings = state.settings.lock().clone();
-            let tracker = state.tracker.clone();
-            if let Some(window) = app.get_webview_window("pet") {
-                if let Some(placement) = pet_position::initial_placement(
-                    &window,
-                    settings.pet_position.as_ref(),
-                    settings.pet_scale,
-                ) {
-                    #[cfg(target_os = "windows")]
-                    {
-                        let _ = placement.logical_position;
-                        let _ = os::set_window_bounds(
-                            &window,
-                            placement.physical_position.x,
-                            placement.physical_position.y,
-                            placement.physical_size.width,
-                            placement.physical_size.height,
-                        );
-                    }
-                    #[cfg(target_os = "macos")]
-                    {
-                        let _ = (placement.physical_position, placement.physical_size);
-                        let _ = window.set_position(placement.logical_position);
-                    }
-                    #[cfg(target_os = "linux")]
-                    {
-                        let _ = (placement.physical_position, placement.physical_size);
-                        if can_place_pet {
+            #[cfg(not(feature = "lite"))]
+            {
+                if let Some(window) = app.get_webview_window("pet") {
+                    if let Some(placement) = pet_position::initial_placement(
+                        &window,
+                        settings.pet_position.as_ref(),
+                        settings.pet_scale,
+                    ) {
+                        #[cfg(target_os = "windows")]
+                        {
+                            let _ = placement.logical_position;
+                            let _ = os::set_window_bounds(
+                                &window,
+                                placement.physical_position.x,
+                                placement.physical_position.y,
+                                placement.physical_size.width,
+                                placement.physical_size.height,
+                            );
+                        }
+                        #[cfg(target_os = "macos")]
+                        {
+                            let _ = (placement.physical_position, placement.physical_size);
                             let _ = window.set_position(placement.logical_position);
+                        }
+                        #[cfg(target_os = "linux")]
+                        {
+                            let _ = (placement.physical_position, placement.physical_size);
+                            if can_place_pet {
+                                let _ = window.set_position(placement.logical_position);
+                            }
                         }
                     }
                 }
-            }
-            // 用户收起过桌宠就保持收起；选任意形象（侧栏圆点）即恢复显示。
-            if settings.pet_hidden {
-                if let Some(window) = app.get_webview_window("pet") {
-                    let _ = window.hide();
+                // 用户收起过桌宠就保持收起；选任意形象（侧栏圆点）即恢复显示。
+                if settings.pet_hidden {
+                    if let Some(window) = app.get_webview_window("pet") {
+                        let _ = window.hide();
+                    }
                 }
             }
-            tracker::start_tracker(app.handle().clone(), tracker);
-            #[cfg(not(target_os = "macos"))]
-            launchpad::preload(app.handle().clone());
-            pet_catalog::preload(app.handle().clone());
-            overlay::preload(app.handle().clone());
+            // Lite picks a window explicitly. Linux scrolling capture still needs the last focused window.
+            if !cfg!(feature = "lite") || cfg!(target_os = "linux") {
+                tracker::start_tracker(app.handle().clone(), state.tracker.clone());
+            }
+            #[cfg(not(feature = "lite"))]
+            {
+                #[cfg(not(target_os = "macos"))]
+                launchpad::preload(app.handle().clone());
+                pet_catalog::preload(app.handle().clone());
+                overlay::preload(app.handle().clone());
+                #[cfg(target_os = "windows")]
+                os::start_pet_visibility(app.handle().clone());
+            }
             updater::preload(app.handle().clone());
-            #[cfg(target_os = "windows")]
-            os::start_pet_visibility(app.handle().clone());
-
             let failed = shortcuts::register_all(app.handle(), &settings);
             if !failed.is_empty() {
                 eprintln!("snapshot: {}", shortcuts::conflict_message(&failed));
@@ -630,7 +717,7 @@ pub fn run() {
             } else if window.label() == "launchpad" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    #[cfg(not(target_os = "macos"))]
+                    #[cfg(not(any(target_os = "macos", feature = "lite")))]
                     launchpad::conceal(window.app_handle());
                 }
             } else if window.label() == "annotate" {
@@ -639,6 +726,7 @@ pub fn run() {
                     let _ = window.emit("markup-request", ());
                 }
             } else if window.label() == "pet" {
+                #[cfg(not(feature = "lite"))]
                 if let WindowEvent::Moved(position) = event {
                     #[cfg(target_os = "linux")]
                     if !can_place_pet {
@@ -706,26 +794,47 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             actions::set_app_language,
             settings::load_settings,
+            #[cfg(not(feature = "lite"))]
             polish::save_prompt_settings,
+            #[cfg(not(feature = "lite"))]
             polish::clear_api_key,
+            #[cfg(not(feature = "lite"))]
             polish::fetch_models,
+            #[cfg(not(feature = "lite"))]
             polish::default_prompt,
+            #[cfg(not(feature = "lite"))]
             pet::select_pet_appearance,
+            #[cfg(not(feature = "lite"))]
             pet::set_pet_frame_shift,
             #[cfg(target_os = "macos")]
+            #[cfg(not(feature = "lite"))]
             pet::set_pet_bounds,
             #[cfg(target_os = "windows")]
+            #[cfg(not(feature = "lite"))]
             pet::set_pet_hitbox,
+            #[cfg(not(feature = "lite"))]
             pet::pet_animation_duration,
+            #[cfg(not(feature = "lite"))]
             pet::add_pet_assets,
+            #[cfg(not(feature = "lite"))]
             pet_catalog::fetch_pet_catalog,
+            #[cfg(not(feature = "lite"))]
+            pet_catalog::prepare_pet_catalog,
+            #[cfg(not(feature = "lite"))]
             pet_catalog::show_pet_catalog,
+            #[cfg(not(feature = "lite"))]
             pet_catalog::install_catalog_pet,
+            #[cfg(not(feature = "lite"))]
             prompt_library::show_prompt_library,
+            #[cfg(not(feature = "lite"))]
             prompt_library::list_saved_prompts,
+            #[cfg(not(feature = "lite"))]
             prompt_library::save_saved_prompt,
+            #[cfg(not(feature = "lite"))]
             prompt_library::delete_saved_prompt,
+            #[cfg(not(feature = "lite"))]
             pet::hide_pet,
+            #[cfg(not(feature = "lite"))]
             pet::delete_pet_asset,
             settings::save_shortcuts,
             shortcuts::set_shortcut_capture,
@@ -739,6 +848,7 @@ pub fn run() {
             recording::get_recording_status,
             recording::start_recording,
             recording::stop_recording,
+            #[cfg(not(feature = "lite"))]
             polish::polish_text,
             snapshots::list_snapshots,
             recognition::copy_image_text,
@@ -758,27 +868,33 @@ pub fn run() {
             trash::restore_trash,
             trash::purge_trash,
             snapshots::copy_snapshot,
+            #[cfg(not(feature = "lite"))]
             prompt_history::list_prompt_history,
+            #[cfg(not(feature = "lite"))]
             prompt_history::delete_prompt_history,
+            #[cfg(not(feature = "lite"))]
             clipboard_history::list_clipboard_history,
+            #[cfg(not(feature = "lite"))]
             clipboard_history::delete_clipboard_history,
+            #[cfg(not(feature = "lite"))]
             clipboard_history::copy_clipboard_history,
             clipboard::copy_text,
+            #[cfg(not(feature = "lite"))]
             clipboard::read_clipboard_text,
             capabilities::platform_capabilities,
             actions::show_quick_menu,
             actions::resize_quick_menu,
             actions::hide_quick_menu,
             actions::run_action,
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", feature = "lite")))]
             launchpad::show_launchpad,
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", feature = "lite")))]
             launchpad::hide_launchpad,
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", feature = "lite")))]
             launchpad::launchpad_state,
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", feature = "lite")))]
             launchpad::save_launchpad,
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", feature = "lite")))]
             launchpad::launch_app,
             overlay::current_region,
             overlay::cancel_region,
@@ -807,7 +923,7 @@ mod pet_asset_tests {
     use super::*;
 
     #[test]
-    fn platform_windows_exclude_launchpad_only_on_macos() {
+    fn platform_windows_only_create_required_views() {
         let mut config: tauri::Config =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         configure_platform_windows(&mut config);
@@ -817,7 +933,29 @@ mod pet_asset_tests {
             .iter()
             .map(|window| window.label.as_str())
             .collect();
+        if cfg!(feature = "lite") {
+            assert_eq!(labels, ["main", "quick-menu", "annotate"]);
+            assert!(
+                !config
+                    .app
+                    .windows
+                    .iter()
+                    .find(|w| w.label == "annotate")
+                    .unwrap()
+                    .create
+            );
+            return;
+        }
         assert_eq!(labels.contains(&"launchpad"), !cfg!(target_os = "macos"));
+        assert!(
+            !config
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "pet-catalog")
+                .unwrap()
+                .create
+        );
         for label in ["main", "pet", "quick-menu", "annotate", "pet-catalog"] {
             assert!(labels.contains(&label));
         }
@@ -842,6 +980,7 @@ mod pet_asset_tests {
     }
 
     #[test]
+    #[cfg(not(feature = "lite"))]
     fn old_settings_keep_supported_shortcuts_and_drop_retired_actions() {
         let path = std::env::temp_dir().join("snapshot-settings-migration.json");
         let legacy = r#"{
@@ -934,7 +1073,9 @@ mod pet_asset_tests {
             ("markup", "3"),
             ("pin", "Q"),
             ("pins", "W"),
+            #[cfg(not(feature = "lite"))]
             ("polish", "A"),
+            #[cfg(not(feature = "lite"))]
             ("prompts", "S"),
             ("palette", "D"),
         ]
@@ -949,6 +1090,7 @@ mod pet_asset_tests {
     }
 
     #[test]
+    #[cfg(not(feature = "lite"))]
     fn missing_actions_do_not_take_over_an_existing_binding() {
         let path = std::env::temp_dir().join(format!(
             "snapshot-settings-prompt-shortcut-{}.json",

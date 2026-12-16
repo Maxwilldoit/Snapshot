@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_timing::CaptureTrace;
 
 /// 把 RGBA 位图编码成 PNG 字节（剪贴板、应用图标用）。
+#[cfg(not(all(feature = "lite", target_os = "macos")))]
 pub(crate) fn encode_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     image
@@ -226,11 +227,10 @@ pub(crate) fn finalize_capture(
     trace.mark_capture_ready();
 
     // Borrow the original pixels. Even if copying fails, always attempt the archive.
-    let copied = if os::clipboard_history_supported() {
-        clipboard_history::copy_snapshot_to_clipboard(&image)
-    } else {
-        clipboard::copy_image(&image)
-    };
+    #[cfg(feature = "lite")]
+    let copied = clipboard::copy_image(&image);
+    #[cfg(not(feature = "lite"))]
+    let copied = clipboard_history::copy_snapshot_to_clipboard(&image);
     trace.mark("clipboard");
     let snapshot_id =
         match snapshots::store_snapshot_traced(app, state, &image, app_name, app_id, &trace) {
@@ -240,6 +240,7 @@ pub(crate) fn finalize_capture(
             }
             Err(error) => {
                 eprintln!("snapshot: could not save snapshot for {app_name}: {error}");
+                #[cfg(not(feature = "lite"))]
                 if copied.is_ok() && os::clipboard_history_supported() {
                     clipboard_history::record_unarchived(app, state, image);
                 }
@@ -277,7 +278,7 @@ pub(crate) fn open_annotate_window(
     source: snapshots::SnapshotSource,
     replacing: Option<u64>,
 ) -> Result<(), String> {
-    let window = app.get_webview_window("annotate").ok_or("标注窗口不存在")?;
+    let window = configured_window(app, "annotate")?;
     let (width_px, height_px) = (source.record.width, source.record.height);
     let (session_id, previous) = {
         let mut current = state.annotate_session.lock();
@@ -575,7 +576,7 @@ pub(crate) async fn commit_markup(
         }
         if copy {
             let result = if save || !changed {
-                clipboard_history::copy_snapshot_to_clipboard(&image)
+                clipboard::copy_snapshot_to_clipboard(&image)
             } else {
                 clipboard::copy_image(&image)
             };

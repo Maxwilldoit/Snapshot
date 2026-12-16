@@ -4,7 +4,6 @@ import { availableMonitors, currentMonitor, getCurrentWindow, LogicalSize, Physi
 import { AppWindow, PawPrint } from "lucide-react";
 import {
   getPreviousApp,
-  getRecordingStatus,
   loadSettings,
   onPetEvent,
   onPreviousAppChanged,
@@ -17,7 +16,7 @@ import {
 } from "../lib/backend";
 import { useRecordingStatus } from "../hooks/useLive";
 import { iconUrl, isWebmEntry, petAlphaUrl, petUrl } from "../lib/media";
-import { preloadMacPetVideoData } from "../lib/macPetVideoSource";
+import { clearPetVideoData, preloadMacPetVideoData } from "../lib/macPetVideoSource";
 import { MediaImage } from "../components/MediaImage";
 import { PetMedia, type PetMediaElement } from "../components/PetMedia";
 import { createPetAlphaReader, unionMediaBounds } from "../lib/petMediaBounds";
@@ -267,6 +266,31 @@ async function readDragGeometry(petWindow: Window, content: MediaBounds | null, 
 }
 
 export function PetWindow() {
+  const [settings, setSettings] = useState<Settings | null>(null);
+  useEffect(() => {
+    let active = true;
+    let changed = false;
+    const listener = onSettingsChanged((value) => {
+      changed = true;
+      if (active) setSettings(value);
+    });
+    void loadSettings().then((value) => {
+      if (active && !changed) setSettings(value);
+    });
+    return () => {
+      active = false;
+      void listener.then((unlisten) => unlisten());
+    };
+  }, []);
+
+  // Hiding the native window alone leaves WebKit's decoders and WebGL canvases alive.
+  useEffect(() => {
+    if (settings?.petHidden) clearPetVideoData();
+  }, [settings?.petHidden]);
+  return settings && !settings.petHidden ? <VisiblePet settings={settings} /> : null;
+}
+
+function VisiblePet({ settings }: { settings: Settings }) {
   const { t } = useI18n();
   const hasLaunchpad = !/Macintosh|Mac OS X/.test(navigator.userAgent);
   const needsNativeHitbox = /Windows/i.test(navigator.userAgent);
@@ -766,72 +790,71 @@ export function PetWindow() {
   );
 
   useEffect(() => {
-    const applyAppearance = (settings: Settings) => {
-      const id = settings.selectedAppearanceId;
-      const original = settings.petAssets.find((item) => item.id === id);
-      const profile = resolvePetBehavior(original);
-      const merged = original ? { ...original,
-        eventActions: { ...profile?.eventActions, ...original.eventActions },
-        stateActions: { ...profile?.stateActions, ...original.stateActions },
-      } : undefined;
-      const asset = augmentAssetWithBuiltinHurt(merged, profile?.id);
-      latestAsset.current = asset ?? null;
-      const key = JSON.stringify([id, asset?.path, asset?.entry, asset?.animations, asset?.layout,
-        asset?.actionBounds, asset?.eventActions, asset?.stateActions, asset?.behavior]);
-      if (appearanceKey.current !== key) {
-        appearanceKey.current = key;
-        oneShotKeys.current.clear();
-        failedKeys.current.clear();
-        clearHurtExpression();
-        cancelBehaviorPlayback();
-        behaviorRef.current = profile;
-        setBehavior(profile);
-        sleepRef.current = null;
-        setSleepState(null);
-        lastPressAtRef.current = null;
-        facingRef.current = "left";
-        setBehaviorFacing("left");
-        setDragEntry(null);
-        setManualAction(false);
-        autoAction.current = null;
-        window.clearTimeout(returnTimer.current);
-        window.clearTimeout(clickTimer.current);
-        window.clearTimeout(eventTimer.current);
-        clickTimer.current = undefined;
-        eventTimer.current = undefined;
-        setEventEntry(null);
-        setShortcutsPaused(Boolean(settings.shortcutsPaused));
-        const entries = asset?.animations ?? [];
-        const actions = clickableAnimations(asset);
-        const nextResting = profile ? profile.idle[0] ?? null
-          : asset && actions.includes(asset.entry) ? asset.entry : (actions[0] ?? null);
-        actionCursor.current = Math.max(0, actions.indexOf(nextResting ?? ""));
-        setAppearanceId(id);
-        setAnimations(entries);
-        setLayout(asset?.layout ?? null);
-        setMediaShapes(loadPetMediaShapes(asset));
-        setEventActions(asset?.eventActions ?? {});
-        setStateActions(asset?.stateActions ?? {});
-        setRestingEntry(nextResting);
-        targetEntry.current = nextResting;
-        setShownEntry(nextResting);
-      } else {
-        setShortcutsPaused(Boolean(settings.shortcutsPaused));
-      }
-      setPetScale(settings.petScale ?? PET_SCALE.default);
-      setBaseScale(readPetBaseScale(asset));
-      if (asset) void ensurePetAutoScale(asset);
-      setPetWander(Boolean(settings.petWander));
-      setPetRandomActions(Boolean(settings.petRandomActions));
-      setPetGravity(settings.petGravity ?? true);
-    };
+    const id = settings.selectedAppearanceId;
+    const original = settings.petAssets.find((item) => item.id === id);
+    const profile = resolvePetBehavior(original);
+    const merged = original ? { ...original,
+      eventActions: { ...profile?.eventActions, ...original.eventActions },
+      stateActions: { ...profile?.stateActions, ...original.stateActions },
+    } : undefined;
+    const asset = augmentAssetWithBuiltinHurt(merged, profile?.id);
+    latestAsset.current = asset ?? null;
+    const key = JSON.stringify([id, asset?.path, asset?.entry, asset?.animations, asset?.layout,
+      asset?.actionBounds, asset?.eventActions, asset?.stateActions, asset?.behavior]);
+    if (appearanceKey.current !== key) {
+      clearPetVideoData();
+      appearanceKey.current = key;
+      oneShotKeys.current.clear();
+      failedKeys.current.clear();
+      clearHurtExpression();
+      cancelBehaviorPlayback();
+      behaviorRef.current = profile;
+      setBehavior(profile);
+      sleepRef.current = null;
+      setSleepState(null);
+      lastPressAtRef.current = null;
+      facingRef.current = "left";
+      setBehaviorFacing("left");
+      setDragEntry(null);
+      setManualAction(false);
+      autoAction.current = null;
+      window.clearTimeout(returnTimer.current);
+      window.clearTimeout(clickTimer.current);
+      window.clearTimeout(eventTimer.current);
+      clickTimer.current = undefined;
+      eventTimer.current = undefined;
+      setEventEntry(null);
+      setShortcutsPaused(Boolean(settings.shortcutsPaused));
+      const entries = asset?.animations ?? [];
+      const actions = clickableAnimations(asset);
+      const nextResting = profile ? profile.idle[0] ?? null
+        : asset && actions.includes(asset.entry) ? asset.entry : (actions[0] ?? null);
+      actionCursor.current = Math.max(0, actions.indexOf(nextResting ?? ""));
+      setAppearanceId(id);
+      setAnimations(entries);
+      setLayout(asset?.layout ?? null);
+      setMediaShapes(loadPetMediaShapes(asset));
+      setEventActions(asset?.eventActions ?? {});
+      setStateActions(asset?.stateActions ?? {});
+      setRestingEntry(nextResting);
+      targetEntry.current = nextResting;
+      setShownEntry(nextResting);
+    } else {
+      setShortcutsPaused(Boolean(settings.shortcutsPaused));
+    }
+    setPetScale(settings.petScale ?? PET_SCALE.default);
+    setBaseScale(readPetBaseScale(asset));
+    if (asset) void ensurePetAutoScale(asset);
+    setPetWander(Boolean(settings.petWander));
+    setPetRandomActions(Boolean(settings.petRandomActions));
+    setPetGravity(settings.petGravity ?? true);
+  }, [settings]);
+
+  useEffect(() => {
     void getPreviousApp().then(setApp);
-    void loadSettings().then(applyAppearance);
     const appListener = onPreviousAppChanged(setApp);
-    const settingsListener = onSettingsChanged(applyAppearance);
     return () => {
       void appListener.then((unlisten) => unlisten());
-      void settingsListener.then((unlisten) => unlisten());
     };
   }, []);
 
@@ -857,16 +880,6 @@ export function PetWindow() {
       void eventListener.then((unlisten) => unlisten());
     };
   }, []);
-
-  useEffect(() => {
-    if (!recording) return;
-    const timer = window.setInterval(() => {
-      // The native health check emits recording-changed on unexpected exit.
-      // A late poll reply must never restart the animation after a stop event.
-      void getRecordingStatus().catch(() => {});
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [recording]);
 
   // 算在渲染里：公式、百分比或当前动作一变，依赖就变，窗口跟着重设大小
   const currentEntry = shownEntry && cycle.includes(shownEntry) ? shownEntry : resting;
@@ -2238,6 +2251,7 @@ export function PetWindow() {
                   src={frame.src}
                   entry={frame.entry}
                   hidden={displayed?.key !== frame.key && leaving?.key !== frame.key}
+                  standby={frame.key !== targetFrame?.key && frame.key !== displayed?.key && frame.key !== leaving?.key}
                   // Keep the outgoing video on its last composited frame. In
                   // particular, a finished one-shot must not restart as a loop
                   // underneath its fade while the next action becomes active.

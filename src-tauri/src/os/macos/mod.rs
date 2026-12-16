@@ -5,6 +5,7 @@
 //! 无感窗口截图（经 Swift sidecar）、LaunchAgent 自启。
 
 mod autostart;
+#[cfg(not(feature = "lite"))]
 mod clipboard;
 mod cursor;
 mod icon;
@@ -21,6 +22,7 @@ use std::{path::Path, process::Command};
 pub(crate) use autostart::{
     apply_launch_on_boot as apply_autostart, available as autostart_available,
 };
+#[cfg(not(feature = "lite"))]
 pub(crate) use clipboard::{
     current_marker as clipboard_marker, sample as clipboard_sample,
     supported as clipboard_history_supported,
@@ -207,6 +209,8 @@ pub(crate) fn capabilities() -> PlatformCapabilities {
             available: text_recognition_available(),
         },
         region: CapabilityStatus { available: true },
-        clipboard_history: CapabilityStatus::yes(),
+        clipboard_history: CapabilityStatus {
+            available: !cfg!(feature = "lite"),
+        },
     }
 }

@@ -38,6 +38,7 @@ fn picker(app: &AppHandle) -> Result<WebviewWindow, String> {
     }
 }
 
+#[cfg(not(feature = "lite"))]
 pub(crate) fn preload(app: AppHandle) {
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(target_os = "linux")]

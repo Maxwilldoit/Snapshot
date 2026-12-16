@@ -10,6 +10,9 @@ use windows_sys::Win32::System::Registry::{
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// 注册表值名。改名会在用户机器上留下卸不掉的旧值，所以固定不动。
+#[cfg(feature = "lite")]
+const VALUE_NAME: &str = "AppSnapshotLite";
+#[cfg(not(feature = "lite"))]
 const VALUE_NAME: &str = "AppSnapshot";
 /// ERROR_FILE_NOT_FOUND：值本来就不存在，删除按成功处理。
 const ERROR_FILE_NOT_FOUND: u32 = 2;

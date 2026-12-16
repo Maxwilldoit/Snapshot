@@ -58,6 +58,7 @@ export const fetchPetCatalog = (refresh = false) =>
 export const onPetCatalogChanged = (callback: (assets: PetCatalogAsset[]) => void) =>
   listen<PetCatalogAsset[]>("pet-catalog-changed", ({ payload }) => callback(payload));
 
+export const preparePetCatalog = () => invoke<void>("prepare_pet_catalog");
 export const showPetCatalog = () => invoke<void>("show_pet_catalog");
 
 export const installCatalogPet = (id: string) => invoke<Settings>("install_catalog_pet", { id });

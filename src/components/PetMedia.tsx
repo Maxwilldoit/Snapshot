@@ -12,6 +12,8 @@ export type PetMediaProps = {
   style?: CSSProperties;
   alt?: string;
   hidden?: boolean;
+  /** Prepared ahead of a gesture, not the requested or fading frame. */
+  standby?: boolean;
   /** WebM 受这里控制；静态待机预览传 false，不会启动解码播放。 */
   playing?: boolean;
   /** Floating companions can play an interaction once; library previews keep looping by default. */
@@ -30,6 +32,7 @@ export function PetMedia({
   style,
   alt = "",
   hidden,
+  standby,
   playing = true,
   loop = true,
   fallback = null,
@@ -65,7 +68,7 @@ export function PetMedia({
 
   if (video) {
     if (resolvedAlphaSrc) return <MacPetVideo key={src} src={src} alphaSrc={resolvedAlphaSrc} entry={entry}
-      className={className} style={style} alt={alt} hidden={hidden} playing={playing} loop={loop}
+      className={className} style={style} alt={alt} hidden={hidden} standby={standby} playing={playing} loop={loop}
       onReady={onReady} onEnded={onEnded} onError={() => { setFailed(true); onError?.(); }} />;
     // Blob 还在取（本地文件，通常一帧内就好）
     if (!videoSrc) return null;

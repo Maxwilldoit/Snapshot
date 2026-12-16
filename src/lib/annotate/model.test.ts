@@ -23,7 +23,7 @@ import {
   type StrokeShape,
 } from "./model";
 
-const mosaic: MosaicShape = { id: 1, type: "mosaic", size: SIZE_DEFAULT, x: 100, y: 100, w: 200, h: 100 };
+const mosaic: MosaicShape = { id: 1, type: "mosaic", solid: false, size: SIZE_DEFAULT, x: 100, y: 100, w: 200, h: 100 };
 const penStroke: StrokeShape = {
   id: 2,
   type: "pen",

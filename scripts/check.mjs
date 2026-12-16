@@ -28,6 +28,7 @@ const manifest = ["--manifest-path", "src-tauri/Cargo.toml"];
 if (scope !== "rust") {
   npm("test");
   npm("build");
+  npm("build:lite");
   npm("check:unused");
 }
 if (scope !== "frontend") {
@@ -35,4 +36,6 @@ if (scope !== "frontend") {
   if (process.platform === "darwin") npm("prepare:sidecars");
   cargo("clippy", ...manifest, "--all-targets", "--", "-D", "warnings");
   cargo("test", ...manifest);
+  cargo("clippy", ...manifest, "--features", "lite", "--all-targets", "--", "-D", "warnings");
+  cargo("test", ...manifest, "--features", "lite");
 }

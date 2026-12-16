@@ -26,6 +26,7 @@
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-007aff" alt="Windows | macOS | Linux" />
   <img src="https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust-dea584?logo=rust" alt="Tauri 2 + Rust" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea44f" alt="MIT" /></a>
+  <a href="https://linux.do/"><img src="https://img.shields.io/badge/community-LINUX%20DO-f59e0b" alt="LINUX DO" /></a>
 </p>
 
 <p align="center">
@@ -67,13 +68,13 @@ Pins float above your workspace. Press `L` for **translucent click-through** so 
 
 ### 2. Redaction & Markup
 
-Before pasting into an issue or chat, pixelate secrets with Mosaic and call out key lines with Highlighter and Pen:
+Press `M` to choose Pixelate or Solid redaction. Use Solid redaction to cover sensitive text with opaque black pixels before sharing, then highlight the lines you want others to see.
 
 <p align="center">
   <img src="docs/screenshots/en/annotate.png" alt="Markup window with Mosaic redaction, Highlighter, and Pen" width="900" />
 </p>
 
-- **Focused tools**: Select, Pen, Highlighter, Mosaic, and non-destructive Crop (undo or re-crop anytime in original image coordinates).
+- **Focused tools**: Select, Pen, Highlighter, Pixelate, Solid redaction, and non-destructive Crop (undo or re-crop anytime in original image coordinates).
 - **Leak-safe saving**: Saving moves the unredacted original to Trash, clears stale OCR tokens, and closes open pins of the original.
 
 ---
@@ -220,6 +221,10 @@ Unsupported items for the current session stay hidden automatically. macOS uses 
 
 ## Install
 
+Snapshot and **Snapshot Lite** share a version number and have separate downloads and updates. Choose a package starting with `snapshot-lite-` for a compact window with a Quick Menu for capture and recording.
+
+Lite keeps markup, pins, History, Trash, shortcuts and on-demand OCR. It omits the desktop companion, asset catalog, launchpad, prompt tools, clipboard history and background OCR indexing. Capture and recording support follow the same platform requirements as Snapshot. Each edition has its own settings and default storage folders. Lite uses `Snapshot Lite` for its folders. Running both at once can cause global shortcut conflicts.
+
 Download packages (with `SHA256SUMS.txt` checksums) from [GitHub Releases](https://github.com/Maxwilldoit/Snapshot/releases):
 
 | Platform | Package |
@@ -271,7 +276,8 @@ Requires [Node.js 22+](.nvmrc), the pinned [Rust toolchain](rust-toolchain.toml)
 nvm use
 npm ci
 npm run tauri dev      # development app
-npm run tauri build    # release installers
+npm run tauri build    # standard edition
+npm run tauri build -- --config src-tauri/tauri.lite.conf.json    # Lite
 ```
 
 <details>
@@ -284,6 +290,12 @@ npm run tauri build    # release installers
 - **Releases**: Pushing a `v*` tag triggers the [release workflow](.github/workflows/release.yml) to build draft release artifacts.
 
 </details>
+
+---
+
+## Community
+
+Thanks to the [LINUX DO](https://linux.do/) community for open-source discussion and feedback.
 
 ---
 
