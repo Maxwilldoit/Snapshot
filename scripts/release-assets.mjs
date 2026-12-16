@@ -12,7 +12,7 @@ export function releasePlan(version, platforms) {
       files.set(`${prefix}windows-${arch}.exe`, [`windows-${target}`, `windows-${target}-nsis`]);
     }
     if (platforms === "all") {
-      files.set(`${prefix}macos-universal.zip`, []);
+      files.set(`${prefix}macos-universal.dmg`, []);
       files.set(`${prefix}macos-universal.app.tar.gz`, [
         "darwin-aarch64", "darwin-aarch64-app", "darwin-x86_64", "darwin-x86_64-app",
       ]);

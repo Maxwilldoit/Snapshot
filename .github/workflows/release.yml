@@ -99,7 +99,7 @@ jobs:
       # beforeBuildCommand 会顺带把 ScreenCaptureKit 录制桥编成 universal sidecar
       - name: Build universal app bundle
         run: npm run tauri build -- ${{ matrix.product == 'snapshot-lite' && '--config src-tauri/tauri.lite.conf.json' || '' }} --target universal-apple-darwin --bundles app
-      - name: Verify slices and pack zip
+      - name: Verify slices and pack dmg
         run: |
           set -euo pipefail
           APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/${PRODUCT}.app"
@@ -113,7 +113,12 @@ jobs:
           done
           codesign --force --deep --sign - "$APP"
           mkdir -p dist/release
-          ditto -c -k --keepParent "$APP" "dist/release/${PRODUCT}-${VERSION}-macos-universal.zip"
+          DMG_STAGE="$(mktemp -d)"
+          ditto "$APP" "$DMG_STAGE/$(basename "$APP")"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create -volname "$PRODUCT" -srcfolder "$DMG_STAGE" -ov -format UDZO \
+            "dist/release/${PRODUCT}-${VERSION}-macos-universal.dmg"
+          rm -rf "$DMG_STAGE"
           COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata \
             -czf "dist/release/${PRODUCT}-${VERSION}-macos-universal.app.tar.gz" \
             -C "$(dirname "$APP")" "$(basename "$APP")"
@@ -121,7 +126,7 @@ jobs:
         with:
           name: macos-${{ matrix.product }}
           path: |
-            dist/release/${{ matrix.product }}-*-macos-universal.zip
+            dist/release/${{ matrix.product }}-*-macos-universal.dmg
             dist/release/${{ matrix.product }}-*-macos-universal.app.tar.gz
           if-no-files-found: error
 
