@@ -970,6 +970,11 @@ function VisiblePet({ settings }: { settings: Settings }) {
   const walkFrames = walks.flatMap(({ choice }) => choice ? [petImageFrame(appearanceId, choice.entry, true, choice.flip)] : []);
   const dragFrames = behavior?.drag.map((entry) => petImageFrame(appearanceId, entry, false, behaviorFacing === "right")) ?? [];
   const targetFrame = shownWalk && shownChoice ? petImageFrame(appearanceId, shownChoice.entry, true, shownChoice.flip) : normalFrame;
+  // Without a behavior profile, an automatic action returns to idle by clearing
+  // shownEntry. That idle layer is part of the same repeating sequence.
+  const automatic = !stateEntry && !eventEntry && !dragging && (behavior
+    ? playback.owner() === "auto"
+    : petRandomActions && shownEntry === autoAction.current);
   const { frames, displayed, leaving, onReady: onPetImageReady } = usePetImages(
     targetFrame,
     [...(normalFrame ? [normalFrame] : []), ...dragHeldFrame, ...walkFrames, ...dragFrames, ...hitFrames],
@@ -2237,6 +2242,8 @@ function VisiblePet({ settings }: { settings: Settings }) {
           <>
             {frames.map((frame) => {
               const style = framedStyle(frame.entry ?? "", frame.flip, frame.walk);
+              const hidden = displayed?.key !== frame.key && leaving?.key !== frame.key;
+              const target = frame.key === targetFrame?.key;
               return (
                 <PetMedia
                   key={frame.key}
@@ -2250,8 +2257,8 @@ function VisiblePet({ settings }: { settings: Settings }) {
                   style={style}
                   src={frame.src}
                   entry={frame.entry}
-                  hidden={displayed?.key !== frame.key && leaving?.key !== frame.key}
-                  standby={frame.key !== targetFrame?.key && frame.key !== displayed?.key && frame.key !== leaving?.key}
+                  hidden={hidden}
+                  videoMode={hidden && !target ? "standby" : target && automatic && !frame.walk ? "automatic" : "normal"}
                   // Keep the outgoing video on its last composited frame. In
                   // particular, a finished one-shot must not restart as a loop
                   // underneath its fade while the next action becomes active.

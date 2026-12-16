@@ -223,14 +223,16 @@ function createCanvas2DCompositor(canvas: HTMLCanvasElement): PetVideoCompositor
 
 /** Keep the real video as the playback clock; only its pixels need a WebKit fallback. */
 export function MacPetVideo({
-  src, alphaSrc, className, style, hidden, standby = false, alt, playing = true, loop = true, onReady, onEnded, onError,
+  src, alphaSrc, className, style, hidden, videoMode = "normal", alt, playing = true, loop = true, onReady, onEnded, onError,
 }: PetMediaProps & { src: string; alphaSrc: string }) {
   const colourRef = useRef<HTMLVideoElement>(null);
   const alphaRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // A keyed layer keeps its original source through activation and fade-out.
+  const [mode, setMode] = useState(videoMode);
   const active = !hidden && playing;
-  const playback = useRef({ active, standby, onReady, onError });
-  playback.current = { active, standby, onReady, onError };
+  const playback = useRef({ active, onReady, onError });
+  playback.current = { active, onReady, onError };
   const [opaque, setOpaque] = useState(false);
   const [preloading, setPreloading] = useState(!active);
 
@@ -383,12 +385,22 @@ export function MacPetVideo({
     ];
     for (const [target, event, listener] of listeners) target.addEventListener(event, listener);
     waitForPair();
-    const releaseColour = attachMacPetVideo(colour, src, fail, playback.current.standby);
-    const releaseAlpha = attachMacPetVideo(alpha, alphaSrc, nativeFallback, playback.current.standby);
+    const load = (video: HTMLVideoElement, url: string, onFailure: () => void) =>
+      attachMacPetVideo(video, url, (reason) => {
+        // Fall back as a pair for large clips or native decode errors. A missing
+        // alpha request still selects ordinary opaque playback.
+        if (!reported && reason === "native") setMode("normal");
+        else onFailure();
+      }, mode);
+    const releaseColour = load(colour, src, fail);
+    const releaseAlpha = load(alpha, alphaSrc, nativeFallback);
     return () => {
       disposed = true;
       unregister();
       compositor.dispose();
+      // The outgoing layer has finished fading. Release its bitmap even if
+      // WebKit keeps the detached canvas alive until a later collection.
+      canvas.width = canvas.height = 0;
       for (const [target, event, listener] of listeners) target.removeEventListener(event, listener);
       if (pendingColour !== undefined) colour.cancelVideoFrameCallback(pendingColour);
       if (pendingAlpha !== undefined) alpha.cancelVideoFrameCallback(pendingAlpha);
@@ -397,7 +409,7 @@ export function MacPetVideo({
       releaseAlpha();
       releaseColour();
     };
-  }, [src, alphaSrc]);
+  }, [src, alphaSrc, mode]);
 
   useEffect(() => {
     const video = colourRef.current;
@@ -418,9 +430,10 @@ export function MacPetVideo({
     return () => { cancelled = true; };
   }, [active, loop, opaque]);
 
-  // WebKit skips the first paused frame under visibility:hidden. Take both
-  // decoders out of layout only for the initial preload, never on each pause.
-  const preloadStyle = preloading ? { display: "none" } : undefined;
+  // Native WebM needs a rendered layer for video frame callbacks. Both planes
+  // stay transparent until the canvas is ready. MSE needs display:none instead.
+  const nativePreload = preloading && mode === "automatic" && !opaque;
+  const preloadStyle = preloading && !nativePreload ? { display: "none" } : undefined;
   return <>
     <video
       ref={colourRef}
@@ -429,7 +442,7 @@ export function MacPetVideo({
       crossOrigin="anonymous"
       muted loop={loop} playsInline preload="auto"
       disablePictureInPicture disableRemotePlayback
-      hidden={hidden} aria-label={alt || undefined}
+      hidden={hidden && !nativePreload} aria-label={alt || undefined}
       onEnded={(event) => onEnded?.(event.currentTarget)}
     />
     <video

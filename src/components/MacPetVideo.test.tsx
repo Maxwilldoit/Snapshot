@@ -102,11 +102,84 @@ describe("MacPetVideo", () => {
     expect(reads.slice(-2)).toEqual(["idle", "mask"]);
   });
 
+  it("plays automatic layers from cached bytes without retaining a MediaSource per action", async () => {
+    const sources = mockMediaSource();
+    const ready = vi.fn();
+    const ended = vi.fn();
+    preloadMacPetVideoData(props.src, props.alphaSrc);
+    const layer = (key: number, active: boolean) => (
+      <MacPetVideo {...props} key={key} hidden={!active} playing loop={false}
+        videoMode={active ? "normal" : "automatic"} onReady={ready} onEnded={ended} />
+    );
+    const { container, rerender, unmount } = render(layer(1, false));
+    const [colour, alpha] = [...container.querySelectorAll("video")];
+    for (const video of [colour, alpha]) {
+      await waitFor(() => expect(video.src).toMatch(/^data:video\/webm;base64,/));
+      expect(video.hidden).toBe(false);
+      expect(video.style.display).not.toBe("none");
+      expect(video.paused).toBe(true);
+    }
+    expect(colour.classList.contains("pet-alpha-colour")).toBe(true);
+    const canvas = container.querySelector("canvas")!;
+    expect(canvas.hidden).toBe(true);
+    decoded(colour);
+    fireEvent.loadedData(colour);
+    expect(ready).not.toHaveBeenCalled();
+    decoded(alpha);
+    fireEvent.loadedData(alpha);
+    expect(ready).toHaveBeenCalledExactlyOnceWith(colour);
+    rerender(layer(1, true));
+    expect(colour.paused).toBe(false);
+    expect(alpha.paused).toBe(false);
+    fireEvent.ended(colour);
+    expect(ended).toHaveBeenCalledExactlyOnceWith(colour);
+    rerender(<MacPetVideo {...props} key={1} className="pet-crossfade-out" />);
+    expect(canvas.width).toBeGreaterThan(0);
+    expect(canvas.height).toBeGreaterThan(0);
+    rerender(layer(2, false));
+    expect([canvas.width, canvas.height]).toEqual([0, 0]);
+    expect(colour.hasAttribute("src")).toBe(false);
+    expect(alpha.hasAttribute("src")).toBe(false);
+    await waitFor(() => expect(container.querySelector("video")!.src).toMatch(/^data:/));
+    unmount();
+    expect(sources).toHaveLength(0);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps oversized automatic clips on the buffered path without building large data URLs", async () => {
+    const sources = mockMediaSource();
+    const read = vi.spyOn(FileReader.prototype, "readAsDataURL");
+    vi.mocked(fetch).mockImplementation(async () => ({
+      ok: true, arrayBuffer: async () => new ArrayBuffer(4 * 1024 * 1024),
+    } as Response));
+    const { container } = render(<MacPetVideo {...props} videoMode="automatic" hidden />);
+    await waitFor(() => expect(sources).toHaveLength(2));
+    expect([...container.querySelectorAll("video")].map((video) => video.srcObject)).toEqual(sources);
+    expect(read).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries both planes from cached bytes when WebKit rejects a native action", async () => {
+    const sources = mockMediaSource();
+    const failed = vi.fn();
+    const { container } = render(<MacPetVideo {...props} videoMode="automatic" hidden onError={failed} />);
+    const [colour, alpha] = [...container.querySelectorAll("video")];
+    await waitFor(() => expect(alpha.src).toMatch(/^data:/));
+    fireEvent.error(alpha);
+    await flush();
+    expect([colour.srcObject, alpha.srcObject]).toEqual(sources);
+    expect(sources).toHaveLength(2);
+    expect(colour.style.display).toBe("none");
+    expect(alpha.style.display).toBe("none");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
   it("primes both standby planes and resumes the same buffers on play without losing bytes", async () => {
     const sources = mockMediaSource();
     const bytes = new ArrayBuffer(1024 * 1024);
     vi.mocked(fetch).mockImplementation(async () => ({ ok: true, arrayBuffer: async () => bytes } as Response));
-    const { container, rerender } = render(<MacPetVideo {...props} hidden standby />);
+    const { container, rerender } = render(<MacPetVideo {...props} hidden videoMode="standby" />);
     await flush();
     const videos = [...container.querySelectorAll("video")];
     for (const source of sources) {
@@ -137,7 +210,7 @@ describe("MacPetVideo", () => {
   it("finishes a short preroll or one overtaken by play, and never appends after teardown", async () => {
     const sources = mockMediaSource();
     vi.mocked(fetch).mockImplementation(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1024 * 1024) } as Response));
-    const { container, unmount } = render(<MacPetVideo {...props} hidden standby />);
+    const { container, unmount } = render(<MacPetVideo {...props} hidden videoMode="standby" />);
     await flush();
     const [colour, alpha] = [...container.querySelectorAll("video")];
     for (const source of sources) source.onsourceopen!();
@@ -281,9 +354,10 @@ describe("MacPetVideo", () => {
     expect(alpha.hasAttribute("src")).toBe(false);
   });
 
-  it("does not attach a late data URL after unmounting", async () => {
+  it.each(["normal", "automatic"] as const)("ignores a late %s data URL after unmounting", async (videoMode) => {
+    if (videoMode === "automatic") mockMediaSource();
     const failed = vi.fn();
-    const { container, unmount } = render(<MacPetVideo {...props} onError={failed} />);
+    const { container, unmount } = render(<MacPetVideo {...props} videoMode={videoMode} onError={failed} />);
     const colour = container.querySelector("video")!;
     await flush();
     unmount();

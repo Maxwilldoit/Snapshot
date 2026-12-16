@@ -6,6 +6,10 @@ const CACHE_LIMIT = 48;
 // bytes as well as entries. Mounted players keep their own live sources.
 const CACHE_BYTES = 16 * 1024 * 1024;
 const PREROLL_BYTES = 256 * 1024;
+// Limit one pair of native URLs to the byte cache budget, accounting for
+// Base64 expansion and up to two bytes per character on both planes.
+const NATIVE_PLANE_BYTES = CACHE_BYTES * 3 / 4 / 2 / 2;
+export type PetVideoMode = "normal" | "standby" | "automatic";
 type VideoData = ArrayBuffer | string;
 type CachedVideo = { pending: Promise<VideoData>; bytes: number };
 const cache = new Map<string, CachedVideo>();
@@ -70,18 +74,39 @@ export function preloadMacPetVideoData(src: string, alphaSrc: string) {
   void videoData(alphaSrc).catch(() => {});
 }
 
-// WKWebView taints plain media: and blob: videos on tauri://. MediaSource keeps
-// both planes readable by WebGL without shipping a multi-MB data URL to AppKit
-// on every playback change. Older WebKit or unsupported files use a data URL.
-export function attachMacPetVideo(video: HTMLVideoElement, url: string, onError: () => void, standby: boolean) {
+// WKWebView taints media: and blob: videos on tauri://. Both MediaSource and
+// data URLs let WebGL read the colour and alpha planes.
+export function attachMacPetVideo(
+  video: HTMLVideoElement,
+  url: string,
+  onError: (reason: "load" | "native") => void,
+  mode: PetVideoMode,
+) {
   let disposed = false;
   let release: (() => void) | undefined;
-  const fail = () => { if (!disposed) onError(); };
+  const fail = () => { if (!disposed) onError("load"); };
+  const nativeFailed = () => { if (!disposed) onError("native"); };
   const attach = (data: VideoData) => {
     if (disposed) return;
     if (typeof data === "string") {
       video.onerror = fail;
       video.src = data;
+      return;
+    }
+
+    // Some WebKit versions retain each detached MediaSource and SourceBuffer
+    // in the GPU process. Keep automatic actions off that path where possible.
+    const asDataUrl = () => readBlobAsDataUrl(new Blob([data], { type: WEBM }));
+    if (mode === "automatic") {
+      if (data.byteLength > NATIVE_PLANE_BYTES) {
+        nativeFailed();
+        return;
+      }
+      void asDataUrl().then((src) => {
+        if (disposed) return;
+        video.onerror = nativeFailed;
+        video.src = src;
+      }, nativeFailed);
       return;
     }
 
@@ -101,7 +126,7 @@ export function attachMacPetVideo(video: HTMLVideoElement, url: string, onError:
       if (!release) return;
       video.onerror = null;
       release();
-      void readBlobAsDataUrl(new Blob([data], { type: WEBM })).then(attach, fail);
+      void asDataUrl().then(attach, fail);
     };
     // WebKit can terminate the page if an action was detached during a load.
     const connected = () => video.isConnected && video.srcObject === source && source.readyState === "open";
@@ -141,7 +166,7 @@ export function attachMacPetVideo(video: HTMLVideoElement, url: string, onError:
             }, 500);
           }
         };
-        if (standby && video.paused && data.byteLength > 2 * PREROLL_BYTES) {
+        if (mode === "standby" && video.paused && data.byteLength > 2 * PREROLL_BYTES) {
           remaining = new Uint8Array(data, PREROLL_BYTES);
           video.addEventListener("play", appendRest);
           buffer.appendBuffer(new Uint8Array(data, 0, PREROLL_BYTES));
