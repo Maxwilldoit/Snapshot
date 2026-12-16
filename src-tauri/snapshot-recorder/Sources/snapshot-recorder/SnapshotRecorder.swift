@@ -24,14 +24,12 @@ struct RecorderError: LocalizedError {
 
 func emit(_ line: String) {
     guard let data = (line + "\n").data(using: .utf8) else { return }
-    FileHandle.standardOutput.write(data)
-    try? FileHandle.standardOutput.synchronize()
+    try? FileHandle.standardOutput.write(contentsOf: data)
 }
 
 func emitError(_ message: String) {
     guard let data = (message + "\n").data(using: .utf8) else { return }
-    FileHandle.standardError.write(data)
-    try? FileHandle.standardError.synchronize()
+    try? FileHandle.standardError.write(contentsOf: data)
 }
 
 struct Arguments {
@@ -101,6 +99,7 @@ final class RecordingCoordinator: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private var sessionStarted = false
     private var readySignaled = false
     private var stopSignaled = false
+    private var finishing = false
     private var failure: String?
     private var sessionStartTime = CMTime.invalid
     private var sessionStartUptimeNanoseconds: UInt64?
@@ -109,8 +108,9 @@ final class RecordingCoordinator: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private var lastAudioEndTime = CMTime.invalid
 
     init(outputURL: URL, width: Int, height: Int, includeSystemAudio: Bool, includeMicrophone: Bool) throws {
-        try? FileManager.default.removeItem(at: outputURL)
         writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+        // Make earlier keyframes playable even if the process never reaches finishWriting.
+        writer.movieFragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)
 
         let pixels = max(width * height, 1)
         let bitRate = min(max(pixels * 5, 2_000_000), 24_000_000)
@@ -121,7 +121,11 @@ final class RecordingCoordinator: NSObject, SCStreamOutput, SCStreamDelegate, @u
             AVVideoCompressionPropertiesKey: [
                 AVVideoAverageBitRateKey: bitRate,
                 AVVideoExpectedSourceFrameRateKey: 30,
+                // A surviving fragment needs a usable timeline even when the
+                // writer never gets to finalize frame reordering information.
+                AVVideoAllowFrameReorderingKey: false,
                 AVVideoMaxKeyFrameIntervalKey: 60,
+                AVVideoMaxKeyFrameIntervalDurationKey: 2.0,
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
             ],
         ]
@@ -159,13 +163,21 @@ final class RecordingCoordinator: NSObject, SCStreamOutput, SCStreamDelegate, @u
         didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
         of outputType: SCStreamOutputType
     ) {
+        append(sampleBuffer, of: outputType)
+    }
+
+    func append(_ sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType) {
         guard sampleBuffer.isValid, sampleBuffer.dataReadiness == .ready else {
             return
         }
 
         lock.lock()
         defer { lock.unlock() }
-        guard failure == nil else { return }
+        guard !finishing, failure == nil else { return }
+        if writer.status == .failed {
+            recordFailureLocked(writer.error?.localizedDescription ?? "录制文件写入失败")
+            return
+        }
 
         let isMicrophoneOutput: Bool
         if #available(macOS 15.0, *) {
@@ -208,6 +220,7 @@ final class RecordingCoordinator: NSObject, SCStreamOutput, SCStreamDelegate, @u
         }
 
         guard videoInput.isReadyForMoreMediaData else { return }
+        if lastPresentationTime.isValid, sampleBuffer.presentationTimeStamp <= lastPresentationTime { return }
         guard videoInput.append(sampleBuffer) else {
             recordFailureLocked("写入视频帧失败：\(writer.error?.localizedDescription ?? "未知错误")")
             return
@@ -229,17 +242,50 @@ final class RecordingCoordinator: NSObject, SCStreamOutput, SCStreamDelegate, @u
     }
 
     func waitUntilStopRequested() {
-        stopSignal.wait()
+        while stopSignal.wait(timeout: .now() + 1) == .timedOut {
+            checkpoint()
+        }
+    }
+
+    // Static windows can produce no new frames for hours. Advance the writer
+    // only during those gaps. Leave headroom for in-flight capture callbacks.
+    func checkpoint(now: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !stopSignaled, !finishing, let start = sessionStartUptimeNanoseconds, now >= start else { return }
+        if writer.status == .failed {
+            recordFailureLocked(writer.error?.localizedDescription ?? "录制文件写入失败")
+            return
+        }
+        let elapsed = Double(now - start) / 1_000_000_000
+        let time = sessionStartTime + CMTime(seconds: elapsed - 0.25, preferredTimescale: 600)
+        guard let lastSampleBuffer, (time - lastPresentationTime).seconds >= 0.75,
+              videoInput.isReadyForMoreMediaData else { return }
+        if appendStill(lastSampleBuffer, at: time) {
+            lastPresentationTime = time
+        } else {
+            recordFailureLocked(writer.error?.localizedDescription ?? "写入静止画面失败")
+        }
+    }
+
+    private func appendStill(_ buffer: CMSampleBuffer, at time: CMTime) -> Bool {
+        var timing = CMSampleTimingInfo(
+            duration: CMTime(value: 1, timescale: 30),
+            presentationTimeStamp: time, decodeTimeStamp: .invalid
+        )
+        var sample: CMSampleBuffer?
+        let status = CMSampleBufferCreateCopyWithNewTiming(
+            allocator: kCFAllocatorDefault, sampleBuffer: buffer, sampleTimingEntryCount: 1,
+            sampleTimingArray: &timing, sampleBufferOut: &sample
+        )
+        guard status == noErr, let sample else { return false }
+        return videoInput.append(sample)
     }
 
     func requestStop() {
         lock.lock()
         signalStopLocked()
         lock.unlock()
-    }
-
-    func cancel() {
-        writer.cancelWriting()
     }
 
     func failureMessage() -> String? {
@@ -250,6 +296,7 @@ final class RecordingCoordinator: NSObject, SCStreamOutput, SCStreamDelegate, @u
 
     func finish() throws {
         lock.lock()
+        finishing = true
         let didStart = sessionStarted
         let existingFailure = failure
         let startedAt = sessionStartTime
@@ -259,14 +306,12 @@ final class RecordingCoordinator: NSObject, SCStreamOutput, SCStreamDelegate, @u
         let audioEndTime = lastAudioEndTime
         lock.unlock()
 
-        if let existingFailure {
-            writer.cancelWriting()
-            throw RecorderError(message: existingFailure)
+        // A stopped capture stream can still have a healthy writer. Close it before
+        // surfacing the capture error. cancelWriting would discard prior fragments.
+        guard didStart, writer.status == .writing else {
+            throw RecorderError(message: existingFailure ?? writer.error?.localizedDescription ?? "没有收到可写入的视频帧")
         }
-        guard didStart else {
-            writer.cancelWriting()
-            throw RecorderError(message: "没有收到可写入的视频帧")
-        }
+        var finishFailure = existingFailure
 
         // ScreenCaptureKit 在窗口画面静止时会给出 idle，不会持续产生新图像。
         // 如果直接 finishWriting，AVAssetWriter 会以「最后一帧时间」作为文件结束，
@@ -293,25 +338,10 @@ final class RecordingCoordinator: NSObject, SCStreamOutput, SCStreamDelegate, @u
         var sessionEndTime = finalPresentationTime
 
         if let finalSourceBuffer, videoInput.isReadyForMoreMediaData {
-            var timing = CMSampleTimingInfo(
-                duration: frameDuration,
-                presentationTimeStamp: finalPresentationTime,
-                decodeTimeStamp: .invalid
-            )
-            var finalSampleBuffer: CMSampleBuffer?
-            let status = CMSampleBufferCreateCopyWithNewTiming(
-                allocator: kCFAllocatorDefault,
-                sampleBuffer: finalSourceBuffer,
-                sampleTimingEntryCount: 1,
-                sampleTimingArray: &timing,
-                sampleBufferOut: &finalSampleBuffer
-            )
-            if status == noErr, let finalSampleBuffer {
-                guard videoInput.append(finalSampleBuffer) else {
-                    writer.cancelWriting()
-                    throw RecorderError(message: "写入录制结束帧失败：\(writer.error?.localizedDescription ?? "未知错误")")
-                }
+            if appendStill(finalSourceBuffer, at: finalPresentationTime) {
                 sessionEndTime = CMTimeAdd(finalPresentationTime, frameDuration)
+            } else if finishFailure == nil {
+                finishFailure = writer.error?.localizedDescription ?? "写入录制结束帧失败"
             }
         }
 
@@ -319,6 +349,9 @@ final class RecordingCoordinator: NSObject, SCStreamOutput, SCStreamDelegate, @u
             sessionEndTime = audioEndTime
         }
 
+        guard writer.status == .writing else {
+            throw RecorderError(message: finishFailure ?? writer.error?.localizedDescription ?? "录制文件写入失败")
+        }
         writer.endSession(atSourceTime: sessionEndTime)
         videoInput.markAsFinished()
         systemAudioInput?.markAsFinished()
@@ -327,16 +360,16 @@ final class RecordingCoordinator: NSObject, SCStreamOutput, SCStreamDelegate, @u
         writer.finishWriting {
             finished.signal()
         }
-        guard finished.wait(timeout: .now() + 15) == .success else {
-            writer.cancelWriting()
+        guard finished.wait(timeout: .now() + 30) == .success else {
             throw RecorderError(message: "等待 MP4 封装完成超时")
         }
         guard writer.status == .completed else {
             throw RecorderError(message: "MP4 封装失败：\(writer.error?.localizedDescription ?? "未知错误")")
         }
+        if let finishFailure { throw RecorderError(message: finishFailure) }
     }
 
-    private func recordFailure(_ message: String) {
+    func recordFailure(_ message: String) {
         lock.lock()
         recordFailureLocked(message)
         lock.unlock()
@@ -449,10 +482,12 @@ func runRecording(arguments: Arguments) async throws {
 
     guard coordinator.waitUntilReady(timeout: 10) else {
         try? await stream.stopCapture()
+        try? coordinator.finish()
         throw RecorderError(message: "启动后 10 秒内没有收到视频帧，请检查屏幕录制权限")
     }
     if let failure = coordinator.failureMessage() {
         try? await stream.stopCapture()
+        try? coordinator.finish()
         throw RecorderError(message: failure)
     }
 
@@ -460,8 +495,7 @@ func runRecording(arguments: Arguments) async throws {
     if arguments.includeSystemAudio || arguments.includeMicrophone {
         guard let display = content.displays.first else {
             try? await stream.stopCapture()
-            coordinator.cancel()
-            try? FileManager.default.removeItem(at: arguments.outputURL)
+            try? coordinator.finish()
             throw RecorderError(message: "找不到可用于录制音频的显示器")
         }
         let audioFilter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
@@ -472,8 +506,7 @@ func runRecording(arguments: Arguments) async throws {
         if arguments.includeMicrophone {
             guard #available(macOS 15.0, *) else {
                 try? await stream.stopCapture()
-                coordinator.cancel()
-                try? FileManager.default.removeItem(at: arguments.outputURL)
+                try? coordinator.finish()
                 throw RecorderError(message: "麦克风录制需要 macOS 15 或更高版本")
             }
             audioConfiguration.captureMicrophone = true
@@ -493,8 +526,7 @@ func runRecording(arguments: Arguments) async throws {
             audioStream = configuredAudioStream
         } catch {
             try? await stream.stopCapture()
-            coordinator.cancel()
-            try? FileManager.default.removeItem(at: arguments.outputURL)
+            try? coordinator.finish()
             throw RecorderError(message: "启动音频录制失败：\(error.localizedDescription)")
         }
     }
@@ -510,23 +542,14 @@ func runRecording(arguments: Arguments) async throws {
     }
 
     coordinator.waitUntilStopRequested()
-    let streamFailure = coordinator.failureMessage()
+    if coordinator.failureMessage() != nil { emit("INTERRUPTED") }
     if let audioStream {
-        do {
-            try await audioStream.stopCapture()
-        } catch where streamFailure == nil {
-            throw RecorderError(message: "停止音频录制失败：\(error.localizedDescription)")
-        } catch {
-            // 流已因错误停止时，保留原始采集错误。
-        }
+        do { try await audioStream.stopCapture() }
+        catch { coordinator.recordFailure("停止音频录制失败：\(error.localizedDescription)") }
     }
-    do {
-        try await stream.stopCapture()
-    } catch where streamFailure == nil {
-        throw RecorderError(message: "停止 ScreenCaptureKit 失败：\(error.localizedDescription)")
-    } catch {
-        // 流已经因错误停止时，保留原始错误。
-    }
+    do { try await stream.stopCapture() }
+    catch { coordinator.recordFailure("停止 ScreenCaptureKit 失败：\(error.localizedDescription)") }
+    emit("FINALIZING")
     try coordinator.finish()
     emit("FINISHED")
 }
@@ -561,6 +584,9 @@ struct SnapshotRecorder {
                 try await runScreenshot(arguments: ScreenshotArguments.parse(CommandLine.arguments))
             } else {
                 let arguments = try Arguments.parse(CommandLine.arguments)
+                // If Snapshot dies, stdin reaches EOF. The now-unread FINALIZING
+                // pipe must not kill this process before finishWriting completes.
+                signal(SIGPIPE, SIG_IGN)
                 try await runRecording(arguments: arguments)
             }
         } catch {

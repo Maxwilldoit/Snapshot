@@ -9,10 +9,9 @@
 //! 这个外部依赖从录制链路上摘掉。
 
 use std::{
-    fs,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc, Arc,
     },
     time::{Duration, Instant},
@@ -47,14 +46,16 @@ use windows::{
         Media::MediaFoundation::{
             IMFAttributes, IMFSinkWriter, MFAudioFormat_AAC, MFAudioFormat_PCM, MFCreateAttributes,
             MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFCreateSinkWriterFromURL,
-            MFMediaType_Audio, MFMediaType_Video, MFStartup, MFVideoFormat_H264,
-            MFVideoFormat_RGB32, MFVideoInterlace_Progressive, MFSTARTUP_NOSOCKET,
+            MFMediaType_Audio, MFMediaType_Video, MFStartup, MFTranscodeContainerType_FMPEG4,
+            MFTranscodeContainerType_MPEG4, MFVideoFormat_H264, MFVideoFormat_RGB32,
+            MFVideoInterlace_Progressive, MFSTARTUP_NOSOCKET,
             MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, MF_MT_AAC_PAYLOAD_TYPE,
             MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
             MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
             MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
             MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
-            MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_DISABLE_THROTTLING, MF_VERSION,
+            MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_DISABLE_THROTTLING,
+            MF_TRANSCODE_CONTAINERTYPE, MF_VERSION,
         },
         System::Com::{
             CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
@@ -108,13 +109,17 @@ impl Encoder {
         height: u32,
         record_system_audio: bool,
         record_microphone: bool,
+        container: GUID,
     ) -> Result<Self, String> {
         let attributes: IMFAttributes = unsafe {
             let mut attributes = None;
-            MFCreateAttributes(&mut attributes, 2).map_err(|e| err("创建编码器属性失败", e))?;
+            MFCreateAttributes(&mut attributes, 3).map_err(|e| err("创建编码器属性失败", e))?;
             attributes.ok_or_else(|| "创建编码器属性失败".to_string())?
         };
         unsafe {
+            attributes
+                .SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &container)
+                .map_err(|e| err("设置录制封装格式失败", e))?;
             // 有硬件编码器就用，没有回落到软件实现
             attributes
                 .SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)
@@ -225,11 +230,15 @@ impl Encoder {
         let base = *self.base_time.get_or_insert(timestamp);
         let sample = unsafe { MFCreateSample().map_err(|e| err("创建帧样本失败", e))? };
         unsafe {
-            sample.AddBuffer(&buffer).ok();
-            sample.SetSampleTime(timestamp - base).ok();
+            sample
+                .AddBuffer(&buffer)
+                .map_err(|e| err("添加样本失败", e))?;
+            sample
+                .SetSampleTime(timestamp - base)
+                .map_err(|e| err("设置样本时间失败", e))?;
             sample
                 .SetSampleDuration(HNS_PER_SECOND / i64::from(FPS))
-                .ok();
+                .map_err(|e| err("设置视频帧时长失败", e))?;
             self.writer
                 .WriteSample(self.stream, &sample)
                 .map_err(|e| err("写入帧失败", e))?;
@@ -263,9 +272,15 @@ impl Encoder {
         let sample = unsafe { MFCreateSample().map_err(|e| err("创建音频样本失败", e))? };
         let base = *self.base_time.get_or_insert(timestamp);
         unsafe {
-            sample.AddBuffer(&buffer).ok();
-            sample.SetSampleTime(timestamp - base).ok();
-            sample.SetSampleDuration(duration).ok();
+            sample
+                .AddBuffer(&buffer)
+                .map_err(|e| err("添加样本失败", e))?;
+            sample
+                .SetSampleTime(timestamp - base)
+                .map_err(|e| err("设置样本时间失败", e))?;
+            sample
+                .SetSampleDuration(duration)
+                .map_err(|e| err("设置音频时长失败", e))?;
             self.writer
                 .WriteSample(stream, &sample)
                 .map_err(|e| err("写入音频失败", e))?;
@@ -679,41 +694,51 @@ pub struct ActiveRecording {
     sink: Arc<Mutex<Option<FrameSink>>>,
     stopped: Arc<AtomicBool>,
     /// 按固定帧率补帧的线程，停止时要先收掉它再 Finalize
-    pacer: Option<std::thread::JoinHandle<()>>,
+    pacer: std::thread::JoinHandle<Result<(), String>>,
+    closed: Arc<AtomicBool>,
+    pub(super) fragmented: bool,
     audio_workers: Vec<std::thread::JoinHandle<Result<(), String>>>,
     output: PathBuf,
 }
 
 impl ActiveRecording {
-    /// 返回 (产物路径, 写入帧数)
-    pub fn stop(mut self) -> Result<(PathBuf, u64), String> {
+    pub fn exit_reason(&self) -> Option<String> {
+        if self.closed.load(Ordering::Acquire) {
+            Some("被录制的窗口已关闭".into())
+        } else if self.pacer.is_finished() {
+            Some("视频写入线程意外结束".into())
+        } else if self.audio_workers.iter().any(|worker| worker.is_finished()) {
+            Some("音频采集线程意外结束".into())
+        } else {
+            None
+        }
+    }
+
+    /// Stop all producers even on error. The MP4 trailer can still be written.
+    pub fn stop(self) -> Result<(PathBuf, u64), String> {
         self.stopped.store(true, Ordering::SeqCst);
         let _ = self.session.Close();
         let _ = self.frame_pool.Close();
-        // 先等定时器退出，否则它可能在 Finalize 之后还往 writer 里塞帧
-        if let Some(pacer) = self.pacer.take() {
-            let _ = pacer.join();
-        }
-        for worker in self.audio_workers.drain(..) {
-            if let Ok(Err(error)) = worker.join() {
-                eprintln!("snapshot: audio capture stopped: {error}");
+        let mut failure = self
+            .pacer
+            .join()
+            .unwrap_or_else(|_| Err("视频写入线程异常退出".into()))
+            .err();
+        for worker in self.audio_workers {
+            if let Err(error) = worker
+                .join()
+                .unwrap_or_else(|_| Err("音频采集线程异常退出".into()))
+            {
+                failure.get_or_insert(error);
             }
         }
-        let (frames, finalize_result) = match self.sink.lock().take() {
-            Some(sink) => {
-                let frames = sink.encoder.frames;
-                (frames, sink.encoder.finish())
-            }
-            None => (0, Ok(())),
-        };
-        if let Err(error) = finalize_result {
-            let _ = fs::remove_file(&self.output);
+        let sink = self.sink.lock().take().ok_or("录制编码器不可用")?;
+        let frames = sink.encoder.frames;
+        sink.encoder.finish()?;
+        if let Some(error) = failure {
             return Err(error);
         }
-        // 这里不调 MFShutdown：它是进程级的，会把整个进程的 Media Foundation 关掉，
-        // 之后任何 MF 操作都报「已调用 Shutdown」。初始化只做一次、不再收回。
         if frames == 0 {
-            let _ = fs::remove_file(&self.output);
             return Err("录制没有收到任何视频帧，未生成文件".into());
         }
         Ok((self.output, frames))
@@ -825,13 +850,34 @@ pub fn start(
     // Win11 起可以去掉采集时那圈黄框；老系统上这个属性不存在，忽略失败即可
     let _ = session.SetIsBorderRequired(false);
 
-    let encoder = Encoder::new(
-        output,
-        width,
-        height,
-        record_system_audio,
-        record_microphone,
-    )?;
+    let closed = Arc::new(AtomicBool::new(false));
+    let closed_event = Arc::clone(&closed);
+    item.Closed(&TypedEventHandler::new(move |_, _| {
+        closed_event.store(true, Ordering::Release);
+        Ok(())
+    }))
+    .map_err(|e| err("监听录制窗口关闭失败", e))?;
+
+    // Fragmented MP4 keeps completed fragments readable across process loss.
+    // Some Media Foundation sinks reject particular audio track combinations.
+    // Only retry during configuration, before handing over a single sample.
+    let configure = |container| {
+        Encoder::new(
+            output,
+            width,
+            height,
+            record_system_audio,
+            record_microphone,
+            container,
+        )
+    };
+    let (encoder, fragmented) = match configure(MFTranscodeContainerType_FMPEG4) {
+        Ok(encoder) => (encoder, true),
+        Err(error) => {
+            eprintln!("snapshot: fragmented MP4 unavailable: {error}");
+            (configure(MFTranscodeContainerType_MPEG4)?, false)
+        }
+    };
     let sink = Arc::new(Mutex::new(Some(FrameSink {
         device,
         context,
@@ -843,6 +889,8 @@ pub fn start(
     })));
     let stopped = Arc::new(AtomicBool::new(false));
 
+    let failed_copies = Arc::new(AtomicU32::new(0));
+    let handler_failed = Arc::clone(&failed_copies);
     let handler_sink = Arc::clone(&sink);
     let handler_stopped = Arc::clone(&stopped);
     frame_pool
@@ -857,6 +905,9 @@ pub fn start(
                 let Ok(frame) = pool.TryGetNextFrame() else {
                     return Ok(());
                 };
+                // Count only delivered frames. No callbacks on a static window
+                // or a minimized window are normal and must never time out.
+                handler_failed.fetch_add(1, Ordering::Relaxed);
                 let content_size = frame.ContentSize().unwrap_or(SizeInt32 {
                     Width: 0,
                     Height: 0,
@@ -922,6 +973,7 @@ pub fn start(
                                     height,
                                 ));
                                 unsafe { sink.context.Unmap(&staging, 0) };
+                                handler_failed.store(0, Ordering::Relaxed);
                             }
                         }
                     }
@@ -984,7 +1036,6 @@ pub fn start(
                 if let Some(sink) = sink.lock().take() {
                     let _ = sink.encoder.finish();
                 }
-                let _ = std::fs::remove_file(output);
                 return Err(error);
             }
         }
@@ -995,7 +1046,7 @@ pub fn start(
     // 这正是「把别的应用压在上面再录」会坏掉的原因。
     let pacer_sink = Arc::clone(&sink);
     let pacer_stopped = Arc::clone(&stopped);
-    let pacer = std::thread::spawn(move || {
+    let pacer = std::thread::spawn(move || -> Result<(), String> {
         let interval = std::time::Duration::from_nanos(1_000_000_000 / u64::from(FPS));
         let mut tick = 0u64;
         while !pacer_stopped.load(Ordering::SeqCst) {
@@ -1008,8 +1059,15 @@ pub fn start(
             if pacer_stopped.load(Ordering::SeqCst) {
                 break;
             }
+            if failed_copies.load(Ordering::Relaxed) >= 60 {
+                return Err("无法读取连续送达的窗口画面，已停止录制".into());
+            }
             let mut guard = pacer_sink.lock();
             let Some(sink) = guard.as_mut() else { break };
+            if tick.is_multiple_of(u64::from(FPS)) {
+                unsafe { sink.device.GetDeviceRemovedReason() }
+                    .map_err(|e| err("录制显卡设备不可用", e))?;
+            }
             // 分开借用：latest 只读，encoder 要可变
             let FrameSink {
                 encoder, latest, ..
@@ -1017,9 +1075,12 @@ pub fn start(
             if let Some(frame) = latest.as_deref() {
                 let timestamp =
                     (recording_epoch.elapsed().as_nanos() / 100).min(i64::MAX as u128) as i64;
-                let _ = encoder.write(frame, timestamp);
+                encoder.write(frame, timestamp)?;
+            } else if recording_epoch.elapsed() >= Duration::from_secs(10) {
+                return Err("启动后 10 秒内没有收到视频帧".into());
             }
         }
+        Ok(())
     });
 
     Ok(ActiveRecording {
@@ -1027,7 +1088,9 @@ pub fn start(
         frame_pool,
         sink,
         stopped,
-        pacer: Some(pacer),
+        pacer,
+        closed,
+        fragmented,
         audio_workers,
         output: output.to_path_buf(),
     })

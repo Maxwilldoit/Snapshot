@@ -598,6 +598,7 @@ fn start_download_and_install(app: AppHandle) {
         let bundle_path = std::env::current_exe()
             .ok()
             .and_then(|exe| macos_bundle_path_from_exe(&exe));
+        #[cfg(target_os = "macos")]
         let identifier = task_app.config().identifier.clone();
 
         let install_result = tauri::async_runtime::spawn_blocking(move || {

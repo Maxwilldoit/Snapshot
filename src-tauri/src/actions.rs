@@ -851,7 +851,9 @@ async fn perform_with_trace(
                 recording::RecordingPhase::Starting | recording::RecordingPhase::Saving => {
                     String::new()
                 }
-                recording::RecordingPhase::Idle => ui_text("录制已保存", "Recording saved").into(),
+                recording::RecordingPhase::Idle => status
+                    .message
+                    .unwrap_or_else(|| ui_text("录制已保存", "Recording saved").into()),
             }),
         #[cfg(not(feature = "lite"))]
         "polish" => polish::polish_clipboard(app.clone(), state).await,

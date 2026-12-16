@@ -4368,6 +4368,7 @@ dependencies = [
  "gif",
  "image",
  "keyring",
+ "libc",
  "memchr",
  "objc2",
  "objc2-app-kit",
