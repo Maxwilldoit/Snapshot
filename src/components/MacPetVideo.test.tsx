@@ -505,13 +505,15 @@ describe("MacPetVideo", () => {
     const firstContext = new FakeWebGLRenderingContext();
     const open = vi.fn(() => new FakeWebGLRenderingContext()).mockReturnValueOnce(firstContext);
     const publish = vi.fn();
+    const draws: Array<{ globalCompositeOperation: string; drawImage: typeof publish }> = [];
     vi.stubGlobal("OffscreenCanvas", class {
       getContext = open;
-      transferToImageBitmap = () => ({});
     });
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement, kind: string) {
-      if (kind === "bitmaprenderer") return { transferFromImageBitmap: publish } as unknown as ImageBitmapRenderingContext;
-      return null;
+      if (kind !== "2d") return null;
+      const display = { globalCompositeOperation: "source-over", drawImage: publish };
+      draws.push(display);
+      return display as unknown as CanvasRenderingContext2D;
     });
 
     const ready = vi.fn();
@@ -530,7 +532,8 @@ describe("MacPetVideo", () => {
     expect(ready).toHaveBeenCalledExactlyOnceWith(colour);
     expect(texImage2D).toHaveBeenCalledTimes(2);
     expect(drawArrays).toHaveBeenCalledTimes(1);
-    expect(publish).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenCalledExactlyOnceWith(expect.any(OffscreenCanvas), 0, 0);
+    expect(draws.map((context) => context.globalCompositeOperation)).toEqual(["copy", "source-over"]);
     expect(open).toHaveBeenCalledOnce();
     expect(contexts).toHaveLength(0);
 
