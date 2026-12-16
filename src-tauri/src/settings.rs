@@ -1,3 +1,4 @@
+#[cfg(not(feature = "lite"))]
 use super::polish::{self, PromptTemplate};
 use super::storage::{replace_file, Durability};
 use super::{os, AppState};
@@ -55,11 +56,13 @@ pub(crate) struct Settings {
     pub(crate) model: String,
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) has_api_key: bool,
+    #[cfg(not(feature = "lite"))]
     pub(crate) templates: Vec<PromptTemplate>,
     pub(crate) active_template_id: String,
     #[serde(default = "default_appearance_id")]
     pub(crate) selected_appearance_id: String,
     #[serde(default)]
+    #[cfg(not(feature = "lite"))]
     pub(crate) pet_assets: Vec<super::pet::PetAsset>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pet_position: Option<PetPosition>,
@@ -142,9 +145,11 @@ impl Default for Settings {
             base_url: String::new(),
             model: String::new(),
             has_api_key: false,
+            #[cfg(not(feature = "lite"))]
             templates: vec![polish::default_template()],
             active_template_id: "builtin-default".into(),
             selected_appearance_id: default_appearance_id(),
+            #[cfg(not(feature = "lite"))]
             pet_assets: Vec::new(),
             pet_position: None,
             pet_scale: default_pet_scale(),
@@ -182,6 +187,9 @@ static DEFAULT_SHORTCUTS: LazyLock<Vec<ShortcutBinding>> = LazyLock::new(|| {
         serde_json::from_str(include_str!("default-shortcuts.json")).expect("无效的内置快捷键表");
     entries
         .into_iter()
+        .filter(|item| {
+            !cfg!(feature = "lite") || !matches!(item.action.as_str(), "prompts" | "polish")
+        })
         .filter(|item| cfg!(target_os = "linux") || item.action != "scrolling")
         .map(|item| ShortcutBinding {
             action: item.action,
@@ -226,10 +234,13 @@ pub(crate) fn read_settings(path: &PathBuf) -> Settings {
         .ok()
         .and_then(|raw| serde_json::from_str::<Settings>(&raw).ok())
         .unwrap_or_default();
-    settings.has_api_key = polish::has_api_key();
-    if settings.templates.is_empty() {
-        settings.templates = Settings::default().templates;
-        settings.active_template_id = "builtin-default".into();
+    #[cfg(not(feature = "lite"))]
+    {
+        settings.has_api_key = polish::has_api_key();
+        if settings.templates.is_empty() {
+            settings.templates = Settings::default().templates;
+            settings.active_template_id = "builtin-default".into();
+        }
     }
     // 仅注册本平台仍支持的动作，保留用户已有的绑定和顺序。
     settings
@@ -248,6 +259,13 @@ pub(crate) fn read_settings(path: &PathBuf) -> Settings {
             });
         }
     }
+    #[cfg(not(feature = "lite"))]
+    restore_pets(path, &mut settings);
+    settings
+}
+
+#[cfg(not(feature = "lite"))]
+fn restore_pets(path: &Path, settings: &mut Settings) {
     let mut backfilled_action_bounds = false;
     for asset in &mut settings.pet_assets {
         if asset.animations.is_empty() {
@@ -316,9 +334,8 @@ pub(crate) fn read_settings(path: &PathBuf) -> Settings {
     }
     if backfilled_action_bounds {
         // Persist the one-time decode so startup does not remeasure every old GIF package.
-        let _ = persist_settings(path, &settings);
+        let _ = persist_settings(path, settings);
     }
-    settings
 }
 
 pub(crate) fn persist_settings(path: &Path, settings: &Settings) -> Result<(), String> {
@@ -644,6 +661,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "lite"))]
     fn old_gif_assets_gain_complete_action_bounds_when_settings_load() {
         let directory = SettingsTestDir::new("pet-bounds");
         let zip_path = directory.0.join("old-pet.zip");
@@ -702,6 +720,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "lite"))]
     fn read_settings_backfills_missing_zip_manifest_layout_and_behavior() {
         let directory = SettingsTestDir::new("pet-manifest-backfill");
         let zip_path = directory.0.join("whale.zip");
@@ -775,6 +794,32 @@ mod tests {
         assert!(asset.behavior.is_some());
 
         fs::remove_file(zip_path).unwrap();
+    }
+
+    #[cfg(feature = "lite")]
+    #[test]
+    fn lite_never_registers_prompt_hotkeys_or_serializes_pet_assets() {
+        let directory = SettingsTestDir::new("lite");
+        let path = directory.0.join("settings.json");
+        let mut saved = serde_json::to_value(Settings::default()).unwrap();
+        saved["shortcuts"] = serde_json::json!([
+            { "action": "polish", "accelerator": "Control+A" },
+            { "action": "prompts", "accelerator": "Control+S" },
+            { "action": "palette", "accelerator": "Control+D" }
+        ]);
+        saved["petAssets"] = serde_json::json!([{ "name": "unused" }]);
+        fs::write(&path, saved.to_string()).unwrap();
+        let settings = read_settings(&path);
+        assert!(settings
+            .shortcuts
+            .iter()
+            .all(|item| !matches!(item.action.as_str(), "polish" | "prompts")));
+        assert!(settings.shortcuts.iter().any(
+            |item| item.action == "palette" && item.accelerator.as_deref() == Some("Control+D")
+        ));
+        let output = serde_json::to_value(settings).unwrap();
+        assert!(output.get("petAssets").is_none());
+        assert!(output.get("templates").is_none());
     }
 
     #[test]

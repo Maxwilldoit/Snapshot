@@ -85,7 +85,15 @@ function drawShape(ctx: CanvasRenderingContext2D, shape: Shape, scene: Scene, al
   ctx.save();
   ctx.globalAlpha = alpha;
   if (shape.type === "mosaic") {
-    drawMosaic(ctx, shape, mosaicBlock(shape.size, ratio), scene, alpha);
+    if (shape.solid) {
+      // 选区向外取整，不留半透明边缘。裁剪偏移由 renderScene 的变换处理。
+      const x = Math.floor(shape.x);
+      const y = Math.floor(shape.y);
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(x, y, Math.ceil(shape.x + shape.w) - x, Math.ceil(shape.y + shape.h) - y);
+    } else {
+      drawMosaic(ctx, shape, mosaicBlock(shape.size, ratio), scene, alpha);
+    }
     ctx.restore();
     return;
   }

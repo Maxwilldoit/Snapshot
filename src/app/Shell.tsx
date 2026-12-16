@@ -1,8 +1,9 @@
+import { LITE } from "../lib/edition";
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Plus } from "lucide-react";
+import { GalleryVerticalEnd, Keyboard, PanelsTopLeft, Plus, Scan, Square, Trash2 } from "lucide-react";
 import { errorText, useApp } from "./context";
 import type { LibraryPage } from "./pageCache";
-import { purgeTrash, selectPetAppearance } from "../lib/backend";
+import { purgeTrash, runAction, selectPetAppearance, stopCurrentRecording } from "../lib/backend";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Menu, MenuItem } from "../components/Menu";
 import { WindowControls } from "../components/WindowTitleBar";
@@ -25,8 +26,9 @@ export function WindowChrome({ placement }: { placement: "sidebar" | "toolbar" }
     return (
       <div className="mw-side-top" data-tauri-drag-region>
         {mac ? <WindowControls variant="mac" onError={(message) => notify(message, "error")} /> : (
-          <span className="mw-app-name" data-tauri-drag-region>{t("应用快照")}</span>
+          <span className="mw-app-name" data-tauri-drag-region>{t("应用快照")}{LITE && " Lite"}</span>
         )}
+        {mac && LITE && <span className="mw-lite-name" data-tauri-drag-region>Lite</span>}
       </div>
     );
   }
@@ -58,12 +60,8 @@ function sortedPets(assets: PetAsset[]) {
 }
 
 export function SideNav() {
-  const { page, navigate, conflicts, settings, viewedPetId, onSaved, notify, caps, pageCache } = useApp();
+  const { page, navigate, conflicts, notify, caps, pageCache } = useApp();
   const { t } = useI18n();
-  const { importing, pickFiles } = usePetImport();
-  const pets = useMemo(() => sortedPets(settings.petAssets), [settings.petAssets]);
-  const viewing = viewedPetId ?? settings.selectedAppearanceId;
-  const switching = useRef(false);
   const [libraryMenu, setLibraryMenu] = useState<{
     page: LibraryPage;
     label: string;
@@ -170,26 +168,14 @@ export function SideNav() {
     anchor.focus({ preventScroll: true });
   }
 
-  async function switchPet(id: string, unavailable: boolean) {
-    if (unavailable || switching.current || (settings.selectedAppearanceId === id && !settings.petHidden)) return;
-    switching.current = true;
-    try {
-      onSaved(await selectPetAppearance(id));
-    } catch (error) {
-      notify(errorText(error), "error");
-    } finally {
-      switching.current = false;
-    }
-  }
-
   const library: LibraryNavItem[] = [
     { page: "history", label: t("历史") },
-    ...(caps?.clipboardHistory?.available ? [{ page: "clipboard" as const, label: t("剪贴板") }] : []),
-    { page: "prompts", label: t("Prompt") },
+    ...(!LITE && caps?.clipboardHistory?.available ? [{ page: "clipboard" as const, label: t("剪贴板") }] : []),
+    ...(!LITE ? [{ page: "prompts" as const, label: t("Prompt") }] : []),
     { page: "trash", label: t("回收站") },
   ];
   const prefs: NavItem[] = [
-    { page: "capture", label: t("截图与录制") },
+    { page: "capture", label: LITE ? t("截图和录屏") : t("截图与录制") },
     {
       page: "shortcuts",
       label: t("快捷键"),
@@ -219,6 +205,7 @@ export function SideNav() {
         }
       }}
     >
+      {LITE && <NavIcon page={entry.page} />}
       <span className="nav-label">{entry.label}</span>
     </button>
   );
@@ -234,42 +221,11 @@ export function SideNav() {
         navigate(entry.page);
       }}
     >
+      {LITE && <NavIcon page={entry.page} />}
       <span className="nav-label">{entry.label}</span>
       {entry.trailing}
     </button>
   );
-
-  const petRow = (asset: PetAsset | null) => {
-    const id = asset?.id ?? "app-icon";
-    const name = asset ? asset.name : t("应用图标");
-    const current = page === "pet" && viewing === id;
-    const onDesk = settings.selectedAppearanceId === id && !settings.petHidden;
-    const broken = Boolean(asset?.missing);
-    return (
-      <div
-        key={id}
-        data-pet-id={id}
-        className={`nav-item nav-pet ${current ? "is-on" : ""} ${broken ? "is-broken" : ""}`}
-      >
-        <button
-          type="button"
-          className="nav-pet-main"
-          aria-current={current ? "page" : undefined}
-          aria-pressed={onDesk}
-          aria-description={broken ? t("原文件丢了") : t("双击切换桌面伴侣，或按 Enter / 空格")}
-          title={`${name} — ${broken ? t("原文件丢了") : t("双击切换桌面伴侣，或按 Enter / 空格")}`}
-          onClick={(event) => {
-            closeLibraryMenu();
-            navigate("pet", { petId: id });
-            if (event.detail === 0) void switchPet(id, broken);
-          }}
-          onDoubleClick={() => void switchPet(id, broken)}
-        >
-          <span className="nav-label">{name}</span>
-        </button>
-      </div>
-    );
-  };
 
   const dialog = confirmTarget
     ? clearDialogCopy(confirmTarget.page, activeClearState.count || confirmTarget.count)
@@ -277,24 +233,16 @@ export function SideNav() {
 
   return (
     <nav className="side-nav" aria-label={t("主导航")}>
+      {LITE && <LiteActions />}
       <div className="nav-group">
-        <h2 className="nav-heading">{t("资料库")}</h2>
+        {!LITE && <h2 className="nav-heading">{t("资料库")}</h2>}
         {library.map(libraryItem)}
       </div>
-      <div className="nav-group">
-        <h2 className="nav-heading">{t("设置")}</h2>
+      <div className="nav-group nav-preferences">
+        {!LITE && <h2 className="nav-heading">{t("设置")}</h2>}
         {prefs.map(item)}
       </div>
-      <div className="nav-group" role="group" aria-label={t("桌面伴侣")}>
-        <h2 className="nav-heading">
-          {t("桌面伴侣")}
-          <button type="button" className="nav-add" aria-label={t("导入伴侣素材…")} title={t("导入伴侣素材…")} disabled={importing} onClick={() => void pickFiles()}>
-            <Plus aria-hidden="true" />
-          </button>
-        </h2>
-        {petRow(null)}
-        {pets.map(petRow)}
-      </div>
+      {!LITE && <Companions closeLibraryMenu={closeLibraryMenu} />}
       {libraryMenu && (
         <Menu
           className="side-nav-menu"
@@ -330,5 +278,97 @@ export function SideNav() {
         />
       )}
     </nav>
+  );
+}
+
+function NavIcon({ page }: { page: NavPage }) {
+  const Icon = page === "history" ? GalleryVerticalEnd : page === "trash" ? Trash2 : page === "capture" ? Scan : Keyboard;
+  return <Icon aria-hidden="true" />;
+}
+
+function LiteActions() {
+  const { notify, recording } = useApp();
+  const { t } = useI18n();
+  const startedAt = recording.phase === "recording" ? recording.startedAt : null;
+  const failed = (error: unknown) => notify(errorText(error), "error");
+  return (
+    <div className="nav-group">
+      <button className="nav-item quick-action" type="button" onClick={() => void runAction("palette").catch(failed)}>
+        <PanelsTopLeft aria-hidden="true" />
+        {t("快速操作")}
+      </button>
+      {startedAt !== null && (
+        <button className="nav-item stop-recording" type="button" onClick={() => void stopCurrentRecording(startedAt).catch(failed)}>
+          <Square aria-hidden="true" fill="currentColor" />
+          <span className="nav-label">{t("停止录制 · {target}", { target: recording.target ?? t("窗口") })}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Companions({ closeLibraryMenu }: { closeLibraryMenu: () => void }) {
+  const { page, navigate, settings, viewedPetId, onSaved, notify } = useApp();
+  const { t } = useI18n();
+  const { importing, pickFiles } = usePetImport();
+  const pets = useMemo(() => sortedPets(settings.petAssets), [settings.petAssets]);
+  const viewing = viewedPetId ?? settings.selectedAppearanceId;
+  const switching = useRef(false);
+
+  async function switchPet(id: string, unavailable: boolean) {
+    if (unavailable || switching.current || (settings.selectedAppearanceId === id && !settings.petHidden)) return;
+    switching.current = true;
+    try {
+      onSaved(await selectPetAppearance(id));
+    } catch (error) {
+      notify(errorText(error), "error");
+    } finally {
+      switching.current = false;
+    }
+  }
+
+  const petRow = (asset: PetAsset | null) => {
+    const id = asset?.id ?? "app-icon";
+    const name = asset ? asset.name : t("应用图标");
+    const current = page === "pet" && viewing === id;
+    const onDesk = settings.selectedAppearanceId === id && !settings.petHidden;
+    const broken = Boolean(asset?.missing);
+    return (
+      <div
+        key={id}
+        data-pet-id={id}
+        className={`nav-item nav-pet ${current ? "is-on" : ""} ${broken ? "is-broken" : ""}`}
+      >
+        <button
+          type="button"
+          className="nav-pet-main"
+          aria-current={current ? "page" : undefined}
+          aria-pressed={onDesk}
+          aria-description={broken ? t("原文件丢了") : t("双击切换桌面伴侣，或按 Enter / 空格")}
+          title={`${name} — ${broken ? t("原文件丢了") : t("双击切换桌面伴侣，或按 Enter / 空格")}`}
+          onClick={(event) => {
+            closeLibraryMenu();
+            navigate("pet", { petId: id });
+            if (event.detail === 0) void switchPet(id, broken);
+          }}
+          onDoubleClick={() => void switchPet(id, broken)}
+        >
+          <span className="nav-label">{name}</span>
+        </button>
+      </div>
+    );
+  };
+
+  return (
+    <div className="nav-group" role="group" aria-label={t("桌面伴侣")}>
+      <h2 className="nav-heading">
+        {t("桌面伴侣")}
+        <button type="button" className="nav-add" aria-label={t("导入伴侣素材…")} title={t("导入伴侣素材…")} disabled={importing} onClick={() => void pickFiles()}>
+          <Plus aria-hidden="true" />
+        </button>
+      </h2>
+      {petRow(null)}
+      {pets.map(petRow)}
+    </div>
   );
 }

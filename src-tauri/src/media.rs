@@ -197,21 +197,25 @@ fn serve(app: &AppHandle, path: &str) -> Result<Media, String> {
                 bytes,
             })
         }
+        #[cfg(not(feature = "lite"))]
         "clipboard" => Ok(Media {
             mime: "image/png",
             immutable: true,
             bytes: clipboard_history::read_image(&state, rest)?,
         }),
+        #[cfg(not(feature = "lite"))]
         "clipboard-thumb" => Ok(Media {
             mime: "image/jpeg",
             immutable: true,
             bytes: clipboard_history::read_thumbnail(&state, rest)?,
         }),
+        #[cfg(not(feature = "lite"))]
         "pet-thumb" => Ok(Media {
             mime: "image/png",
             immutable: false,
             bytes: pet::read_thumbnail(&state, rest)?,
         }),
+        #[cfg(not(feature = "lite"))]
         "pet" | "pet-alpha" => {
             let (id, entry) = match rest.split_once('/') {
                 Some((id, entry)) => (id, Some(entry)),
@@ -228,6 +232,7 @@ fn serve(app: &AppHandle, path: &str) -> Result<Media, String> {
                 bytes,
             })
         }
+        #[cfg(not(feature = "lite"))]
         "pet-walk" => {
             let (id, entry) = rest.split_once('/').ok_or("走路动作路径不完整")?;
             let bytes = pet::read_walk(&state, id, entry)?;
@@ -238,6 +243,7 @@ fn serve(app: &AppHandle, path: &str) -> Result<Media, String> {
             })
         }
         #[cfg(not(target_os = "macos"))]
+        #[cfg(not(feature = "lite"))]
         "launch-icon" => {
             let (id, size) = rest.rsplit_once('/').ok_or("图标路径不完整")?;
             let size = size
@@ -333,7 +339,10 @@ fn app_icon_bytes(state: &AppState, kind: &str, id: &str, size: u32) -> Option<V
         #[cfg(target_os = "macos")]
         let icon = os::app_icon_for_name(id, size);
         #[cfg(not(target_os = "macos"))]
+        #[cfg(not(feature = "lite"))]
         let icon = launchpad::icon_bytes_for_name(state, id, size);
+        #[cfg(all(not(target_os = "macos"), feature = "lite"))]
+        let icon = None;
         icon
     } else {
         os::app_icon_for_id(id, size)
@@ -440,6 +449,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "lite"))]
     fn pet_media_type_comes_from_the_container_bytes() {
         assert_eq!(pet::animation_mime(b"GIF89a"), "image/gif");
         assert_eq!(

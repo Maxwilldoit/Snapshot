@@ -47,7 +47,7 @@ pub(crate) fn default_history_dir_for_mode(
 
 pub(crate) fn default_history_dir(app_data_snapshots: &Path) -> PathBuf {
     dirs::picture_dir()
-        .map(|pictures| pictures.join("Snapshot"))
+        .map(|pictures| pictures.join(crate::MEDIA_FOLDER))
         .unwrap_or_else(|| app_data_snapshots.to_path_buf())
 }
 
@@ -596,7 +596,7 @@ fn copy_snapshot_now(state: &AppState, id: String) -> Result<String, String> {
     let image = image::open(history_dir(state).join(&record.file_name))
         .map_err(|_| "快照文件已被移动或删除".to_string())?
         .to_rgba8();
-    clipboard_history::copy_snapshot_to_clipboard(&image)?;
+    clipboard::copy_snapshot_to_clipboard(&image)?;
     if interface_is_english() {
         Ok(format!("Copied {}.", record.app_name))
     } else {
@@ -788,7 +788,7 @@ mod tests {
         let fallback = std::env::temp_dir().join("snapshot-app-data");
         let resolved = default_history_dir(&fallback);
         if let Some(pictures) = dirs::picture_dir() {
-            assert_eq!(resolved, pictures.join("Snapshot"));
+            assert_eq!(resolved, pictures.join(crate::MEDIA_FOLDER));
         } else {
             assert_eq!(resolved, fallback);
         }

@@ -1,13 +1,55 @@
 use super::settings::{default_appearance_id, emit_settings, persist_settings, Settings};
 use super::*;
 use serde::Deserialize;
+use std::collections::VecDeque;
 use std::sync::OnceLock;
 
 type PetDurationCache = HashMap<(String, String), u64>;
-type PetAlphaCache = HashMap<(String, String), Vec<u8>>;
-
 static PET_DURATION_CACHE: OnceLock<Mutex<PetDurationCache>> = OnceLock::new();
-static PET_ALPHA_CACHE: OnceLock<Mutex<PetAlphaCache>> = OnceLock::new();
+
+// A long WebM can be larger than all the frequently used masks combined.
+// Retain the most recent masks without letting one clip evict the whole set.
+const ALPHA_CACHE_BYTES: usize = 8 * 1024 * 1024;
+type AlphaKey = (String, String);
+
+#[derive(Default)]
+struct PetAlphaCache {
+    entries: VecDeque<(AlphaKey, Vec<u8>)>,
+}
+
+impl PetAlphaCache {
+    fn get(&mut self, key: &AlphaKey) -> Option<Vec<u8>> {
+        let index = self.entries.iter().position(|(k, _)| k == key)?;
+        let entry = self.entries.remove(index)?;
+        let bytes = entry.1.clone();
+        self.entries.push_back(entry);
+        Some(bytes)
+    }
+
+    fn insert(&mut self, key: AlphaKey, bytes: &[u8]) {
+        if bytes.len() > ALPHA_CACHE_BYTES {
+            return;
+        }
+        self.entries.retain(|(k, _)| k != &key);
+        let mut total = bytes.len()
+            + self
+                .entries
+                .iter()
+                .map(|(_, data)| data.len())
+                .sum::<usize>();
+        while self.entries.len() >= 32 || total > ALPHA_CACHE_BYTES {
+            let Some((_, evicted)) = self.entries.pop_front() else {
+                break;
+            };
+            total -= evicted.len();
+        }
+        self.entries.push_back((key, bytes.to_vec()));
+    }
+}
+
+static PET_ALPHA_CACHE: Mutex<PetAlphaCache> = Mutex::new(PetAlphaCache {
+    entries: VecDeque::new(),
+});
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -161,9 +203,10 @@ fn remove_derived_cache(dir: &Path, id: &str) {
     if let Some(cache) = PET_DURATION_CACHE.get() {
         cache.lock().retain(|(asset_id, _), _| asset_id != id);
     }
-    if let Some(cache) = PET_ALPHA_CACHE.get() {
-        cache.lock().retain(|(asset_id, _), _| asset_id != id);
-    }
+    PET_ALPHA_CACHE
+        .lock()
+        .entries
+        .retain(|((asset_id, _), _)| asset_id != id);
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -871,17 +914,12 @@ pub(crate) fn read_alpha_animation(
 ) -> Result<Vec<u8>, String> {
     find_asset(state, id)?;
     let cache_key = (id.to_string(), entry.unwrap_or_default().to_string());
-    let cache = PET_ALPHA_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(cached) = cache.lock().get(&cache_key).cloned() {
+    if let Some(cached) = PET_ALPHA_CACHE.lock().get(&cache_key) {
         return Ok(cached);
     }
     let raw = read_animation(state, id, entry)?;
     let extracted = pet_alpha::extract(&raw)?;
-    let mut guard = cache.lock();
-    if guard.len() >= 32 {
-        guard.clear();
-    }
-    guard.insert(cache_key, extracted.clone());
+    PET_ALPHA_CACHE.lock().insert(cache_key, &extracted);
     Ok(extracted)
 }
 
@@ -1592,6 +1630,23 @@ mod tests {
             assert_eq!(animation_mime(&alpha), "video/webm");
         }
         assert!(builtin_hit_webm("待机呼吸休闲.webm").is_none());
+    }
+
+    #[test]
+    fn alpha_cache_evicts_cold_masks_and_skips_oversized_clips() {
+        let mut cache = PetAlphaCache::default();
+        let key = |name: &str| ("test".to_string(), name.to_string());
+        let half = vec![1; ALPHA_CACHE_BYTES / 2];
+        cache.insert(key("idle"), &half);
+        cache.insert(key("drag"), &half);
+        assert!(cache.get(&key("idle")).is_some());
+        cache.insert(key("new"), &[2]);
+        cache.insert(key("new"), &[3]);
+        cache.insert(key("oversize"), &vec![0; ALPHA_CACHE_BYTES + 1]);
+        assert_eq!(cache.entries.len(), 2);
+        assert!(cache.get(&key("drag")).is_none());
+        assert_eq!(cache.get(&key("new")), Some(vec![3]));
+        assert_eq!(cache.get(&key("idle")), Some(half));
     }
 
     #[cfg(target_os = "windows")]

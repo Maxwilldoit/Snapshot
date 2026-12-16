@@ -10,7 +10,7 @@ export type Size = number;
 export type Point = { x: number; y: number };
 
 export type StrokeShape = { id: number; type: BrushTool; color: string; size: Size; points: Point[] };
-export type MosaicShape = { id: number; type: "mosaic"; size: Size; x: number; y: number; w: number; h: number };
+export type MosaicShape = { id: number; type: "mosaic"; solid: boolean; size: Size; x: number; y: number; w: number; h: number };
 export type Shape = StrokeShape | MosaicShape;
 
 export type Handle = "nw" | "ne" | "sw" | "se";

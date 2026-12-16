@@ -229,6 +229,15 @@ describe("伴侣双击与键盘切换", () => {
 });
 
 describe("桌面伴侣素材库入口", () => {
+  it("浏览伴侣时只预热，预热失败仍可主动打开素材库", async () => {
+    const { user, calls } = await renderPetPage((command) =>
+      command === "prepare_pet_catalog" ? Promise.reject("窗口创建失败") : undefined);
+    expect(calls("prepare_pet_catalog").length).toBeGreaterThan(0);
+    expect(calls("show_pet_catalog")).toHaveLength(0);
+    await openCatalogItem(user);
+    expect(calls("show_pet_catalog")).toHaveLength(1);
+  });
+
   it("只打开独立窗口，主页面不加载目录或展开素材卡片", async () => {
     const { user, calls } = await renderPetPage();
     expect(calls("fetch_pet_catalog")).toHaveLength(0);

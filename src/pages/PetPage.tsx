@@ -1,10 +1,12 @@
+import "../styles/pet.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MoreHorizontal } from "lucide-react";
 import { CatShape } from "../components/ui/CatShape";
 import { PetMedia } from "../components/PetMedia";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { deletePetAsset, hidePet, showPetCatalog } from "../lib/backend";
+import { deletePetAsset, hidePet, preparePetCatalog, showPetCatalog } from "../lib/backend";
 import { petUrl } from "../lib/media";
+import { clearPetVideoData } from "../lib/macPetVideoSource";
 import { commonPrefix, entryLabel } from "../lib/petNames";
 import { errorText, useApp } from "../app/context";
 import { Toolbar } from "../app/Shell";
@@ -30,6 +32,13 @@ export function PetPage() {
   const more = useMenuAnchor();
   const importRef = useRef(importPaths);
   importRef.current = importPaths;
+
+  // 从伴侣详情进入素材库还要经过“更多”菜单，利用这段时间准备独立窗口。
+  // 预热失败不打扰浏览；真正打开时会重试并在失败时提示。
+  useEffect(() => {
+    void preparePetCatalog().catch(() => {});
+    return clearPetVideoData;
+  }, []);
 
   const selectedId = settings.selectedAppearanceId;
   const requested = viewedPetId ?? selectedId;

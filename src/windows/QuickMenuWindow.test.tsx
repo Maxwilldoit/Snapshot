@@ -41,6 +41,21 @@ async function renderPalette(handle: (command: string, payload?: InvokeArgs) => 
   return { calls, user: userEvent.setup() };
 }
 
+describe("Lite 快速操作", () => {
+  afterEach(() => vi.doUnmock("../lib/edition"));
+
+  it("保留截图和录制，不读取润色设置或显示 Prompt 入口", async () => {
+    vi.doMock("../lib/edition", () => ({ LITE: true }));
+    const { calls } = await renderPalette((command) => {
+      if (command === "platform_capabilities") return { os: "macos", recording: { available: true }, region: { available: true } };
+    });
+    expect(await screen.findByRole("option", { name: "区域截图" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "窗口录屏" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /Prompt/ })).toBeNull();
+    expect(calls.some(({ command }) => command === "load_settings")).toBe(false);
+  });
+});
+
 describe("快捷菜单：截取自身主窗口", () => {
   it.each([["区域截图", "region"], ["标注最近截图", "markup"], ["贴出最近截图", "pin"], ["隐藏贴图", "pins"]])(
     "通过桌宠执行%s时无须打开选窗列表", async (label, action) => {

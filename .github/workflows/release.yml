@@ -75,8 +75,13 @@ jobs:
   macos:
     needs: version
     if: needs.version.outputs.platforms == 'all'
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [snapshot, snapshot-lite]
     runs-on: macos-latest
     env:
+      PRODUCT: ${{ matrix.product }}
       VERSION: ${{ needs.version.outputs.version }}
       MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
@@ -93,14 +98,14 @@ jobs:
       - run: npm ci
       # beforeBuildCommand 会顺带把 ScreenCaptureKit 录制桥编成 universal sidecar
       - name: Build universal app bundle
-        run: npm run tauri build -- --target universal-apple-darwin --bundles app
+        run: npm run tauri build -- ${{ matrix.product == 'snapshot-lite' && '--config src-tauri/tauri.lite.conf.json' || '' }} --target universal-apple-darwin --bundles app
       - name: Verify slices and pack zip
         run: |
           set -euo pipefail
-          APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/snapshot.app"
+          APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/${PRODUCT}.app"
           test -d "$APP" || { echo "error: missing $APP" >&2; exit 1; }
           # 主程序和录制 sidecar 都必须是双切片，少一个就不是 universal 包
-          for bin in "$APP/Contents/MacOS/snapshot" "$APP/Contents/MacOS/snapshot-recorder"; do
+          for bin in "$APP/Contents/MacOS/$PRODUCT" "$APP/Contents/MacOS/snapshot-recorder"; do
             ARCHS="$(lipo -archs "$bin")"
             echo "$bin: $ARCHS"
             case "$ARCHS" in *arm64*) ;; *) echo "error: $bin 缺 arm64 切片" >&2; exit 1 ;; esac
@@ -108,22 +113,27 @@ jobs:
           done
           codesign --force --deep --sign - "$APP"
           mkdir -p dist/release
-          ditto -c -k --keepParent "$APP" "dist/release/snapshot-${VERSION}-macos-universal.zip"
+          ditto -c -k --keepParent "$APP" "dist/release/${PRODUCT}-${VERSION}-macos-universal.zip"
           COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata \
-            -czf "dist/release/snapshot-${VERSION}-macos-universal.app.tar.gz" \
+            -czf "dist/release/${PRODUCT}-${VERSION}-macos-universal.app.tar.gz" \
             -C "$(dirname "$APP")" "$(basename "$APP")"
       - uses: actions/upload-artifact@v4
         with:
-          name: macos
+          name: macos-${{ matrix.product }}
           path: |
-            dist/release/snapshot-*-macos-universal.zip
-            dist/release/snapshot-*-macos-universal.app.tar.gz
+            dist/release/${{ matrix.product }}-*-macos-universal.zip
+            dist/release/${{ matrix.product }}-*-macos-universal.app.tar.gz
           if-no-files-found: error
 
   windows:
     needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [snapshot, snapshot-lite]
     runs-on: windows-latest
     env:
+      PRODUCT: ${{ matrix.product }}
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
@@ -138,9 +148,9 @@ jobs:
           targets: x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
       - run: npm ci
       - name: Build x64 installer
-        run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis
+        run: npm run tauri build -- ${{ matrix.product == 'snapshot-lite' && '--config src-tauri/tauri.lite.conf.json' || '' }} --target x86_64-pc-windows-msvc --bundles nsis
       - name: Build ARM64 installer
-        run: npm run tauri build -- --target aarch64-pc-windows-msvc --bundles nsis
+        run: npm run tauri build -- ${{ matrix.product == 'snapshot-lite' && '--config src-tauri/tauri.lite.conf.json' || '' }} --target aarch64-pc-windows-msvc --bundles nsis
       - name: Collect installers
         shell: bash
         run: |
@@ -148,32 +158,36 @@ jobs:
           mkdir -p dist/release
           for pair in "x86_64-pc-windows-msvc x64" "aarch64-pc-windows-msvc arm64"; do
             set -- $pair
-            SRC="src-tauri/target/$1/release/bundle/nsis/snapshot_${VERSION}_$2-setup.exe"
+            SRC="src-tauri/target/$1/release/bundle/nsis/${PRODUCT}_${VERSION}_$2-setup.exe"
             test -f "$SRC" || { echo "error: missing $SRC" >&2; ls -la "src-tauri/target/$1/release/bundle/nsis" || true; exit 1; }
-            cp "$SRC" "dist/release/snapshot-${VERSION}-windows-$2.exe"
+            cp "$SRC" "dist/release/${PRODUCT}-${VERSION}-windows-$2.exe"
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: windows
+          name: windows-${{ matrix.product }}
           path: |
-            dist/release/snapshot-*-windows-x64.exe
-            dist/release/snapshot-*-windows-arm64.exe
+            dist/release/${{ matrix.product }}-*-windows-x64.exe
+            dist/release/${{ matrix.product }}-*-windows-arm64.exe
           if-no-files-found: error
 
   # 在干净的 Windows 上静默安装 x64 安装包、启动、活过 15 秒、再卸载，过不了就不进发布草稿。
   # ARM64 包没有冒烟：公开仓库用不上 GitHub 托管的 Windows ARM64 机器
   windows-smoke:
     needs: [version, windows]
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [snapshot, snapshot-lite]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: windows
+          name: windows-${{ matrix.product }}
           path: packages
       - name: Install, launch and uninstall
         shell: pwsh
-        run: ./scripts/windows/smoke-test.ps1 -Installer "packages/snapshot-${{ needs.version.outputs.version }}-windows-x64.exe"
+        run: ./scripts/windows/smoke-test.ps1 -Product "${{ matrix.product }}" -Installer "packages/${{ matrix.product }}-${{ needs.version.outputs.version }}-windows-x64.exe"
 
   # 在 Ubuntu 22.04 上打 deb + AppImage，再到 22.04 / 24.04 上各装一遍、起一遍，见 linux-packages.yml
   linux:
@@ -213,101 +227,18 @@ jobs:
         run: |
           template=.github/release-notes.md
           if [ "$PLATFORMS" = "windows" ]; then template=.github/release-notes-windows.md; fi
-          sed "s/{{VERSION}}/${VERSION}/g" "$template" > /tmp/release-notes.md
+          sed "s/{{VERSION}}/${VERSION}/g" "$template" > dist/release-notes.md
       - name: Verify set, sign updater manifest, and compute checksums
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           set -euo pipefail
+          node scripts/release-assets.mjs
           cd dist/release
-          expected=(
-            "snapshot-${VERSION}-windows-x64.exe"
-            "snapshot-${VERSION}-windows-arm64.exe"
-          )
-          if [ "$PLATFORMS" = "all" ]; then
-            expected+=(
-              "snapshot-${VERSION}-macos-universal.zip"
-              "snapshot-${VERSION}-macos-universal.app.tar.gz"
-              "snapshot-${VERSION}-linux-x86_64.deb"
-              "snapshot-${VERSION}-linux-x86_64.AppImage"
-              "snapshot-${VERSION}-linux-aarch64.deb"
-              "snapshot-${VERSION}-linux-aarch64.AppImage"
-            )
-          fi
-          for f in "${expected[@]}"; do
-            test -f "$f" || { echo "missing $f" >&2; ls -la; exit 1; }
-          done
-
-          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-            echo "error: TAURI_SIGNING_PRIVATE_KEY secret is missing" >&2
-            exit 1
-          fi
-
-          sign_asset() {
-            (cd ../.. && npx tauri signer sign -p "" --app-version "$VERSION" "dist/release/$1" >/dev/null)
-            tr -d '\r\n' < "$1.sig"
-            rm -f "$1.sig"
-          }
-
-          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
-          WIN_X64_SIG="$(sign_asset "snapshot-${VERSION}-windows-x64.exe")"
-          WIN_ARM64_SIG="$(sign_asset "snapshot-${VERSION}-windows-arm64.exe")"
-
-          PLATFORMS_JSON="$(jq -n \
-            --arg base "$BASE_URL" \
-            --arg ver "$VERSION" \
-            --arg wx64 "$WIN_X64_SIG" \
-            --arg warm "$WIN_ARM64_SIG" \
-            '{
-              "windows-x86_64": { url: "\($base)/snapshot-\($ver)-windows-x64.exe", signature: $wx64 },
-              "windows-x86_64-nsis": { url: "\($base)/snapshot-\($ver)-windows-x64.exe", signature: $wx64 },
-              "windows-aarch64": { url: "\($base)/snapshot-\($ver)-windows-arm64.exe", signature: $warm },
-              "windows-aarch64-nsis": { url: "\($base)/snapshot-\($ver)-windows-arm64.exe", signature: $warm }
-            }')"
-
-          if [ "$PLATFORMS" = "all" ]; then
-            MAC_SIG="$(sign_asset "snapshot-${VERSION}-macos-universal.app.tar.gz")"
-            LIN_X64_APP_SIG="$(sign_asset "snapshot-${VERSION}-linux-x86_64.AppImage")"
-            LIN_X64_DEB_SIG="$(sign_asset "snapshot-${VERSION}-linux-x86_64.deb")"
-            LIN_ARM_APP_SIG="$(sign_asset "snapshot-${VERSION}-linux-aarch64.AppImage")"
-            LIN_ARM_DEB_SIG="$(sign_asset "snapshot-${VERSION}-linux-aarch64.deb")"
-
-            PLATFORMS_JSON="$(jq -n \
-              --argjson existing "$PLATFORMS_JSON" \
-              --arg base "$BASE_URL" \
-              --arg ver "$VERSION" \
-              --arg mac "$MAC_SIG" \
-              --arg lxapp "$LIN_X64_APP_SIG" \
-              --arg lxdeb "$LIN_X64_DEB_SIG" \
-              --arg laapp "$LIN_ARM_APP_SIG" \
-              --arg ladeb "$LIN_ARM_DEB_SIG" \
-              '$existing + {
-                "darwin-aarch64": { url: "\($base)/snapshot-\($ver)-macos-universal.app.tar.gz", signature: $mac },
-                "darwin-aarch64-app": { url: "\($base)/snapshot-\($ver)-macos-universal.app.tar.gz", signature: $mac },
-                "darwin-x86_64": { url: "\($base)/snapshot-\($ver)-macos-universal.app.tar.gz", signature: $mac },
-                "darwin-x86_64-app": { url: "\($base)/snapshot-\($ver)-macos-universal.app.tar.gz", signature: $mac },
-                "linux-x86_64": { url: "\($base)/snapshot-\($ver)-linux-x86_64.AppImage", signature: $lxapp },
-                "linux-x86_64-appimage": { url: "\($base)/snapshot-\($ver)-linux-x86_64.AppImage", signature: $lxapp },
-                "linux-x86_64-deb": { url: "\($base)/snapshot-\($ver)-linux-x86_64.deb", signature: $lxdeb },
-                "linux-aarch64": { url: "\($base)/snapshot-\($ver)-linux-aarch64.AppImage", signature: $laapp },
-                "linux-aarch64-appimage": { url: "\($base)/snapshot-\($ver)-linux-aarch64.AppImage", signature: $laapp },
-                "linux-aarch64-deb": { url: "\($base)/snapshot-\($ver)-linux-aarch64.deb", signature: $ladeb }
-              }')"
-          fi
-
-          jq -n \
-            --arg version "$VERSION" \
-            --rawfile notes /tmp/release-notes.md \
-            --arg pub_date "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
-            --argjson platforms "$PLATFORMS_JSON" \
-            '{ version: $version, notes: $notes, pub_date: $pub_date, platforms: $platforms }' \
-            > latest.json
-
-          expected+=("latest.json")
-          sha256sum "${expected[@]}" | tee SHA256SUMS.txt
-          # 下一步按这份清单上传，和上面校验的是同一组文件
-          printf '%s\n' "${expected[@]}" SHA256SUMS.txt > ../assets.txt
+          mapfile -t names < ../assets.txt
+          sha256sum "${names[@]}" | tee SHA256SUMS.txt
+          echo SHA256SUMS.txt >> ../assets.txt
       - name: Create draft release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -320,4 +251,4 @@ jobs:
             --draft \
             --target "$GITHUB_SHA" \
             --title "snapshot ${VERSION}" \
-            --notes-file /tmp/release-notes.md
+            --notes-file dist/release-notes.md

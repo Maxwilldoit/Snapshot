@@ -2,6 +2,7 @@
 # tauri build 前置脚本产出的 sidecar 二进制（按目标 triple 命名）
 /src-tauri/snapshot-recorder-*-apple-darwin
 /dist/
+/dist-lite/
 .DS_Store
 /node_modules/
 /src-tauri/target/

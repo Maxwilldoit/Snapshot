@@ -26,6 +26,7 @@
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-007aff" alt="Windows | macOS | Linux" />
   <img src="https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust-dea584?logo=rust" alt="Tauri 2 + Rust" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea44f" alt="MIT" /></a>
+  <a href="https://linux.do/"><img src="https://img.shields.io/badge/community-LINUX%20DO-f59e0b" alt="LINUX DO" /></a>
 </p>
 
 <p align="center">
@@ -67,13 +68,13 @@
 
 ### 2. 快速打码与重点标注
 
-发 Issue 或群聊前，用马赛克遮住密钥，用荧光笔与画笔标出问题位置：
+分享截图前，按 `M` 打开打码工具。姓名、密钥等敏感信息可用「实色遮盖」涂黑，普通区域可用马赛克。再用荧光笔或画笔标出问题位置。
 
 <p align="center">
   <img src="docs/screenshots/zh-CN/annotate.png" alt="标注窗口：马赛克打码、荧光笔高亮与画笔圈注" width="900" />
 </p>
 
-- **常用工具**：选择、画笔、荧光笔、马赛克、裁剪（基于原图坐标，裁后仍可撤销或重裁）。
+- **常用工具**：选择、画笔、荧光笔、马赛克、实色遮盖、裁剪（基于原图坐标，裁后仍可撤销或重裁）。
 - **防泄漏保存**：保存修改后，未打码原图自动移入回收站，同时清理旧文字索引并关闭原图贴图。
 
 ---
@@ -220,6 +221,10 @@
 
 ## 下载安装
 
+标准版和 **Snapshot Lite** 共用版本号，分别下载和更新。选择以 `snapshot-lite-` 开头的安装包即可使用紧凑主窗口，从「快速操作」进入截图和录屏。
+
+Lite 保留标注、贴图、历史、回收站、快捷键和按需文字识别，省去桌面伴侣、素材库、启动台、Prompt 工具、剪贴板历史和后台文字索引。各平台的截图与录制能力沿用标准版。两个版本的设置和默认保存目录独立，Lite 的默认目录名为 `Snapshot Lite`。同时运行时，默认全局快捷键可能冲突。
+
 前往 [GitHub Releases](https://github.com/Maxwilldoit/Snapshot/releases) 下载安装包（附 `SHA256SUMS.txt` 校验文件）：
 
 | 系统 | 安装包 |
@@ -271,7 +276,8 @@ Debian / Ubuntu 一键依赖脚本：[`scripts/linux/install-deps.sh`](scripts/l
 nvm use
 npm ci
 npm run tauri dev      # 开发调试
-npm run tauri build    # 构建安装包
+npm run tauri build    # 标准版
+npm run tauri build -- --config src-tauri/tauri.lite.conf.json    # Lite
 ```
 
 <details>
@@ -284,6 +290,12 @@ npm run tauri build    # 构建安装包
 - **发布**：推送 `v*` 标签触发 [Release 工作流](.github/workflows/release.yml) 生成各平台草稿安装包。
 
 </details>
+
+---
+
+## 社区致谢
+
+感谢 [LINUX DO](https://linux.do/) 社区提供的技术交流与开源分享平台。
 
 ---
 

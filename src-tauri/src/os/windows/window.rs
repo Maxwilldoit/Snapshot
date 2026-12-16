@@ -5,10 +5,11 @@ use std::{
     thread,
     time::Duration,
 };
+#[cfg(not(feature = "lite"))]
+use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
 use windows_sys::Win32::{
     Foundation::HWND,
     Graphics::Dwm::DwmFlush,
-    Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn},
     UI::WindowsAndMessaging::{
         IsIconic, IsWindowVisible, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
         SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
@@ -61,6 +62,7 @@ pub(crate) fn wait_until_hidden(window: &tauri::WebviewWindow) -> Result<(), Str
 
 /// 原生矩形窗口仍可透明；把窗口区域收成桌宠画面实际占用的一块，
 /// 区域外的点击会直接落到下面的应用。全零表示恢复完整窗口。
+#[cfg(not(feature = "lite"))]
 pub(crate) fn set_window_region(
     hwnd: isize,
     x: i32,

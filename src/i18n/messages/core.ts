@@ -67,6 +67,7 @@ export const coreEnglish: Record<string, string> = {
   "资料库": "History",
   "历史": "History",
   "Prompt": "Prompts",
+  "截图和录屏": "Capture",
   "截图与录制": "Capture & Recording",
   "快捷键": "Shortcuts",
   "窗口录屏": "Window Recording",

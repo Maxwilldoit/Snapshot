@@ -21,7 +21,7 @@ case "$kind" in
   deb)
     # 绝对路径才会被 apt 当成本地包；依赖按包里声明的从源里装，装不上说明依赖写错了
     sudo apt-get install -y -qq "$package" >/dev/null
-    app=/usr/bin/snapshot
+    app="/usr/bin/${PRODUCT:-snapshot}"
     ;;
   appimage)
     chmod +x "$package"
@@ -47,7 +47,7 @@ run_smoke_pass() {
     # 找到主窗口并点击侧栏导航项，确保页面切换不会触发 WebKitGTK 崩溃
     for wid in $(xdotool search --onlyvisible 2>/dev/null || true); do
       geom="$(xdotool getwindowgeometry --shell "$wid" 2>/dev/null || true)"
-      if printf "%s\n" "$geom" | grep -qE "^WIDTH=(8[2-9][0-9]|9[0-9]{2}|1[0-9]{3})$"; then
+      if printf "%s\n" "$geom" | grep -qE "^WIDTH=(740|8[2-9][0-9]|9[0-9]{2}|1[0-9]{3})$"; then
         xdotool mousemove --window "$wid" 80 105 click 1 2>/dev/null || true
         sleep 1
         xdotool mousemove --window "$wid" 80 140 click 1 2>/dev/null || true

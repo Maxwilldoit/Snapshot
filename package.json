@@ -1,14 +1,15 @@
 {
   "name": "snapshot",
   "private": true,
-  "version": "0.4.2",
+  "version": "0.5.0",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "prepare:sidecars": "node scripts/prepare-sidecar.mjs",
     "build": "tsc && vite build",
-    "test": "node --test scripts/tests/macos-signing.mjs scripts/tests/i18n-usage.mjs scripts/tests/node-gate.mjs scripts/tests/architecture-lint.mjs scripts/tests/task-branch.mjs && node scripts/check-i18n.mjs && node scripts/check-architecture.mjs && vitest run",
+    "build:lite": "tsc && vite build --mode lite --outDir dist-lite",
+    "test": "node --test scripts/tests/macos-signing.mjs scripts/tests/i18n-usage.mjs scripts/tests/node-gate.mjs scripts/tests/architecture-lint.mjs scripts/tests/task-branch.mjs scripts/tests/release-assets.mjs && node scripts/check-i18n.mjs && node scripts/check-architecture.mjs && vitest run",
     "test:watch": "vitest",
     "preview": "vite preview",
     "tauri": "node scripts/tauri.mjs",

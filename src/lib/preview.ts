@@ -346,6 +346,8 @@ async function handle(command: string, payload?: InvokeArgs): Promise<unknown> {
       });
     case "hide_pet":
       return update({ petHidden: true });
+    case "prepare_pet_catalog":
+      return;
     case "show_pet_catalog": {
       const url = new URL(window.location.href);
       url.searchParams.set("window", "pet-catalog");

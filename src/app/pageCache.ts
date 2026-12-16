@@ -1,3 +1,4 @@
+import { LITE } from "../lib/edition";
 import { useEffect, useState } from "react";
 import {
   deleteClipboardHistory,
@@ -149,9 +150,9 @@ export function usePageCache(ready: boolean, clipboardAvailable: boolean) {
     if (!ready) return;
     // 收藏、置顶及普通截图也会刷新历史，只有归档才需要重新读回收站。
     const pending = onTrashAdded(cache.trash.invalidate);
-    const stop = cache.trash.start();
+    const stop = LITE ? null : cache.trash.start();
     return () => {
-      stop();
+      stop?.();
       void pending.then((unlisten) => unlisten()).catch(() => {});
     };
   }, [cache, ready]);

@@ -21,7 +21,7 @@ struct Job {
 
 fn cache_path(state: &AppState, dir: &Path, id: &str) -> PathBuf {
     let key = dir.join(id);
-    let hash = clipboard_history::hash_bytes(key.as_os_str().as_encoded_bytes());
+    let hash = storage::hash_bytes(key.as_os_str().as_encoded_bytes());
     state.text_dir.join(format!("{hash}.txt"))
 }
 
@@ -123,6 +123,9 @@ fn start(app: &AppHandle, index: &mut Index) {
 }
 
 pub(crate) fn reset(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    if cfg!(feature = "lite") {
+        return Ok(());
+    }
     let dir = snapshots::history_dir(state);
     let _guard = state.snapshot_index_lock.lock();
     let mut index = state.text_index.lock();

@@ -51,6 +51,8 @@ export const windowsEnglish: Record<string, string> = {
   "画笔": "Pen",
   "荧光笔": "Highlighter",
   "马赛克": "Pixelate",
+  "实色遮盖": "Solid redaction",
+  "打码样式": "Redaction style",
   "颜色和粗细": "Color & Size",
   "粗细": "Size",
   "红色": "Red",

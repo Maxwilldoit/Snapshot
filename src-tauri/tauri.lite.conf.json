@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "snapshot-lite",
+  "mainBinaryName": "snapshot-lite",
+  "identifier": "com.appsnapshot.snapshot.lite",
+  "build": {
+    "features": ["lite"],
+    "beforeDevCommand": "npm run prepare:sidecars && npm run dev -- --mode lite",
+    "beforeBuildCommand": "npm run build:lite && node scripts/prepare-sidecar.mjs",
+    "frontendDist": "../dist-lite"
+  },
+  "bundle": {
+    "shortDescription": "Capture, record and annotate application windows.",
+    "longDescription": "Snapshot Lite provides window and region capture, recording, annotation, pinned images and local history with global shortcuts."
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/Maxwilldoit/Snapshot/releases/latest/download/latest-lite.json"]
+    }
+  }
+}

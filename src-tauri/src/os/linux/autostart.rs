@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, ffi::OsStr};
 
+#[cfg(feature = "lite")]
+const DESKTOP_NAME: &str = "com.appsnapshot.snapshot.lite.desktop";
+#[cfg(not(feature = "lite"))]
 const DESKTOP_NAME: &str = "com.appsnapshot.snapshot.desktop";
 
 fn autostart_dir() -> PathBuf {
@@ -47,16 +50,26 @@ fn desktop_exec_arg(value: &str) -> String {
 
 fn desktop_entry(exe: &str) -> String {
     let exe = desktop_exec_arg(exe);
+    let name = if cfg!(feature = "lite") {
+        "snapshot-lite"
+    } else {
+        "snapshot"
+    };
+    let zh = if cfg!(feature = "lite") {
+        "应用快照 Lite"
+    } else {
+        "应用快照"
+    };
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
          Version=1.0\n\
-         Name=snapshot\n\
-         Name[zh_CN]=应用快照\n\
-         Comment=Application snapshot, prompt polish, companion\n\
-         Comment[zh_CN]=应用快照、Prompt 润色、桌宠和快捷键\n\
+         Name={name}\n\
+         Name[zh_CN]={zh}\n\
+         Comment=Window capture, recording and annotation\n\
+         Comment[zh_CN]=窗口截图、录屏和标注\n\
          Exec=\"{exe}\" {AUTOSTART_ARG}\n\
-         Icon=snapshot\n\
+         Icon={name}\n\
          Terminal=false\n\
          Categories=Utility;\n\
          StartupNotify=false\n\

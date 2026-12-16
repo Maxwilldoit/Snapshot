@@ -266,6 +266,12 @@ pub(crate) fn refresh_unexpected_exit(app: &AppHandle, state: &AppState) -> Reco
     drop(recorder);
     if let Some(reason) = failure {
         eprintln!("snapshot: recording stopped unexpectedly: {reason}");
+        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+        app.dialog()
+            .message(reason)
+            .title(ui_text("录制意外结束", "Recording stopped unexpectedly"))
+            .kind(MessageDialogKind::Error)
+            .show(|_| {});
         let _ = app.emit("recording-changed", &status);
         let _ = app.emit("pet-event", "recording.failure");
     }
@@ -399,8 +405,14 @@ pub(crate) fn default_recording_dirs_for_mode(
     if dev_isolated {
         return Some(ActiveRecordingDirs::single(app_data_recordings.to_owned()));
     }
-    default_recording_dir()
-        .map(|dir| ActiveRecordingDirs::new(dir.join("Snapshot").join("Recordings"), dir))
+    default_recording_dir().map(|dir| {
+        let recordings = dir.join(crate::MEDIA_FOLDER).join("Recordings");
+        if cfg!(feature = "lite") {
+            ActiveRecordingDirs::single(recordings)
+        } else {
+            ActiveRecordingDirs::new(recordings, dir)
+        }
+    })
 }
 
 pub(crate) fn default_recording_dir() -> Option<PathBuf> {
@@ -565,11 +577,23 @@ fn change_recording(
         return Ok(status);
     }
     recorder.last_message = None;
+    let started_at = active.started_at;
     recorder.session = Session::Recording(Box::new(active));
     let status = recorder.status(message);
     drop(recorder);
     let _ = app.emit("recording-changed", &status);
     let _ = app.emit("pet-event", "recording.started");
+    // Check only active sessions. WebKit throttles hidden windows, and Lite has no pet.
+    let handle = app.clone();
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(1));
+        let Some(state) = handle.try_state::<AppState>() else {
+            break;
+        };
+        if refresh_unexpected_exit(&handle, &state).started_at != Some(started_at) {
+            break;
+        }
+    });
     Ok(status)
 }
 

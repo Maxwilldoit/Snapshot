@@ -220,14 +220,14 @@ function createCanvas2DCompositor(canvas: HTMLCanvasElement): PetVideoCompositor
 
 /** Keep the real video as the playback clock; only its pixels need a WebKit fallback. */
 export function MacPetVideo({
-  src, alphaSrc, className, style, hidden, alt, playing = true, loop = true, onReady, onEnded, onError,
+  src, alphaSrc, className, style, hidden, standby = false, alt, playing = true, loop = true, onReady, onEnded, onError,
 }: PetMediaProps & { src: string; alphaSrc: string }) {
   const colourRef = useRef<HTMLVideoElement>(null);
   const alphaRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const active = !hidden && playing;
-  const playback = useRef({ active, onReady, onError });
-  playback.current = { active, onReady, onError };
+  const playback = useRef({ active, standby, onReady, onError });
+  playback.current = { active, standby, onReady, onError };
   const [opaque, setOpaque] = useState(false);
   const [preloading, setPreloading] = useState(!active);
 
@@ -380,8 +380,8 @@ export function MacPetVideo({
     ];
     for (const [target, event, listener] of listeners) target.addEventListener(event, listener);
     waitForPair();
-    const releaseColour = attachMacPetVideo(colour, src, fail);
-    const releaseAlpha = attachMacPetVideo(alpha, alphaSrc, nativeFallback);
+    const releaseColour = attachMacPetVideo(colour, src, fail, playback.current.standby);
+    const releaseAlpha = attachMacPetVideo(alpha, alphaSrc, nativeFallback, playback.current.standby);
     return () => {
       disposed = true;
       unregister();

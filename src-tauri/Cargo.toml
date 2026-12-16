@@ -1,6 +1,6 @@
 [package]
 name = "snapshot"
-version = "0.4.2"
+version = "0.5.0"
 description = "统一的应用快照、Prompt 润色、桌宠和快捷键桌面端"
 authors = ["App Snapshot"]
 license = "MIT"
@@ -12,6 +12,7 @@ name = "snapshot_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
+lite = []
 # Tauri CLI uses this feature for packaged builds so the frontend is served
 # from the embedded asset protocol instead of the Vite development server.
 custom-protocol = ["tauri/custom-protocol"]

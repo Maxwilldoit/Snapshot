@@ -39,6 +39,11 @@ pub(crate) fn keep_alive() {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn keep_alive() {}
 
+#[cfg(not(feature = "lite"))]
+pub(crate) use super::clipboard_history::copy_snapshot_to_clipboard;
+#[cfg(feature = "lite")]
+pub(crate) use copy_image as copy_snapshot_to_clipboard;
+
 /// 把图放进剪贴板。内容一直保留到用户复制别的东西。
 pub(crate) fn copy_image(image: &RgbaImage) -> Result<(), String> {
     let width = image.width() as usize;
@@ -74,6 +79,7 @@ pub(crate) fn copy_text(text: String) -> Result<(), String> {
 }
 
 /// 输入框「润色剪贴板里的文字」：先把文字读出来放进润色视图，用户看过结果再决定要不要复制
+#[cfg(not(feature = "lite"))]
 #[tauri::command]
 pub(crate) fn read_clipboard_text() -> Result<String, String> {
     with_clipboard(|clipboard| clipboard.get_text()).map_err(|_| "剪贴板里没有文字".to_string())

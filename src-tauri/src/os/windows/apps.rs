@@ -46,15 +46,12 @@ use windows_sys::Win32::{
     },
 };
 
-use super::icon;
+use super::{icon, APPS_FOLDER};
 use crate::launchpad::{stable_id, InstalledApp};
 
 /// PE 可选头里的 Subsystem：3 是控制台程序，2 是图形程序。
 const SUBSYSTEM_WINDOWS_GUI: u16 = 2;
 const SUBSYSTEM_WINDOWS_CUI: u16 = 3;
-
-/// 打包应用的启动目标写成 `shell:AppsFolder\AUMID`，ShellExecute 和 shell 取图标都认。
-pub(crate) const APPS_FOLDER: &str = "shell:AppsFolder\\";
 
 /// 发布者是「Microsoft Windows」的包：设置、Windows 备份、入门、单击以执行这些系统自带的部分。
 const WINDOWS_PUBLISHER: &str = "cw5n1h2txyewy";

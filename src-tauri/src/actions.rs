@@ -35,20 +35,25 @@ pub(crate) fn set_app_language(
     let english = language == "en";
     super::INTERFACE_ENGLISH.store(english, Ordering::Relaxed);
     sync_tray_texts(&state)?;
-    let updated = {
-        let mut settings = state.settings.lock();
-        let changed = polish::sync_builtin_prompt(&mut settings, english);
-        if changed {
-            let snapshot = settings.clone();
-            drop(settings);
-            settings::persist_settings(&state.settings_path, &snapshot)?;
-            Some(snapshot)
-        } else {
-            None
+    #[cfg(feature = "lite")]
+    let _ = app;
+    #[cfg(not(feature = "lite"))]
+    {
+        let updated = {
+            let mut settings = state.settings.lock();
+            let changed = polish::sync_builtin_prompt(&mut settings, english);
+            if changed {
+                let snapshot = settings.clone();
+                drop(settings);
+                settings::persist_settings(&state.settings_path, &snapshot)?;
+                Some(snapshot)
+            } else {
+                None
+            }
+        };
+        if let Some(settings) = updated {
+            settings::emit_settings(&app, &settings);
         }
-    };
-    if let Some(settings) = updated {
-        settings::emit_settings(&app, &settings);
     }
     Ok(())
 }
@@ -817,6 +822,7 @@ async fn perform_with_trace(
     target_id: Option<u32>,
     trace: Option<&CaptureTrace>,
 ) -> Result<String, String> {
+    #[cfg(any(not(feature = "lite"), target_os = "linux"))]
     let state = app.state::<AppState>();
     match action {
         "capture" | "snapshot" => {
@@ -832,6 +838,7 @@ async fn perform_with_trace(
             .map_err(|error| error.to_string())?
         }
         "palette" => show_palette_centered(app, None).map(|_| String::new()),
+        #[cfg(not(feature = "lite"))]
         "prompts" => prompt_library::show_prompt_library(app.clone())
             .await
             .map(|_| String::new()),
@@ -846,6 +853,7 @@ async fn perform_with_trace(
                 }
                 recording::RecordingPhase::Idle => ui_text("录制已保存", "Recording saved").into(),
             }),
+        #[cfg(not(feature = "lite"))]
         "polish" => polish::polish_clipboard(app.clone(), state).await,
         "region" => {
             #[cfg(target_os = "macos")]
