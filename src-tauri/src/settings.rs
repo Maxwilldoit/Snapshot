@@ -422,9 +422,6 @@ pub(crate) fn apply_preferences_patch(
     state: &AppState,
     prefs: PreferencesPatch,
 ) -> Result<Settings, String> {
-    if prefs.save_dir.is_some() || prefs.recording_dir.is_some() {
-        crate::recording::refresh_unexpected_exit(app, state);
-    }
     // 两次都在设置锁内校验，避免用户选目录或系统写启动项期间恰好开始录制。
     let patched = |current: &Settings| -> Result<Settings, String> {
         let mut next = current.clone();

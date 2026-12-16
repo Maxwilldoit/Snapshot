@@ -441,6 +441,7 @@ pub fn run() {
             }
             INTERFACE_ENGLISH.store(system_locale_is_english(), Ordering::Relaxed);
             let state = app.state::<AppState>();
+            recording::recover_interrupted(app.handle(), &state.recording_meta_path);
             let settings = state.settings.lock().clone();
             #[cfg(not(feature = "lite"))]
             {
@@ -911,6 +912,9 @@ pub fn run() {
         .build(context)
         .expect("运行 snapshot 失败")
         .run(|_app, _event| {
+            if let tauri::RunEvent::ExitRequested { .. } = _event {
+                recording::stop_for_quit(&_app.state::<AppState>());
+            }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {
                 os::reopen_main_window(_app);

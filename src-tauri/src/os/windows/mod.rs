@@ -64,13 +64,12 @@ pub(crate) fn can_enumerate_windows() -> bool {
 pub(crate) struct Recording(recorder::ActiveRecording);
 
 impl Recording {
-    /// WGC 会话不会自己中途退出，没有「意外结束」可报
     pub(crate) fn exit_reason(&mut self) -> Option<String> {
-        None
+        self.0.exit_reason()
     }
 
     pub(crate) fn stop(self) -> Result<(), String> {
-        // stop 内部会 Finalize，MP4 的 moov 在这一步才写进去
+        // 即使此前已写入分片，仍要 Finalize 完成最后一段。
         self.0.stop().map(|_| ())
     }
 }
@@ -95,7 +94,13 @@ pub(crate) fn start_recording(
         options.microphone,
         output,
     )?;
-    Ok((Recording(active), None))
+    let notice = (!active.fragmented).then(|| {
+        crate::ui_text(
+        "已开始录制。当前编码器仅支持普通 MP4，意外退出可能无法恢复。",
+        "Recording started. This encoder only supports regular MP4. A crash may prevent recovery.",
+    ).into()
+    });
+    Ok((Recording(active), notice))
 }
 
 /// xcap 截不到光标：截完按窗口原点与 DPI 比例把当前系统光标合成上去。

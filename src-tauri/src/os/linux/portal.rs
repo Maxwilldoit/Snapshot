@@ -373,8 +373,17 @@ fn run_pipewire_stream(
     )
     .map_err(|e| e.to_string())?;
 
+    // End the frame channel when the compositor revokes the stream. A paused
+    // stream (including an unchanged desktop) is still a live session.
+    let disconnected = main_loop.clone();
     let _listener = stream
         .add_local_listener_with_user_data(StreamState::default())
+        .state_changed(move |_, _, _, state| {
+            use pipewire::stream::StreamState as State;
+            if matches!(state, State::Error(_) | State::Unconnected) {
+                disconnected.quit();
+            }
+        })
         .param_changed(|_, state, id, param| {
             let Some(param) = param else { return };
             if id != ParamType::Format.as_raw() {

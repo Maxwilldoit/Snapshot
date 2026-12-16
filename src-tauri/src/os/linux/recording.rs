@@ -1,18 +1,20 @@
-//! Linux 录制：Wayland 会话优先 xdg-desktop-portal ScreenCast（经 xcap）+ PipeWire 帧
+//! Linux 录制：Wayland 会话优先 xdg-desktop-portal ScreenCast+ PipeWire 帧
 //! → ffmpeg rawvideo；X11 会话用 ffmpeg x11grab。Wayland 下门户不可用时才退回 x11grab，
 //! 那条退路只抓得到 XWayland 的画面，由能力文案说明。
 
-use std::path::{Path, PathBuf};
+use crate::recording::child::{exit_diagnostic, protect_output, read_diagnostic_tail};
+use std::io::Write;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
-use std::{fs, io::Write};
 
 use xcap::Window;
 
-use super::portal::PortalRecorder;
+use super::portal::{PortalFrame, PortalRecorder};
 use super::session::{display_server_label, is_wayland_session, x11_display};
 
 /// 录制后端。
@@ -275,13 +277,12 @@ pub fn build_ffmpeg_grab_args(target_id: u32, include_cursor: bool) -> Result<Ve
         "30".into(),
         "-video_size".into(),
         format!("{width}x{height}"),
-        "-i".into(),
-        format!("{display_spec}+{x},{y}"),
     ];
     // x11grab 默认带鼠标；关闭时显式关掉，与设置项对齐
     if !include_cursor {
         args.extend(["-draw_mouse".into(), "0".into()]);
     }
+    args.extend(["-i".into(), format!("{display_spec}+{x},{y}")]);
     Ok(args)
 }
 
@@ -296,6 +297,7 @@ pub enum StopKind {
 pub struct PortalHandle {
     video_recorder: PortalRecorder,
     stop_flag: Arc<AtomicBool>,
+    pump: thread::JoinHandle<Result<(), String>>,
 }
 
 /// 一次已启动的 Linux 录制（ffmpeg 子进程 + 可选 portal）。
@@ -303,13 +305,16 @@ pub struct ActiveRecording {
     pub child: Child,
     pub stop_kind: StopKind,
     pub portal: Option<PortalHandle>,
-    output: PathBuf,
+    diagnostic: std::sync::mpsc::Receiver<String>,
 }
 
 impl ActiveRecording {
     pub fn exit_reason(&mut self) -> Option<String> {
         match self.child.try_wait() {
             Ok(Some(status)) => Some(format!("录制进程意外退出（{status}）")),
+            Ok(None) if self.portal.as_ref().is_some_and(|p| p.pump.is_finished()) => {
+                Some("屏幕共享数据流意外中断".into())
+            }
             Ok(None) => None,
             Err(error) => Some(format!("录制进程意外退出：{error}")),
         }
@@ -318,13 +323,13 @@ impl ActiveRecording {
     /// 优雅停止：portal 先停 PipeWire 泵，再 EOF/quit ffmpeg。
     pub fn stop(mut self) -> Result<(), String> {
         let mut stop_error = None;
+        let mut pump = None;
         if let Some(portal) = self.portal.take() {
             portal.stop_flag.store(true, Ordering::SeqCst);
             if let Err(error) = portal.video_recorder.stop() {
                 stop_error = Some(format!("停止 ScreenCast 失败：{error}"));
             }
-            // 给写帧线程一点时间关掉 stdin，让 MP4 收尾
-            thread::sleep(Duration::from_millis(200));
+            pump = Some(portal.pump);
         }
         match self.stop_kind {
             StopKind::FfmpegQuit => {
@@ -339,22 +344,23 @@ impl ActiveRecording {
                 drop(self.child.stdin.take());
             }
         }
-        let status = match wait_for_child(&mut self.child, Duration::from_secs(15)) {
-            Ok(status) => status,
-            Err(error) => {
-                let _ = fs::remove_file(&self.output);
-                return Err(format!("等待 ffmpeg 收尾失败：{error}"));
+        // Wait for ffmpeg before joining: a blocked pipe write needs the child
+        // to exit (or time out) before it can return.
+        let status = wait_for_child(&mut self.child, Duration::from_secs(45))
+            .map_err(|e| format!("等待 ffmpeg 收尾失败：{e}"))?;
+        if let Some(pump) = pump {
+            if let Err(error) = pump
+                .join()
+                .unwrap_or_else(|_| Err("写帧线程异常退出".into()))
+            {
+                stop_error.get_or_insert(error);
             }
-        };
+        }
         if !status.success() {
-            let _ = fs::remove_file(&self.output);
-            return Err(stop_error.unwrap_or_else(|| format!("ffmpeg 收尾失败（{status}）")));
+            let detail = exit_diagnostic(&self.diagnostic);
+            return Err(format!("ffmpeg 收尾失败（{status}） {detail}"));
         }
-        if let Some(error) = stop_error {
-            let _ = fs::remove_file(&self.output);
-            return Err(error);
-        }
-        Ok(())
+        stop_error.map_or(Ok(()), Err)
     }
 }
 
@@ -383,7 +389,7 @@ fn wait_for_child(
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("ffmpeg 在 15 秒内没有退出".into());
+            return Err("ffmpeg 收尾超时".into());
         }
         thread::sleep(Duration::from_millis(20));
     }
@@ -414,6 +420,62 @@ pub fn start_recording(
     }
 }
 
+fn spawn_encoder(
+    mut cmd: Command,
+    output: &Path,
+) -> Result<(Child, std::sync::mpsc::Receiver<String>), String> {
+    // Flush completed keyframe groups, so ffmpeg need not write one final index
+    // for an hours-long session. Keep AAC timing when its first packet is late.
+    cmd.args([
+        "-g",
+        "60",
+        "-movflags",
+        "+frag_keyframe+delay_moov+default_base_moof",
+        "-flush_packets",
+        "1",
+        "-loglevel",
+        "error",
+        "-nostats",
+    ])
+    .arg(output)
+    .stdin(Stdio::piped())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+    // X11 capture can continue even after its stdin reaches EOF. Ask ffmpeg to
+    // close the file if the parent dies, also covering the race before prctl.
+    protect_output(&mut cmd, output);
+    let parent = std::process::id();
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0
+                || libc::getppid() as u32 != parent
+            {
+                return Err(std::io::Error::from_raw_os_error(libc::ECHILD));
+            }
+            Ok(())
+        });
+    }
+    // On Linux the parent-death signal is tied to the *spawning thread*.
+    // A short-lived Tauri worker must not own ffmpeg. Keep its parent alive
+    // draining diagnostics until the child exits.
+    let (ready, receiver) = std::sync::mpsc::sync_channel(1);
+    let (log, diagnostic) = std::sync::mpsc::sync_channel(1);
+    thread::spawn(move || match cmd.spawn() {
+        Ok(mut child) => {
+            let stderr = child.stderr.take();
+            let _ = ready.send(Ok(child));
+            if let Some(stderr) = stderr {
+                let _ = log.send(read_diagnostic_tail(stderr));
+            }
+        }
+        Err(error) => {
+            let _ = ready.send(Err(format!("启动 ffmpeg 失败：{error}")));
+        }
+    });
+    let child = receiver.recv().map_err(|_| "ffmpeg 启动线程意外退出")??;
+    Ok((child, diagnostic))
+}
+
 fn start_x11_recording(
     target_id: u32,
     include_cursor: bool,
@@ -421,7 +483,7 @@ fn start_x11_recording(
     output: &Path,
 ) -> Result<ActiveRecording, String> {
     let mut command = Command::new("ffmpeg");
-    command.arg("-y");
+    command.arg("-n");
     for arg in build_ffmpeg_grab_args(target_id, include_cursor)? {
         command.arg(arg);
     }
@@ -430,19 +492,12 @@ fn start_x11_recording(
         "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "23",
     ]);
     append_mux_args(&mut command, audio_inputs);
-    command.arg(output);
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let child = command
-        .spawn()
-        .map_err(|_| "未找到 ffmpeg，请安装后将它加入 PATH".to_string())?;
+    let (child, diagnostic) = spawn_encoder(command, output)?;
     Ok(ActiveRecording {
         child,
         stop_kind: StopKind::FfmpegQuit,
         portal: None,
-        output: output.to_path_buf(),
+        diagnostic,
     })
 }
 
@@ -464,8 +519,8 @@ fn start_portal_recording(
             "等待 ScreenCast 画面超时（请在弹窗中选择屏幕/窗口并允许共享）".to_string()
         })?;
 
-    let width = first.width.max(2) & !1;
-    let height = first.height.max(2) & !1;
+    let width = first.width & !1;
+    let height = first.height & !1;
     if width < 2 || height < 2 {
         let _ = video_recorder.stop();
         return Err("ScreenCast 画面尺寸无效".into());
@@ -473,7 +528,7 @@ fn start_portal_recording(
 
     let mut command = Command::new("ffmpeg");
     command.args([
-        "-y",
+        "-n",
         "-f",
         "rawvideo",
         "-pix_fmt",
@@ -482,12 +537,16 @@ fn start_portal_recording(
         &format!("{width}x{height}"),
         "-framerate",
         "30",
+        // The portal may deliver 60 fps, 5 fps or only changed frames. Treating
+        // every arrival as exactly 1/30 s silently changes video speed vs audio.
+        "-use_wallclock_as_timestamps",
+        "1",
         "-i",
         "pipe:0",
     ]);
     append_audio_inputs(&mut command, audio_inputs);
     command.args([
-        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "23",
+        "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "23",
     ]);
     append_mux_args(&mut command, audio_inputs);
     // 门户的视频通过 stdin 输入。停止时关闭该管道，但 PulseAudio 输入仍是实时流；
@@ -495,15 +554,9 @@ fn start_portal_recording(
     if !audio_inputs.is_empty() {
         command.arg("-shortest");
     }
-    command.arg(output);
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("启动 ffmpeg 失败：{error}"))?;
+    let (mut child, diagnostic) = spawn_encoder(command, output).inspect_err(|_| {
+        let _ = video_recorder.stop();
+    })?;
     let mut stdin = child
         .stdin
         .take()
@@ -512,45 +565,46 @@ fn start_portal_recording(
     let stop_flag = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&stop_flag);
 
-    // 先写入首帧，再泵后续帧；尺寸不一致时跳过（避免搞坏 rawvideo）
-    if let Err(error) = write_even_rgba_frame(
-        &mut stdin,
-        &first.raw,
-        first.width,
-        first.height,
-        width,
-        height,
-    ) {
-        flag.store(true, Ordering::SeqCst);
-        let _ = video_recorder.stop();
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(format!("写入首帧失败：{error}"));
-    }
+    let mut latest = fit_frame(first, width, height)
+        .and_then(|frame| {
+            stdin.write_all(&frame)?;
+            Ok(frame)
+        })
+        .map_err(|error| {
+            let _ = video_recorder.stop();
+            let _ = child.kill();
+            let _ = child.wait();
+            format!("写入首帧失败：{error}")
+        })?;
 
-    thread::spawn(move || {
+    let pump = thread::spawn(move || {
+        let mut written = Instant::now();
+        let write = |input: &mut std::process::ChildStdin, frame: &[u8]| {
+            input
+                .write_all(frame)
+                .map_err(|e| format!("写入屏幕画面失败：{e}"))
+        };
         while !flag.load(Ordering::SeqCst) {
-            match frame_rx.recv_timeout(Duration::from_millis(200)) {
+            match frame_rx.recv_timeout(Duration::from_millis(500)) {
                 Ok(frame) => {
-                    if write_even_rgba_frame(
-                        &mut stdin,
-                        &frame.raw,
-                        frame.width,
-                        frame.height,
-                        width,
-                        height,
-                    )
-                    .is_err()
-                    {
-                        break;
-                    }
+                    latest = fit_frame(frame, width, height).map_err(|e| e.to_string())?;
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                // Keep the video clock and fragments advancing on a static desktop.
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+                    if !flag.load(Ordering::SeqCst) =>
+                {
+                    return Err("屏幕共享数据流意外中断".into());
+                }
+                Err(_) => break,
             }
+            write(&mut stdin, &latest)?;
+            written = Instant::now();
         }
-        // EOF → ffmpeg 收尾 MP4
-        drop(stdin);
+        if written.elapsed() > Duration::from_millis(33) {
+            write(&mut stdin, &latest)?;
+        }
+        Ok(()) // dropping stdin signals EOF to ffmpeg
     });
 
     Ok(ActiveRecording {
@@ -559,44 +613,74 @@ fn start_portal_recording(
         portal: Some(PortalHandle {
             video_recorder,
             stop_flag,
+            pump,
         }),
-        output: output.to_path_buf(),
+        diagnostic,
     })
 }
 
-/// 将 RGBA 帧裁成偶数宽高后写入；尺寸不符预期则跳过（Ok）。
-fn write_even_rgba_frame(
-    stdin: &mut impl Write,
-    raw: &[u8],
-    src_w: u32,
-    src_h: u32,
-    dst_w: u32,
-    dst_h: u32,
-) -> std::io::Result<()> {
-    if src_w == dst_w && src_h == dst_h && raw.len() >= (dst_w * dst_h * 4) as usize {
-        return stdin.write_all(&raw[..(dst_w * dst_h * 4) as usize]);
+/// Maintain the rawvideo dimensions negotiated on the first frame across resizes.
+fn fit_frame(frame: PortalFrame, dst_w: u32, dst_h: u32) -> std::io::Result<Vec<u8>> {
+    let PortalFrame {
+        width: src_w,
+        height: src_h,
+        mut raw,
+    } = frame;
+    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidData, "画面数据不完整");
+    let len = (src_w as usize)
+        .checked_mul(src_h as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(invalid)?;
+    if len == 0 || raw.len() < len {
+        return Err(invalid());
     }
-    // 同源分辨率但奇偶裁切
     if (src_w & !1) == dst_w && (src_h & !1) == dst_h {
-        let mut buf = Vec::with_capacity((dst_w * dst_h * 4) as usize);
-        for y in 0..dst_h {
-            let start = ((y * src_w) * 4) as usize;
-            let end = start + (dst_w * 4) as usize;
-            if end > raw.len() {
-                return Ok(());
+        let stride = src_w as usize * 4;
+        let row = dst_w as usize * 4;
+        if stride != row {
+            for y in 1..dst_h as usize {
+                raw.copy_within(y * stride..y * stride + row, y * row);
             }
-            buf.extend_from_slice(&raw[start..end]);
         }
-        return stdin.write_all(&buf);
+        raw.truncate(row * dst_h as usize);
+        return Ok(raw);
     }
-    // 分辨率中途变化：跳过该帧，避免 rawvideo 错位
-    Ok(())
+    let frame = image::RgbaImage::from_raw(src_w, src_h, raw).ok_or_else(invalid)?;
+    Ok(
+        image::imageops::resize(&frame, dst_w, dst_h, image::imageops::FilterType::Triangle)
+            .into_raw(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn odd_and_resized_frames_keep_the_original_pipe_dimensions() {
+        let odd = PortalFrame {
+            width: 3,
+            height: 3,
+            raw: (0..36).collect(),
+        };
+        assert_eq!(
+            fit_frame(odd, 2, 2).unwrap(),
+            [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 19]
+        );
+        let resized = PortalFrame {
+            width: 6,
+            height: 4,
+            raw: vec![255; 96],
+        };
+        assert_eq!(fit_frame(resized, 2, 2).unwrap(), vec![255; 16]);
+        let partial = PortalFrame {
+            width: 2,
+            height: 2,
+            raw: vec![0; 15],
+        };
+        assert!(fit_frame(partial, 2, 2).is_err());
+    }
 
     // env mutations must be serialized across tests
     static ENV_LOCK: Mutex<()> = Mutex::new(());

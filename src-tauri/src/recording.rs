@@ -1,8 +1,14 @@
 //! 窗口录制的共享部分：选目标、定落盘位置、记录状态。
 //! 怎么录由各平台自己决定（WGC / ScreenCaptureKit / ffmpeg+portal），见 `os::start_recording`。
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) mod child;
+mod mp4;
+mod recovery;
 use super::*;
 use chrono::Local;
+pub(crate) use recovery::recover_interrupted;
+use recovery::Clip;
 use serde::Deserialize;
 use std::collections::HashSet;
 
@@ -28,11 +34,7 @@ impl RecordOptions {
 
 struct Active {
     session: os::Recording,
-    target: String,
-    /// 来源应用稳定标识，开录时取一次，停止时写进 recording-meta.json
-    app_id: Option<String>,
-    started_at: u64,
-    output: PathBuf,
+    clip: Clip,
 }
 
 #[derive(Default)]
@@ -47,7 +49,7 @@ enum Session {
 #[derive(Default)]
 pub(crate) struct Recorder {
     session: Session,
-    /// 上一次录制异常结束的原因，在下一次状态查询里带给界面
+    /// 保留异常信息，直至下一次录制开始
     last_message: Option<String>,
     /// 应用已进入退出流程：拒绝在退出后登记新启动的录制会话
     quitting: bool,
@@ -73,7 +75,7 @@ impl Recorder {
         }
         match &self.session {
             Session::Idle => Some(None),
-            Session::Recording(active) => Some(Some(active.started_at)),
+            Session::Recording(active) => Some(Some(active.clip.started_at)),
             Session::Starting | Session::Saving => None,
         }
     }
@@ -99,8 +101,8 @@ impl Recorder {
             Session::Starting => (RecordingPhase::Starting, None, None),
             Session::Recording(active) => (
                 RecordingPhase::Recording,
-                Some(active.target.clone()),
-                Some(active.started_at),
+                Some(active.clip.target.clone()),
+                Some(active.clip.started_at),
             ),
             Session::Saving => (RecordingPhase::Saving, None, None),
         };
@@ -110,19 +112,6 @@ impl Recorder {
             started_at,
             message: message.or_else(|| self.last_message.clone()),
         }
-    }
-
-    /// 录制可能自己结束了（macOS 的录制组件崩溃等）：发现了就收尾并记下原因。
-    fn refresh(&mut self) -> Option<String> {
-        let Session::Recording(active) = &mut self.session else {
-            return None;
-        };
-        if let Some(reason) = active.session.exit_reason() {
-            self.session = Session::Idle;
-            self.last_message = Some(reason.clone());
-            return Some(reason);
-        }
-        None
     }
 }
 
@@ -148,7 +137,7 @@ fn staging_output(dir: &Path) -> Result<PathBuf, String> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     loop {
         let name = format!(
-            ".snapshot-{}-{}-{}",
+            "snapshot-{}-{}-{}",
             now_millis(),
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
@@ -188,50 +177,12 @@ fn publish(output: &Path, stem: &str) -> Result<PathBuf, String> {
     Err("录像路径无效".into())
 }
 
-fn finish_recording(state: &AppState, active: Active) -> Result<(), String> {
-    active.session.stop()?;
-    validate_recording_output(&active.output)?;
-    let time = chrono::DateTime::from_timestamp_millis(active.started_at as i64)
-        .ok_or("录像路径无效")?
-        .with_timezone(&Local);
-    let stem = format!(
-        "{}-{}",
-        ui_text("应用快照", "Snapshot"),
-        time.format("%Y-%m-%d_%H-%M-%S")
-    );
-    let path = publish(&active.output, &stem)?;
-    let record = RecordingRecord {
-        id: active
-            .output
-            .parent()
-            .unwrap()
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .trim_start_matches('.')
-            .to_owned(),
-        file_name: path.file_name().unwrap().to_string_lossy().into_owned(),
-        app_name: active.target,
-        app_id: active.app_id,
-        created_at: active.started_at,
-        size_bytes: fs::metadata(&path).map_err(|e| e.to_string())?.len(),
-        favorite: false,
-        pinned: false,
-        managed: true,
-    };
-    register(&state.recording_meta_path, &path, record)?;
-    let _ = fs::remove_file(&active.output);
-    let _ = fs::remove_dir(active.output.parent().unwrap());
-    Ok(())
-}
-
-fn validate_recording_output(path: &Path) -> Result<(), String> {
-    let metadata = fs::metadata(path).map_err(|error| format!("录制文件不可用：{error}"))?;
-    if !metadata.is_file() || metadata.len() == 0 {
-        let _ = fs::remove_file(path);
-        return Err("录制没有生成有效文件".into());
-    }
-    Ok(())
+fn finish_recording(state: &AppState, mut active: Active) -> Result<(), String> {
+    // Even if capture has already failed, stop the remaining producers and
+    // give the muxer a chance to finish before inspecting the result.
+    let failure = active.session.exit_reason();
+    let problem = active.session.stop().err().or(failure);
+    active.clip.finish(&state.recording_meta_path, problem)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -255,27 +206,74 @@ pub(crate) struct RecordingStatus {
 }
 
 #[tauri::command]
-pub(crate) fn get_recording_status(app: AppHandle, state: State<'_, AppState>) -> RecordingStatus {
-    refresh_unexpected_exit(&app, &state)
+pub(crate) fn get_recording_status(state: State<'_, AppState>) -> RecordingStatus {
+    state.recorder.lock().status(None)
 }
 
-pub(crate) fn refresh_unexpected_exit(app: &AppHandle, state: &AppState) -> RecordingStatus {
-    let mut recorder = state.recorder.lock();
-    let failure = recorder.refresh();
-    let status = recorder.status(None);
-    drop(recorder);
-    if let Some(reason) = failure {
-        eprintln!("snapshot: recording stopped unexpectedly: {reason}");
-        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-        app.dialog()
-            .message(reason)
-            .title(ui_text("录制意外结束", "Recording stopped unexpectedly"))
-            .kind(MessageDialogKind::Error)
-            .show(|_| {});
-        let _ = app.emit("recording-changed", &status);
-        let _ = app.emit("pet-event", "recording.failure");
+fn report_failure(app: &AppHandle, reason: String) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+    app.dialog()
+        .message(reason)
+        .title(ui_text("录制未正常完成", "Recording interrupted"))
+        .kind(MessageDialogKind::Error)
+        .show(|_| {});
+}
+
+// Run on the recording's watchdog thread. Only the caller which changes
+// Recording to Saving owns the session. Never block a UI status query on I/O.
+fn watch(app: &AppHandle, state: &AppState, started_at: u64) -> bool {
+    let _guard = RECORDING_FINALIZE_LOCK.lock();
+    let (active, reason) = {
+        let mut recorder = state.recorder.lock();
+        let Session::Recording(active) = &mut recorder.session else {
+            return false;
+        };
+        if active.clip.started_at != started_at {
+            return false;
+        }
+        let Some(reason) = active.session.exit_reason() else {
+            return true;
+        };
+        let Session::Recording(active) = std::mem::replace(&mut recorder.session, Session::Saving)
+        else {
+            unreachable!()
+        };
+        (active, reason)
+    };
+    let _ = app.emit("recording-changed", state.recorder.lock().status(None));
+    let problem = active.session.stop().err().unwrap_or(reason);
+    let outcome = active
+        .clip
+        .finish(&state.recording_meta_path, Some(problem));
+    if let Err(error) = complete(app, state, outcome) {
+        report_failure(app, error);
     }
-    status
+    false
+}
+
+fn complete(
+    app: &AppHandle,
+    state: &AppState,
+    outcome: Result<(), String>,
+) -> Result<RecordingStatus, String> {
+    let status = {
+        let mut recorder = state.recorder.lock();
+        recorder.session = Session::Idle;
+        recorder.last_message = outcome.as_ref().err().cloned();
+        recorder.status(None)
+    };
+    let _ = app.emit("recording-changed", &status);
+    // A failure can still produce a recovered clip.
+    let _ = app.emit("recordings-changed", ());
+    let _ = app.emit(
+        "pet-event",
+        if outcome.is_ok() {
+            "recording.stopped"
+        } else {
+            "recording.failure"
+        },
+    );
+    outcome.map(|()| status)
 }
 
 /// 按窗口 id 取一份录制目标。窗口在点选之后、开录之前被关掉是常事，
@@ -487,17 +485,6 @@ fn change_recording(
     let finalize_guard = RECORDING_FINALIZE_LOCK.lock();
     let (previous, transition) = {
         let mut recorder = state.recorder.lock();
-        if let Some(reason) = recorder.refresh() {
-            let status = recorder.status(None);
-            drop(recorder);
-            drop(finalize_guard);
-            let _ = app.emit("recording-changed", &status);
-            let _ = app.emit("pet-event", "recording.failure");
-            return Err(format!(
-                "{}：{reason}",
-                ui_text("录制意外结束", "Recording stopped unexpectedly")
-            ));
-        }
         if recorder.shortcut_intent() != Some(expected) {
             return Ok(recorder.status(None));
         }
@@ -506,50 +493,14 @@ fn change_recording(
         } else {
             Session::Starting
         };
+        recorder.last_message = None;
         let previous = std::mem::replace(&mut recorder.session, transition);
         (previous, recorder.status(None))
     };
     let _ = app.emit("recording-changed", &transition);
 
     if let Session::Recording(active) = previous {
-        let stop_result = finish_recording(state, *active);
-        let (finished, status) = {
-            let mut recorder = state.recorder.lock();
-
-            recorder.session = Session::Idle;
-            let finished = match stop_result {
-                Ok(()) => Some(()),
-                Err(error) => {
-                    recorder.last_message = Some(error);
-                    None
-                }
-            };
-            (finished, recorder.status(None))
-        };
-        return match finished {
-            Some(()) => {
-                drop(finalize_guard);
-                let _ = app.emit("recording-changed", &status);
-                // 录像在历史页有了固定的家：列表据此刷新，不再靠完成提示指路
-                let _ = app.emit("recordings-changed", ());
-                let _ = app.emit("pet-event", "recording.stopped");
-                Ok(status)
-            }
-            None => {
-                drop(finalize_guard);
-                let reason = status
-                    .message
-                    .as_deref()
-                    .unwrap_or("录制组件没有正常结束")
-                    .to_string();
-                let _ = app.emit("recording-changed", &status);
-                let _ = app.emit("pet-event", "recording.failure");
-                Err(format!(
-                    "{}：{reason}",
-                    ui_text("录制没能保存", "The recording wasn’t saved")
-                ))
-            }
-        };
+        return complete(app, state, finish_recording(state, *active));
     }
     drop(finalize_guard);
 
@@ -571,13 +522,10 @@ fn change_recording(
         recorder.session = Session::Idle;
         let status = recorder.status(None);
         drop(recorder);
-        let _ = active.session.stop();
-        let _ = fs::remove_file(&active.output);
-        let _ = fs::remove_dir(active.output.parent().unwrap());
+        finish_recording(state, active)?;
         return Ok(status);
     }
-    recorder.last_message = None;
-    let started_at = active.started_at;
+    let started_at = active.clip.started_at;
     recorder.session = Session::Recording(Box::new(active));
     let status = recorder.status(message);
     drop(recorder);
@@ -590,7 +538,7 @@ fn change_recording(
         let Some(state) = handle.try_state::<AppState>() else {
             break;
         };
-        if refresh_unexpected_exit(&handle, &state).started_at != Some(started_at) {
+        if !watch(&handle, &state, started_at) {
             break;
         }
     });
@@ -634,29 +582,32 @@ fn prepare_recording(
 
     let used_previous = target_id.is_none() && !os::recording_uses_system_picker();
     let options = RecordOptions::supported(&settings, &os::capabilities());
+    let mut clip = Clip {
+        target: target.app_name,
+        app_id: (target.pid != 0)
+            .then(|| os::app_stable_id(target.pid))
+            .flatten(),
+        output,
+        started_at: now_millis(),
+    };
+    clip.track(&state.recording_meta_path)?;
     let (session, message) =
-        os::start_recording(target.id, &options, &output).inspect_err(|error| {
-            let _ = fs::remove_dir(output.parent().unwrap());
+        os::start_recording(target.id, &options, &clip.output).map_err(|error| {
             if used_previous
                 && (error.contains("目标窗口已关闭") || error.contains("目标窗口已经关闭"))
             {
                 tracker::evict_closed_window(app, &state.tracker, target.id);
             }
+            // A recorder may fail only after it has already written the first frames.
+            let reason = clip
+                .finish(&state.recording_meta_path, Some(error.clone()))
+                .err()
+                .unwrap_or(error);
+            let _ = app.emit("recordings-changed", ());
+            reason
         })?;
-    // 录的是哪个窗口就记哪个应用的稳定标识（开录时取一次）；门户选源无特定 pid 时不显示角标
-    let app_id = (target.pid != 0)
-        .then(|| os::app_stable_id(target.pid))
-        .flatten();
-    Ok((
-        Active {
-            session,
-            target: target.app_name,
-            app_id,
-            started_at: now_millis(),
-            output,
-        },
-        message,
-    ))
+    clip.started_at = now_millis();
+    Ok((Active { session, clip }, message))
 }
 
 /// Managed recordings have a stable ID. Unregistered old timestamp files are read-only.
@@ -943,8 +894,11 @@ fn register_then(
     }
     record.managed = true;
     let _guard = RECORDING_META_LOCK.lock();
-    let mut meta: HashMap<String, StoredRecordingMeta> =
-        read_json_with_backup(index).unwrap_or_default();
+    let mut meta: HashMap<String, StoredRecordingMeta> = match read_json_with_backup(index) {
+        Some(meta) => meta,
+        None if !index.try_exists().map_err(|e| e.to_string())? => HashMap::new(),
+        None => return Err(ui_text("无法读取录像历史", "Cannot read recording history").into()),
+    };
     if let Some(StoredRecordingMeta::Managed {
         path: existing,
         record: prior,
@@ -1692,22 +1646,6 @@ mod tests {
         assert!(super::collect_recordings_in(&meta, &via_parent).is_empty());
 
         let _ = std::fs::remove_dir_all(base);
-    }
-
-    #[test]
-    fn empty_or_missing_recording_files_are_rejected() {
-        let path = std::env::temp_dir().join(format!(
-            "snapshot-recording-validation-{}-{}",
-            std::process::id(),
-            now_millis()
-        ));
-        assert!(super::validate_recording_output(&path).is_err());
-        std::fs::write(&path, []).unwrap();
-        assert!(super::validate_recording_output(&path).is_err());
-        assert!(!path.exists());
-        std::fs::write(&path, b"mp4").unwrap();
-        assert!(super::validate_recording_output(&path).is_ok());
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]

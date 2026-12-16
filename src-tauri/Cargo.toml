@@ -103,6 +103,9 @@ opt-level = "s"
 panic = "abort"
 strip = true
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 pipewire = "0.10"
 x11-dl = "2"
