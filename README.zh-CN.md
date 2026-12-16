@@ -230,7 +230,7 @@ Lite 保留标注、贴图、历史、回收站、快捷键和按需文字识别
 | 系统 | 安装包 |
 |---|---|
 | **Windows 10 / 11** | `x64` / `ARM64` 安装程序（缺少 WebView2 时自动引导安装） |
-| **macOS 14+** | Universal `.zip`（Apple Silicon 与 Intel） |
+| **macOS 14+** | Universal `.dmg`（Apple Silicon 与 Intel） |
 | **Ubuntu 22.04+ / Debian 12+** | `x86_64` / `aarch64` `.deb` |
 | **其它 Linux** | `x86_64` / `aarch64` `.AppImage`（`glibc 2.35+`） |
 

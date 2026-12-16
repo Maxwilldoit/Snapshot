@@ -230,7 +230,7 @@ Download packages (with `SHA256SUMS.txt` checksums) from [GitHub Releases](https
 | Platform | Package |
 |---|---|
 | **Windows 10 / 11** | `x64` / `ARM64` installer (bootstraps WebView2 automatically if missing) |
-| **macOS 14+** | Universal `.zip` (Apple Silicon & Intel) |
+| **macOS 14+** | Universal `.dmg` (Apple Silicon & Intel) |
 | **Ubuntu 22.04+ / Debian 12+** | `x86_64` / `aarch64` `.deb` |
 | **Other Linux** | `x86_64` / `aarch64` `.AppImage` (`glibc 2.35+`) |
 
