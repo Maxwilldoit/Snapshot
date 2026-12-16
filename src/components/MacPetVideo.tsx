@@ -130,7 +130,7 @@ function createWebGLCompositor() {
       }
       gl.viewport(0, 0, width, height);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      return canvas.transferToImageBitmap();
+      return canvas;
     },
     dispose() {
       if (!gl.isContextLost()) {
@@ -152,7 +152,7 @@ let layers = 0;
 function createCompositor(canvas: HTMLCanvasElement): PetVideoCompositor | null {
   gpu ??= createWebGLCompositor();
   if (!gpu) return createCanvas2DCompositor(canvas);
-  const display = canvas.getContext("bitmaprenderer");
+  const display = canvas.getContext("2d");
   if (!display) {
     if (!layers) {
       gpu.dispose();
@@ -165,13 +165,16 @@ function createCompositor(canvas: HTMLCanvasElement): PetVideoCompositor | null 
     draw(colour, alpha, width, height) {
       if (gpu?.lost()) gpu = createWebGLCompositor();
       if (!gpu) throw new Error("Pet WebGL context unavailable");
-      // transferFromImageBitmap 不会自动改写 HTMLCanvasElement 的 width/height 属性；
-      // 若不显式同步，可见 <canvas> 会停留在默认 300×150（2:1）固有宽高比，把竖向或方形角色纵向压扁。
+      const frame = gpu.draw(colour, alpha, width, height);
+      // Keep the source aspect ratio even for portrait and square clips.
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
       }
-      display.transferFromImageBitmap(gpu.draw(colour, alpha, width, height));
+      // Copy the completed WebGL frame in one draw. Transparent pixels must
+      // replace the previous pose, and fading layers retain their own frame.
+      display.globalCompositeOperation = "copy";
+      display.drawImage(frame, 0, 0);
     },
     dispose() {
       // A keyed preview replacement mounts in the same React commit.
