@@ -81,6 +81,7 @@ pub(super) struct PortalFrame {
 
 pub(super) struct PortalRecorder {
     is_running: Arc<AtomicBool>,
+    session_closed: Arc<AtomicBool>,
     stop_tx: pw_channel::Sender<()>,
     conn: Connection,
     session_path: OwnedObjectPath,
@@ -88,25 +89,61 @@ pub(super) struct PortalRecorder {
 
 impl PortalRecorder {
     pub(super) fn start(include_cursor: bool) -> Result<(Self, Receiver<PortalFrame>), String> {
-        let conn = Connection::session()
-            .map_err(|error| format!("无法连接 session D-Bus（ScreenCast 需要）：{error}"))?;
+        let conn = Connection::session().map_err(|error| {
+            if crate::interface_is_english() {
+                format!(
+                    "Couldn’t connect to the session D-Bus, which screen sharing needs. {error}"
+                )
+            } else {
+                format!("无法连接 session D-Bus（ScreenCast 需要）：{error}")
+            }
+        })?;
         let proxy = Proxy::new(
             &conn,
             "org.freedesktop.portal.Desktop",
             "/org/freedesktop/portal/desktop",
             "org.freedesktop.portal.ScreenCast",
         )
-        .map_err(|error| format!("xdg-desktop-portal 不可用：{error}"))?;
+        .map_err(|error| {
+            let _ = conn.clone().close();
+            if crate::interface_is_english() {
+                format!("xdg-desktop-portal isn’t available. {error}")
+            } else {
+                format!("xdg-desktop-portal 不可用：{error}")
+            }
+        })?;
 
-        let session_path = create_session(&conn, &proxy)?;
+        let session_path = create_session(&conn, &proxy).inspect_err(|_| {
+            let _ = conn.clone().close();
+        })?;
+        let session_proxy = Proxy::new(
+            &conn,
+            "org.freedesktop.portal.Desktop",
+            session_path.clone(),
+            "org.freedesktop.portal.Session",
+        )
+        .map_err(|error| {
+            close_portal_session(&conn, &session_path);
+            let _ = conn.clone().close();
+            portal_err(error)
+        })?;
+        // Subscribe before SelectSources/Start so an immediate revocation signal cannot be missed.
+        let mut closed_signals = session_proxy.receive_signal("Closed").map_err(|error| {
+            close_portal_session(&conn, &session_path);
+            let _ = conn.clone().close();
+            portal_err(error)
+        })?;
+
         if let Err(error) = select_sources(&conn, &proxy, &session_path, include_cursor) {
             close_portal_session(&conn, &session_path);
+            let _ = conn.clone().close();
             return Err(error);
         }
         let stream_node_id = match start_session(&conn, &proxy, &session_path) {
             Ok(id) => id,
             Err(error) => {
                 close_portal_session(&conn, &session_path);
+                let _ = conn.clone().close();
                 return Err(error);
             }
         };
@@ -115,6 +152,7 @@ impl PortalRecorder {
         let (frame_tx, frame_rx) = mpsc::sync_channel::<PortalFrame>(4);
         let (stop_tx, stop_rx) = pw_channel::channel::<()>();
         let is_running = Arc::new(AtomicBool::new(true));
+        let session_closed = Arc::new(AtomicBool::new(false));
         let running_flag = Arc::clone(&is_running);
 
         let (init_tx, init_rx) = mpsc::channel::<Result<(), String>>();
@@ -132,44 +170,109 @@ impl PortalRecorder {
         });
 
         match init_rx.recv() {
-            Ok(Ok(())) => Ok((
-                Self {
-                    is_running,
-                    stop_tx,
-                    conn,
-                    session_path,
-                },
-                frame_rx,
-            )),
+            Ok(Ok(())) => {
+                let running_for_close = Arc::clone(&is_running);
+                let closed_flag = Arc::clone(&session_closed);
+                let stop_for_close = stop_tx.clone();
+                thread::spawn(move || {
+                    if closed_signals.next().is_some()
+                        && running_for_close.swap(false, Ordering::SeqCst)
+                    {
+                        closed_flag.store(true, Ordering::SeqCst);
+                        let _ = stop_for_close.send(());
+                    }
+                });
+                Ok((
+                    Self {
+                        is_running,
+                        session_closed,
+                        stop_tx,
+                        conn,
+                        session_path,
+                    },
+                    frame_rx,
+                ))
+            }
             Ok(Err(error)) => {
                 close_portal_session(&conn, &session_path);
-                Err(format!("ScreenCast start 失败：{error}"))
+                let _ = conn.close();
+                if crate::interface_is_english() {
+                    Err(format!("Screen sharing didn’t start. {error}"))
+                } else {
+                    Err(format!("ScreenCast start 失败：{error}"))
+                }
             }
             Err(_) => {
                 close_portal_session(&conn, &session_path);
-                Err("ScreenCast start 失败：PipeWire 采集线程意外退出".into())
+                let _ = conn.close();
+                Err(crate::ui_text(
+                    "ScreenCast start 失败：PipeWire 采集线程意外退出",
+                    "Screen sharing didn’t start because PipeWire stopped unexpectedly.",
+                )
+                .into())
             }
         }
     }
 
+    pub(super) fn is_session_closed(&self) -> bool {
+        self.session_closed.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn session_closed_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.session_closed)
+    }
+
     pub(super) fn stop(&self) -> Result<(), String> {
-        self.is_running.store(false, Ordering::SeqCst);
-        let _ = self.stop_tx.send(());
-        close_portal_session(&self.conn, &self.session_path);
+        if self.is_running.swap(false, Ordering::SeqCst) {
+            let _ = self.stop_tx.send(());
+            if !self.session_closed.load(Ordering::SeqCst) {
+                close_portal_session(&self.conn, &self.session_path);
+            }
+        }
+        // Client-side Session.Close() does not emit Session::Closed; closing this dedicated
+        // D-Bus connection immediately unblocks closed_signals.next() with None.
+        let _ = self.conn.clone().close();
         Ok(())
     }
 }
 
+impl Drop for PortalRecorder {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
 fn portal_err(detail: impl std::fmt::Display) -> String {
-    format!(
-        "启动 xdg-desktop-portal ScreenCast 失败：{detail}。请在图形 Wayland 会话中允许屏幕共享，并确认已安装 xdg-desktop-portal 与桌面后端。"
-    )
+    portal_err_for_locale(&detail, crate::interface_is_english())
+}
+
+fn portal_err_for_locale(detail: &dyn std::fmt::Display, english: bool) -> String {
+    if english {
+        format!(
+            "Couldn’t start screen sharing ({detail}). Allow screen sharing in your Wayland session, and make sure xdg-desktop-portal and your desktop’s backend are installed."
+        )
+    } else {
+        format!(
+            "启动 xdg-desktop-portal ScreenCast 失败：{detail}。请在图形 Wayland 会话中允许屏幕共享，并确认已安装 xdg-desktop-portal 与桌面后端。"
+        )
+    }
+}
+
+fn portal_rejected_detail(code: u32, english: bool) -> String {
+    if english {
+        format!("portal rejected the request with code {code}")
+    } else {
+        format!("门户拒绝了请求（状态码 {code}）")
+    }
 }
 
 fn sender_token_dir(conn: &Connection) -> Result<String, String> {
-    let unique = conn
-        .unique_name()
-        .ok_or_else(|| portal_err("无法读取 D-Bus unique name"))?;
+    let unique = conn.unique_name().ok_or_else(|| {
+        portal_err(crate::ui_text(
+            "无法读取 D-Bus unique name",
+            "Couldn’t read the D-Bus unique name",
+        ))
+    })?;
     Ok(unique.as_str().trim_start_matches(':').replace('.', "_"))
 }
 
@@ -197,14 +300,20 @@ fn await_portal_response<T>(
 where
     T: for<'de> serde::Deserialize<'de> + Type,
 {
-    let message = signals
-        .next()
-        .ok_or_else(|| portal_err("门户请求连接已断开"))?;
+    let message = signals.next().ok_or_else(|| {
+        portal_err(crate::ui_text(
+            "门户请求连接已断开",
+            "portal request connection closed",
+        ))
+    })?;
     let (code, body): (u32, T) = message.body().deserialize().map_err(portal_err)?;
     match code {
         0 => Ok(body),
-        1 => Err("已取消屏幕共享授权".into()),
-        other => Err(portal_err(format!("门户拒绝了请求（状态码 {other}）"))),
+        1 => Err(crate::ui_text("已取消屏幕共享授权", "Screen sharing was canceled.").into()),
+        other => Err(portal_err(portal_rejected_detail(
+            other,
+            crate::interface_is_english(),
+        ))),
     }
 }
 
@@ -284,7 +393,12 @@ fn start_session(
         .streams
         .and_then(|streams| streams.into_iter().next())
         .map(|(node_id, _)| node_id)
-        .ok_or_else(|| portal_err("门户未返回可用的 PipeWire 视频流节点"))
+        .ok_or_else(|| {
+            portal_err(crate::ui_text(
+                "门户未返回可用的 PipeWire 视频流节点",
+                "portal returned no PipeWire video stream",
+            ))
+        })
 }
 
 fn open_pipewire_remote(
@@ -434,8 +548,13 @@ fn run_pipewire_stream(
         .map_err(|e| e.to_string())?;
 
     let values = build_video_format_pod()?;
-    let mut params =
-        [Pod::from_bytes(&values).ok_or_else(|| "无法构造 PipeWire 格式参数".to_string())?];
+    let mut params = [Pod::from_bytes(&values).ok_or_else(|| {
+        crate::ui_text(
+            "无法构造 PipeWire 格式参数",
+            "Couldn’t configure the PipeWire video format.",
+        )
+        .to_string()
+    })?];
 
     stream
         .connect(
@@ -693,5 +812,21 @@ mod tests {
                 90, 80, 70, 255, 33, 22, 11, 255, // row 1
             ]
         );
+    }
+
+    #[test]
+    fn portal_errors_format_bilingual_without_chinese_leaks() {
+        let zh = portal_err_for_locale(&portal_rejected_detail(2, false), false);
+        assert_eq!(
+            zh,
+            "启动 xdg-desktop-portal ScreenCast 失败：门户拒绝了请求（状态码 2）。请在图形 Wayland 会话中允许屏幕共享，并确认已安装 xdg-desktop-portal 与桌面后端。"
+        );
+
+        let en = portal_err_for_locale(&portal_rejected_detail(2, true), true);
+        assert_eq!(
+            en,
+            "Couldn’t start screen sharing (portal rejected the request with code 2). Allow screen sharing in your Wayland session, and make sure xdg-desktop-portal and your desktop’s backend are installed."
+        );
+        assert!(!en.chars().any(|c| ('\u{3400}'..='\u{9FFF}').contains(&c)));
     }
 }
