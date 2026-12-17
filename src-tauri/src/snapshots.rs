@@ -142,6 +142,21 @@ pub(crate) fn write_snapshot_index(path: &Path, records: &[SnapshotRecord]) -> R
     result
 }
 
+// An empty history cannot open the editor. Warm it alongside the first
+// save or gallery render, without blocking either on a WebKit process.
+fn warm_editor(app: &AppHandle) {
+    if cfg!(all(target_os = "linux", not(feature = "lite")))
+        && app.get_webview_window("annotate").is_none()
+    {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(error) = configured_window(&app, "annotate") {
+                eprintln!("snapshot: could not preload editor: {error}");
+            }
+        });
+    }
+}
+
 /// 把截图落盘并登记进历史索引。
 /// 这里失败不该影响"已复制到剪贴板"这件事，所以调用方只记录不中断。
 pub(crate) fn store_snapshot_traced(
@@ -152,6 +167,7 @@ pub(crate) fn store_snapshot_traced(
     app_id: Option<String>,
     trace: &CaptureTrace,
 ) -> Result<SnapshotRecord, String> {
+    warm_editor(app);
     let dir = history_dir(state);
     let record = write_snapshot_file(state, &dir, image, app_name, app_id, Some(trace))?;
     let _ = write_thumbnail(state, &record.id, image, Some(trace));
@@ -349,7 +365,14 @@ pub(crate) fn get_snapshot_dir(state: State<'_, AppState>) -> String {
 
 #[tauri::command]
 pub(crate) async fn list_snapshots(app: AppHandle) -> Result<Vec<SnapshotRecord>, String> {
-    on_worker(app, |_app, state| Ok(list_snapshots_now(state))).await
+    on_worker(app, |app, state| {
+        let records = list_snapshots_now(state);
+        if !records.is_empty() {
+            warm_editor(app);
+        }
+        Ok(records)
+    })
+    .await
 }
 
 fn list_snapshots_now(state: &AppState) -> Vec<SnapshotRecord> {
