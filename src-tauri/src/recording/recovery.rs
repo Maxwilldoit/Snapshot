@@ -39,31 +39,38 @@ impl Clip {
 
     // Success means a normal recording. A recovered clip still reports the
     // original problem and the path; the UI must never promise a complete take.
-    pub fn finish(&self, index: &Path, mut problem: Option<String>) -> Result<(), String> {
+    pub fn finish(&self, index: &Path, problem: Option<String>) -> Result<(), String> {
+        self.finish_with_locale(index, problem, interface_is_english())
+    }
+
+    fn finish_with_locale(
+        &self,
+        index: &Path,
+        problem: Option<String>,
+        english: bool,
+    ) -> Result<(), String> {
+        let mut problem = problem.map(|p| translate_core_recording_error(&p, english));
         // Keep the receipt on transient failures (full disk, offline drive, read
         // error). Restart can retry without the user locating the source file.
         let resolved = || {
             let _ = fs::remove_file(self.receipt(index));
         };
+        let pick = |zh: &'static str, en: &'static str| if english { en } else { zh };
         let output = &self.output;
-        let stage = output.parent().ok_or("录像路径无效")?;
-        let raw = || {
-            format!(
-                "{}\n{}",
-                ui_text("保留的录制原件", "Recording source retained at"),
-                output.display()
-            )
-        };
+        let stage = output
+            .parent()
+            .ok_or_else(|| invalid_recording_path_error(english))?;
+        let raw = || retained_source_note(output, english);
         let meta = match fs::symlink_metadata(output) {
             Ok(meta) if meta.is_file() => meta,
-            Ok(_) => return Err("录像路径无效".into()),
+            Ok(_) => return Err(invalid_recording_path_error(english).into()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 if stage.is_dir() {
                     resolved();
                     let _ = fs::remove_dir(stage);
                 }
                 return Err(problem
-                    .unwrap_or_else(|| format!("录制文件不可用：{} ({e})", output.display())));
+                    .unwrap_or_else(|| unavailable_recording_file_error(output, &e, english)));
             }
             Err(e) => return Err(format!("{e}\n{}", output.display())),
         };
@@ -72,7 +79,7 @@ impl Clip {
             let _ = fs::remove_file(output);
             let _ = fs::remove_dir(stage);
             return Err(problem.unwrap_or_else(|| {
-                ui_text("没有收到可保存的视频帧", "No video frames were saved").into()
+                pick("没有收到可保存的视频帧", "No video frames were saved").into()
             }));
         }
         let end = mp4::valid_prefix(output).map_err(|e| {
@@ -83,46 +90,51 @@ impl Clip {
                 "{} ({e})\n{}",
                 problem
                     .as_deref()
-                    .unwrap_or(ui_text("录制文件不完整", "Incomplete recording")),
+                    .unwrap_or(pick("录制文件不完整", "Incomplete recording")),
                 raw()
             )
         })?;
-        let current = fs::symlink_metadata(output).map_err(|e| format!("{e}\n{}", raw()))?;
+        let current = fs::symlink_metadata(output)
+            .map_err(|e| format_retention_io_error(&e, output, english))?;
         if current.len() != meta.len() || current.modified().ok() != meta.modified().ok() {
-            return Err(format!("录像仍在写入，将在下次启动时重试\n{}", raw()));
+            return Err(still_writing_error(&raw(), english));
         }
         let trimmed = end < meta.len();
         let recovered;
         let source = if trimmed {
             // Never truncate in place. A damaged last fragment may contain more
             // data than we can currently recover, and copying can hit ENOSPC.
-            recovered = copy_prefix(output, end).map_err(|e| format!("{e}\n{}", raw()))?;
-            problem.get_or_insert_with(|| {
-                ui_text("录像末尾不完整", "Incomplete final fragment").into()
-            });
+            recovered = copy_prefix(output, end)
+                .map_err(|e| format_retention_io_error(&e, output, english))?;
+            problem
+                .get_or_insert_with(|| pick("录像末尾不完整", "Incomplete final fragment").into());
             &recovered
         } else {
             output
         };
         let time = chrono::DateTime::from_timestamp_millis(self.started_at as i64)
-            .ok_or("录像路径无效")?
+            .ok_or_else(|| invalid_recording_path_error(english))?
             .with_timezone(&Local);
         let stem = format!(
             "{}-{}",
-            ui_text("应用快照", "Snapshot"),
+            pick("应用快照", "Snapshot"),
             time.format("%Y-%m-%d_%H-%M-%S")
         );
         let path = publish(source, &stem).map_err(|e| {
             if trimmed {
                 let _ = fs::remove_file(source);
             }
-            format!("{e}\n{}", raw())
+            if is_no_space_message(&e) {
+                format_no_space_error(&e, output, english)
+            } else {
+                format!("{}\n{}", translate_core_recording_error(&e, english), raw())
+            }
         })?;
         let record = RecordingRecord {
             id: self.id(),
             file_name: path.file_name().unwrap().to_string_lossy().into_owned(),
             app_name: if problem.is_some() {
-                format!("{} · {}", self.target, ui_text("已恢复", "Recovered"))
+                format!("{} · {}", self.target, pick("已恢复", "Recovered"))
             } else {
                 self.target.clone()
             },
@@ -139,12 +151,13 @@ impl Clip {
         resolved();
         indexed.map_err(|e| {
             format!(
-                "{}\n{}\n{e}",
-                ui_text(
+                "{}\n{}\n{}",
+                pick(
                     "录像已保存，未能加入历史",
                     "Recording saved but not added to History"
                 ),
-                path.display()
+                path.display(),
+                translate_core_recording_error(&e, english)
             )
         })?;
         let _ = fs::remove_file(source);
@@ -153,7 +166,7 @@ impl Clip {
             let mut message = format!(
                 "{}\n{}\n{}",
                 reason,
-                ui_text(
+                pick(
                     "已将可恢复的录像加入历史，请检查完整性",
                     "Recovered to History. Check the recording for missing content."
                 ),
@@ -168,6 +181,176 @@ impl Clip {
     }
 }
 
+fn invalid_recording_path_error(english: bool) -> &'static str {
+    if english {
+        "That recording path is invalid."
+    } else {
+        "录像路径无效"
+    }
+}
+
+fn unavailable_recording_file_error(
+    output: &Path,
+    err: &dyn std::fmt::Display,
+    english: bool,
+) -> String {
+    if english {
+        format!(
+            "The recording file can’t be opened. {} ({err})",
+            output.display()
+        )
+    } else {
+        format!("录制文件不可用：{} ({err})", output.display())
+    }
+}
+
+fn unavailable_recording_dir_error(stage: &Path, english: bool) -> String {
+    if english {
+        format!("The recording folder is unavailable. {}", stage.display())
+    } else {
+        format!("录制目录不可用：{}", stage.display())
+    }
+}
+
+fn still_writing_error(target: &dyn std::fmt::Display, english: bool) -> String {
+    let prefix = if english {
+        "The recording is still being written. Snapshot will retry on the next launch."
+    } else {
+        "录像仍在写入，将在下次启动时重试"
+    };
+    format!("{prefix}\n{target}")
+}
+
+fn translate_core_recording_error(message: &str, english: bool) -> String {
+    if !english {
+        return message.to_owned();
+    }
+    match message {
+        "录像路径无效" => "That recording path is invalid.".into(),
+        "无法读取录像历史" => "Cannot read recording history".into(),
+        "目标窗口已关闭" | "目标窗口已经关闭" => {
+            "That window is closed. Choose another one.".into()
+        }
+        "目标文件已存在，无法恢复" => {
+            "A file with this name already exists. Move or rename it before restoring.".into()
+        }
+        "数据文件路径缺少文件名" => {
+            "Couldn’t save Snapshot’s data. The file path is incomplete.".into()
+        }
+        _ => message.to_owned(),
+    }
+}
+
+fn retained_source_note(output: &Path, english: bool) -> String {
+    let label = if english {
+        "Recording source retained at"
+    } else {
+        "保留的录制原件"
+    };
+    format!("{label}\n{}", output.display())
+}
+
+fn is_no_space(err: &io::Error) -> bool {
+    #[cfg(unix)]
+    if err.raw_os_error() == Some(libc::ENOSPC) {
+        return true;
+    }
+    err.kind() == io::ErrorKind::StorageFull
+}
+
+fn is_no_space_message(err: &str) -> bool {
+    #[cfg(unix)]
+    if err == io::Error::from_raw_os_error(libc::ENOSPC).to_string() {
+        return true;
+    }
+    err == io::Error::from(io::ErrorKind::StorageFull).to_string()
+}
+
+fn format_no_space_error(detail: &dyn std::fmt::Display, output: &Path, english: bool) -> String {
+    let guidance = if english {
+        "Disk is full. The original recording is preserved intact — free up disk space and reopen Snapshot to recover it automatically."
+    } else {
+        "磁盘空间不足，录制原件已完整保留，释放磁盘空间后重新打开应用即可自动恢复"
+    };
+    format!(
+        "{guidance} ({detail})\n{}",
+        retained_source_note(output, english)
+    )
+}
+
+fn format_retention_io_error(err: &io::Error, output: &Path, english: bool) -> String {
+    if is_no_space(err) {
+        format_no_space_error(err, output, english)
+    } else {
+        format!("{err}\n{}", retained_source_note(output, english))
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn should_fallback_to_stream_copy(err: &io::Error) -> bool {
+    if is_no_space(err) {
+        return false;
+    }
+    #[cfg(unix)]
+    if let Some(code) = err.raw_os_error() {
+        return matches!(
+            code,
+            libc::EOPNOTSUPP
+                | libc::ENOTTY
+                | libc::EINVAL
+                | libc::EXDEV
+                | libc::ENOSYS
+                | libc::EPERM
+                | libc::EACCES
+        );
+    }
+    matches!(
+        err.kind(),
+        io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput | io::ErrorKind::PermissionDenied
+    )
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn clone_prefix_with(
+    target: &Path,
+    len: u64,
+    clone: impl FnOnce(&fs::File) -> io::Result<()>,
+) -> Option<io::Result<PathBuf>> {
+    clone_and_trim_prefix_with(target, len, clone, |file, len| {
+        file.set_len(len)?;
+        file.sync_all()
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn clone_and_trim_prefix_with(
+    target: &Path,
+    len: u64,
+    clone: impl FnOnce(&fs::File) -> io::Result<()>,
+    trim: impl FnOnce(&fs::File, u64) -> io::Result<()>,
+) -> Option<io::Result<PathBuf>> {
+    let file = match fs::File::create_new(target) {
+        Ok(file) => file,
+        Err(err) => return Some(Err(err)),
+    };
+    match clone(&file) {
+        Ok(()) => {
+            let result = trim(&file, len);
+            drop(file);
+            if let Err(err) = result {
+                let _ = fs::remove_file(target);
+                return Some(Err(err));
+            }
+            Some(Ok(target.to_path_buf()))
+        }
+        Err(err) => {
+            drop(file);
+            let _ = fs::remove_file(target);
+            (!should_fallback_to_stream_copy(&err)).then_some(Err(err))
+        }
+    }
+}
+
 fn copy_prefix(source: &Path, len: u64) -> io::Result<PathBuf> {
     let input = fs::File::open(source)?;
     if input.metadata()?.len() < len {
@@ -175,7 +358,7 @@ fn copy_prefix(source: &Path, len: u64) -> io::Result<PathBuf> {
     }
     let target = source.with_file_name(format!("recovered-{}.mp4", now_millis()));
     // A multi-hour recording may already occupy the last free space on the drive.
-    // On APFS clone the open file, then trim only the independent copy.
+    // On APFS / Linux CoW filesystems, clone the open file and trim only the independent copy.
     #[cfg(target_os = "macos")]
     {
         use std::{
@@ -199,6 +382,28 @@ fn copy_prefix(source: &Path, len: u64) -> io::Result<PathBuf> {
             return Ok(target);
         }
     }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        if let Some(outcome) = clone_prefix_with(&target, len, |file| {
+            // SAFETY: `file` and `input` are valid open regular-file descriptors;
+            // FICLONE reflinks extents into `file` without modifying `input`.
+            if unsafe {
+                libc::ioctl(
+                    file.as_raw_fd(),
+                    libc::FICLONE,
+                    input.as_raw_fd() as libc::c_ulong,
+                )
+            } == 0
+            {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            }
+        }) {
+            return outcome;
+        }
+    }
     let mut input = input.take(len);
     let mut file = fs::File::create_new(&target)?;
     let result = io::copy(&mut input, &mut file).and_then(|n| {
@@ -215,15 +420,22 @@ fn copy_prefix(source: &Path, len: u64) -> io::Result<PathBuf> {
 }
 
 fn recover(index: &Path, receipt: &Path) -> Result<(), String> {
+    recover_with_locale(index, receipt, interface_is_english())
+}
+
+fn recover_with_locale(index: &Path, receipt: &Path, english: bool) -> Result<(), String> {
     let clip: Clip = serde_json::from_reader(fs::File::open(receipt).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    let stage = clip.output.parent().ok_or("录像路径无效")?;
+    let stage = clip
+        .output
+        .parent()
+        .ok_or_else(|| invalid_recording_path_error(english))?;
     if clip.receipt(index) != receipt
         || !clip.id().starts_with("snapshot-")
         || clip.output.file_name() != Some(OsStr::new("recording.mp4"))
         || !clip.output.is_absolute()
     {
-        return Err(format!("录制目录不可用：{}", stage.display()));
+        return Err(unavailable_recording_dir_error(stage, english));
     }
     if read_recording_meta(index).contains_key(&clip.id()) {
         let _ = fs::remove_file(receipt);
@@ -238,7 +450,7 @@ fn recover(index: &Path, receipt: &Path) -> Result<(), String> {
             let _ = fs::remove_file(receipt);
             return Ok(());
         }
-        _ => return Err(format!("录制目录不可用：{}", stage.display())),
+        _ => return Err(unavailable_recording_dir_error(stage, english)),
     }
     #[cfg(unix)]
     if let Ok(dir) = fs::File::open(stage) {
@@ -247,18 +459,17 @@ fn recover(index: &Path, receipt: &Path) -> Result<(), String> {
         let deadline = std::time::Instant::now() + Duration::from_secs(90);
         while let Err(fs::TryLockError::WouldBlock) = dir.try_lock() {
             if std::time::Instant::now() >= deadline {
-                return Err(format!(
-                    "录像仍在写入，将在下次启动时重试\n{}",
-                    clip.output.display()
-                ));
+                return Err(still_writing_error(&clip.output.display(), english));
             }
             thread::sleep(Duration::from_millis(200));
         }
     }
-    clip.finish(
-        index,
-        Some(ui_text("上次录制意外中断", "The previous recording was interrupted").into()),
-    )
+    let reason = if english {
+        "The previous recording was interrupted"
+    } else {
+        "上次录制意外中断"
+    };
+    clip.finish_with_locale(index, Some(reason.into()), english)
 }
 
 pub(crate) fn recover_interrupted(app: &AppHandle, index: &Path) {

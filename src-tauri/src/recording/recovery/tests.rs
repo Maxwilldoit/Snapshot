@@ -193,6 +193,250 @@ fn recovery_never_publishes_a_replaced_symlink() {
     assert!(other.exists());
 }
 
+#[test]
+fn clone_prefix_trims_independent_clone_without_modifying_source() {
+    use std::io::Write;
+
+    let complete = [header(0), fragment(1), atom(b"mdat", b"frame")].concat();
+    let original = [complete.clone(), b"damaged-tail-bytes".to_vec()].concat();
+    let f = SessionFiles::new(&original);
+    let stage = f.clip.output.parent().unwrap();
+    let target = stage.join("recovered-reflink-ok.mp4");
+
+    let cloned = clone_prefix_with(&target, complete.len() as u64, |mut dest| {
+        dest.write_all(&original)
+    })
+    .expect("reflink success returns Some")
+    .expect("reflink trim succeeds");
+
+    assert_eq!(cloned, target);
+    assert_eq!(fs::read(&target).unwrap(), complete);
+    assert_eq!(fs::read(&f.clip.output).unwrap(), original);
+}
+
+#[test]
+fn clone_prefix_cleans_up_destination_on_trim_error_and_enospc_or_unsupported() {
+    use std::io::Write;
+
+    let original = b"0123456789abcdef".to_vec();
+    let f = SessionFiles::new(&original);
+    let stage = f.clip.output.parent().unwrap();
+
+    // 1. Post-clone set_len / sync failure cleans up destination immediately.
+    let trim_fail_target = stage.join("recovered-trim-fail.mp4");
+    let trim_err = clone_and_trim_prefix_with(
+        &trim_fail_target,
+        8,
+        |mut dest| dest.write_all(&original),
+        |_dest, _len| Err(io::Error::other("simulated set_len failure")),
+    )
+    .expect("trim failure aborts without fallback")
+    .unwrap_err();
+    assert_eq!(trim_err.kind(), io::ErrorKind::Other);
+    assert!(!trim_fail_target.exists());
+    assert_eq!(fs::read_dir(stage).unwrap().count(), 1);
+    assert_eq!(fs::read(&f.clip.output).unwrap(), original);
+
+    // 2. FICLONE ENOSPC short-circuits immediately (returns Some(Err)) and removes empty target.
+    let enospc_target = stage.join("recovered-enospc.mp4");
+    let no_space = {
+        #[cfg(unix)]
+        {
+            io::Error::from_raw_os_error(libc::ENOSPC)
+        }
+        #[cfg(not(unix))]
+        {
+            io::Error::from(io::ErrorKind::StorageFull)
+        }
+    };
+    let enospc_err = clone_prefix_with(&enospc_target, 8, |_dest| Err(no_space))
+        .expect("ENOSPC must short-circuit without falling back to io::copy")
+        .unwrap_err();
+    assert!(is_no_space(&enospc_err));
+    assert!(!enospc_target.exists());
+    assert_eq!(fs::read_dir(stage).unwrap().count(), 1);
+
+    // 3. EOPNOTSUPP removes empty target and returns None so copy_prefix falls back to io::copy.
+    let unavail_target = stage.join("recovered-eopnotsupp.mp4");
+    let unsupported = {
+        #[cfg(unix)]
+        {
+            io::Error::from_raw_os_error(libc::EOPNOTSUPP)
+        }
+        #[cfg(not(unix))]
+        {
+            io::Error::from(io::ErrorKind::Unsupported)
+        }
+    };
+    assert!(clone_prefix_with(&unavail_target, 8, |_dest| Err(unsupported)).is_none());
+    assert!(!unavail_target.exists());
+    assert_eq!(fs::read_dir(stage).unwrap().count(), 1);
+
+    // Verify full copy_prefix stream-copy fallback produces exact prefix without touching source.
+    let fallback_path = copy_prefix(&f.clip.output, 10).unwrap();
+    assert_eq!(fs::read(&fallback_path).unwrap(), &original[..10]);
+    assert_eq!(fs::read(&f.clip.output).unwrap(), original);
+}
+
+#[test]
+fn enospc_retention_error_formats_bilingual_recovery_guidance() {
+    let f = SessionFiles::new(b"partial");
+    let no_space = {
+        #[cfg(unix)]
+        {
+            io::Error::from_raw_os_error(libc::ENOSPC)
+        }
+        #[cfg(not(unix))]
+        {
+            io::Error::from(io::ErrorKind::StorageFull)
+        }
+    };
+    let zh = format_retention_io_error(&no_space, &f.clip.output, false);
+    assert!(zh
+        .starts_with("磁盘空间不足，录制原件已完整保留，释放磁盘空间后重新打开应用即可自动恢复 ("));
+    assert!(zh.contains("\n保留的录制原件\n"));
+    assert!(zh.ends_with(&f.clip.output.display().to_string()));
+
+    let en = format_retention_io_error(&no_space, &f.clip.output, true);
+    assert!(en.starts_with(
+        "Disk is full. The original recording is preserved intact — free up disk space and reopen Snapshot to recover it automatically. ("
+    ));
+    assert!(en.contains("\nRecording source retained at\n"));
+    assert!(en.ends_with(&f.clip.output.display().to_string()));
+
+    assert!(is_no_space_message(&no_space.to_string()));
+}
+
+#[test]
+fn recovery_and_finish_errors_emit_clean_english_without_chinese_leaks() {
+    fn has_han(text: &str) -> bool {
+        text.chars().any(|c| ('\u{3400}'..='\u{9FFF}').contains(&c))
+    }
+
+    struct LocaleReset(bool);
+    impl Drop for LocaleReset {
+        fn drop(&mut self) {
+            crate::INTERFACE_ENGLISH.store(self.0, Ordering::Relaxed);
+        }
+    }
+
+    // 1. Unavailable staging directory (e.g. stage replaced by regular file) in zh vs en.
+    let bad_dir = SessionFiles::new(b"partial");
+    let stage_path = bad_dir.clip.output.parent().unwrap().to_path_buf();
+    fs::remove_file(&bad_dir.clip.output).unwrap();
+    fs::remove_dir(&stage_path).unwrap();
+    fs::write(&stage_path, b"not-a-dir").unwrap();
+
+    let zh_dir_err = recover_with_locale(&bad_dir.index, &bad_dir.receipt, false).unwrap_err();
+    assert_eq!(
+        zh_dir_err,
+        format!("录制目录不可用：{}", stage_path.display())
+    );
+    let en_dir_err = recover_with_locale(&bad_dir.index, &bad_dir.receipt, true).unwrap_err();
+    assert_eq!(
+        en_dir_err,
+        format!(
+            "The recording folder is unavailable. {}",
+            stage_path.display()
+        )
+    );
+    assert!(!has_han(&en_dir_err));
+
+    // 2. Missing recording.mp4 without prior problem.
+    let missing = SessionFiles::new(b"");
+    fs::remove_file(&missing.clip.output).unwrap();
+    let zh_missing = missing
+        .clip
+        .finish_with_locale(&missing.index, None, false)
+        .unwrap_err();
+    assert!(zh_missing.starts_with("录制文件不可用："));
+    let missing_en = SessionFiles::new(b"");
+    fs::remove_file(&missing_en.clip.output).unwrap();
+    let en_missing = missing_en
+        .clip
+        .finish_with_locale(&missing_en.index, None, true)
+        .unwrap_err();
+    assert!(en_missing.starts_with("The recording file can’t be opened. "));
+    assert!(!has_han(&en_missing));
+
+    // 3. Invalid recording path (output is a directory) & 0-byte empty output.
+    let invalid_path = SessionFiles::new(b"");
+    fs::remove_file(&invalid_path.clip.output).unwrap();
+    fs::create_dir(&invalid_path.clip.output).unwrap();
+    assert_eq!(
+        invalid_path
+            .clip
+            .finish_with_locale(&invalid_path.index, None, false)
+            .unwrap_err(),
+        "录像路径无效"
+    );
+    assert_eq!(
+        invalid_path
+            .clip
+            .finish_with_locale(&invalid_path.index, None, true)
+            .unwrap_err(),
+        "That recording path is invalid."
+    );
+
+    let empty_en = SessionFiles::new(b"");
+    let en_empty_err = empty_en
+        .clip
+        .finish_with_locale(&empty_en.index, None, true)
+        .unwrap_err();
+    assert_eq!(en_empty_err, "No video frames were saved");
+    assert!(!has_han(&en_empty_err));
+
+    // 4. Sub-GOP incomplete MP4 & still-writing errors.
+    let sub_gop = SessionFiles::new(b"mp4");
+    let en_sub_gop = sub_gop
+        .clip
+        .finish_with_locale(&sub_gop.index, None, true)
+        .unwrap_err();
+    assert!(en_sub_gop
+        .starts_with("Incomplete recording (Incomplete MP4)\nRecording source retained at\n"));
+    assert!(!has_han(&en_sub_gop));
+
+    let en_still_writing =
+        still_writing_error(&retained_source_note(&sub_gop.clip.output, true), true);
+    assert!(en_still_writing.starts_with(
+        "The recording is still being written. Snapshot will retry on the next launch.\nRecording source retained at\n"
+    ));
+    assert!(!has_han(&en_still_writing));
+    assert!(still_writing_error(&sub_gop.clip.output.display(), false)
+        .starts_with("录像仍在写入，将在下次启动时重试\n"));
+
+    // 5. Corrupt history index in English mode.
+    let video = [header(1), atom(b"mdat", b"frame")].concat();
+    let corrupt = SessionFiles::new(&video);
+    fs::write(&corrupt.index, b"invalid").unwrap();
+    let en_corrupt = corrupt
+        .clip
+        .finish_with_locale(&corrupt.index, None, true)
+        .unwrap_err();
+    assert!(en_corrupt.starts_with("Recording saved but not added to History\n"));
+    assert!(en_corrupt.ends_with("\nCannot read recording history"));
+    assert!(!has_han(&en_corrupt));
+
+    // 6. End-to-end INTERFACE_ENGLISH=true wiring through public recover() and Clip::finish().
+    let complete = [header(0), fragment(1), atom(b"mdat", b"frame")].concat();
+    let truncated = [complete, b"\0\0\0\x20mdatpartial".to_vec()].concat();
+    let interrupted = SessionFiles::new(&truncated);
+    let _reset = LocaleReset(crate::INTERFACE_ENGLISH.swap(true, Ordering::Relaxed));
+    let en_recovered = recover(&interrupted.index, &interrupted.receipt).unwrap_err();
+    assert!(en_recovered.starts_with(
+        "The previous recording was interrupted\nRecovered to History. Check the recording for missing content.\n"
+    ));
+    assert!(en_recovered.contains("\nRecording source retained at\n"));
+    assert!(!has_han(&en_recovered));
+    let (_, rec) = interrupted.saved();
+    assert_eq!(rec.app_name, "Editor · Recovered");
+
+    assert_eq!(
+        translate_core_recording_error("目标窗口已关闭", true),
+        "That window is closed. Choose another one."
+    );
+}
+
 /// Optional end-to-end check with a real muxer and decoder, without desktop or mic access.
 #[test]
 #[ignore = "requires FFmpeg with libx264 and AAC"]

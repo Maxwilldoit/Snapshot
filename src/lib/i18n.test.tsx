@@ -79,6 +79,133 @@ describe("interface language", () => {
       .toBe("Couldn’t capture the window. permission denied");
   });
 
+  it("translates single-line and multiline recording and recovery errors with zero leftover Chinese", () => {
+    const published = "/var/recordings/Snapshot-2026-12-16_17-00-00.mp4";
+    const raw = "/var/recordings/snapshot-1797000000000-1234-0/recording.mp4";
+    const stage = "/var/recordings/snapshot-1797000000000-1234-0";
+    const cases: Array<[string, string]> = [
+      [
+        `屏幕共享已结束\n已将可恢复的录像加入历史，请检查完整性\n${published}`,
+        `Screen sharing ended.\nRecovered to History. Check the recording for missing content.\n${published}`,
+      ],
+      [
+        `屏幕共享已结束\n已将可恢复的录像加入历史，请检查完整性\n${published}\n保留的录制原件\n${raw}`,
+        `Screen sharing ended.\nRecovered to History. Check the recording for missing content.\n${published}\nRecording source retained at\n${raw}`,
+      ],
+      [
+        `屏幕共享数据流意外中断\n已将可恢复的录像加入历史，请检查完整性\n${published}\n保留的录制原件\n${raw}`,
+        `The screen sharing stream ended unexpectedly.\nRecovered to History. Check the recording for missing content.\n${published}\nRecording source retained at\n${raw}`,
+      ],
+      [
+        `被录制的窗口已关闭\n已将可恢复的录像加入历史，请检查完整性\n${published}`,
+        `The recorded window was closed.\nRecovered to History. Check the recording for missing content.\n${published}`,
+      ],
+      [
+        `被录制的窗口已关闭\n已将可恢复的录像加入历史，请检查完整性\n${published}\n保留的录制原件\n${raw}`,
+        `The recorded window was closed.\nRecovered to History. Check the recording for missing content.\n${published}\nRecording source retained at\n${raw}`,
+      ],
+      [
+        `上次录制意外中断\n已将可恢复的录像加入历史，请检查完整性\n${published}\n保留的录制原件\n${raw}`,
+        `The previous recording was interrupted\nRecovered to History. Check the recording for missing content.\n${published}\nRecording source retained at\n${raw}`,
+      ],
+      [
+        `录像末尾不完整\n已将可恢复的录像加入历史，请检查完整性\n${published}\n保留的录制原件\n${raw}`,
+        `Incomplete final fragment\nRecovered to History. Check the recording for missing content.\n${published}\nRecording source retained at\n${raw}`,
+      ],
+      [
+        `ffmpeg 收尾失败（signal: 9 (SIGKILL)） \n已将可恢复的录像加入历史，请检查完整性\n${published}\n保留的录制原件\n${raw}`,
+        `ffmpeg couldn’t finish the recording (signal: 9 (SIGKILL)).\nRecovered to History. Check the recording for missing content.\n${published}\nRecording source retained at\n${raw}`,
+      ],
+      [
+        `ffmpeg 收尾失败（exit status: 1） Error writing trailer\nNo space left on device\n已将可恢复的录像加入历史，请检查完整性\n${published}\n保留的录制原件\n${raw}`,
+        `ffmpeg couldn’t finish the recording (exit status: 1). Error writing trailer\nNo space left on device\nRecovered to History. Check the recording for missing content.\n${published}\nRecording source retained at\n${raw}`,
+      ],
+      [
+        `录制进程意外退出（signal: 15 (SIGTERM)）\n已将可恢复的录像加入历史，请检查完整性\n${published}`,
+        `The recorder exited unexpectedly (signal: 15 (SIGTERM)).\nRecovered to History. Check the recording for missing content.\n${published}`,
+      ],
+      [
+        `屏幕共享已结束 (Incomplete MP4)\n保留的录制原件\n${raw}`,
+        `Screen sharing ended. (Incomplete MP4)\nRecording source retained at\n${raw}`,
+      ],
+      [
+        `被录制的窗口已关闭 (Incomplete MP4)\n保留的录制原件\n${raw}`,
+        `The recorded window was closed. (Incomplete MP4)\nRecording source retained at\n${raw}`,
+      ],
+      [
+        `录制文件不完整 (Incomplete MP4)\n保留的录制原件\n${raw}`,
+        `Incomplete recording (Incomplete MP4)\nRecording source retained at\n${raw}`,
+      ],
+      [
+        `上次录制意外中断 (Input/output error (os error 5))\n保留的录制原件\n${raw}`,
+        `The previous recording was interrupted (Input/output error (os error 5))\nRecording source retained at\n${raw}`,
+      ],
+      [
+        `磁盘空间不足，录制原件已完整保留，释放磁盘空间后重新打开应用即可自动恢复 (No space left on device (os error 28))\n保留的录制原件\n${raw}`,
+        `Disk is full. The original recording is preserved intact — free up disk space and reopen Snapshot to recover it automatically. (No space left on device (os error 28))\nRecording source retained at\n${raw}`,
+      ],
+      [
+        `Permission denied (os error 13)\n保留的录制原件\n${raw}`,
+        `Permission denied (os error 13)\nRecording source retained at\n${raw}`,
+      ],
+      [
+        `写入屏幕画面失败：Broken pipe (os error 32)\n保留的录制原件\n${raw}`,
+        `Couldn’t write the screen capture. Broken pipe (os error 32)\nRecording source retained at\n${raw}`,
+      ],
+      [
+        `录像已保存，未能加入历史\n${published}\nNo space left on device (os error 28)`,
+        `Recording saved but not added to History\n${published}\nNo space left on device (os error 28)`,
+      ],
+      [
+        `录像已保存，未能加入历史\n${published}\n无法读取录像历史`,
+        `Recording saved but not added to History\n${published}\nCannot read recording history`,
+      ],
+      [
+        `录像仍在写入，将在下次启动时重试\n${raw}`,
+        `The recording is still being written. Snapshot will retry on the next launch.\n${raw}`,
+      ],
+      [
+        `录像仍在写入，将在下次启动时重试\n保留的录制原件\n${raw}`,
+        `The recording is still being written. Snapshot will retry on the next launch.\nRecording source retained at\n${raw}`,
+      ],
+      [
+        `录制目录不可用：${stage}`,
+        `The recording folder is unavailable. ${stage}`,
+      ],
+      [
+        `录制文件不可用：${raw} (No such file or directory (os error 2))`,
+        `The recording file can’t be opened. ${raw} (No such file or directory (os error 2))`,
+      ],
+      [
+        "录像路径无效",
+        "That recording path is invalid.",
+      ],
+      [
+        "没有收到可保存的视频帧",
+        "No video frames were saved",
+      ],
+      [
+        "启动 xdg-desktop-portal ScreenCast 失败：门户拒绝了请求（状态码 2）。请在图形 Wayland 会话中允许屏幕共享，并确认已安装 xdg-desktop-portal 与桌面后端。",
+        "Couldn’t start screen sharing (portal rejected the request with code 2). Allow screen sharing in your Wayland session, and make sure xdg-desktop-portal and your desktop’s backend are installed.",
+      ],
+      [
+        "启动 xdg-desktop-portal ScreenCast 失败：门户未返回可用的 PipeWire 视频流节点。请在图形 Wayland 会话中允许屏幕共享，并确认已安装 xdg-desktop-portal 与桌面后端。",
+        "Couldn’t start screen sharing (portal returned no PipeWire video stream). Allow screen sharing in your Wayland session, and make sure xdg-desktop-portal and your desktop’s backend are installed.",
+      ],
+      [
+        "写入首帧失败：画面数据不完整",
+        "Couldn’t write the first frame. A video frame was incomplete.",
+      ],
+    ];
+
+    for (const [zh, expectedEn] of cases) {
+      const actual = localizeMessage(zh, "en");
+      expect(actual).toBe(expectedEn);
+      expect(/\p{Script=Han}/u.test(actual)).toBe(false);
+      expect(localizeMessage(zh, "zh")).toBe(zh);
+    }
+  });
+
   it("follows the Chinese system locale", () => {
     vi.spyOn(navigator, "languages", "get").mockReturnValue(["zh-CN", "zh"]);
     render(<I18nProvider><LanguageProbe /></I18nProvider>);
