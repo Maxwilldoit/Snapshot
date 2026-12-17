@@ -20,5 +20,7 @@ for edition in standard lite; do
   features=()
   if [[ "$edition" == lite ]]; then features=(--features lite); fi
   test_recording '+extension Composite +extension DAMAGE +extension XFIXES' x11_isolation "${features[@]}"
+  echo "Testing X11 window recording without shared memory ($edition)"
+  test_recording '+extension Composite +extension DAMAGE +extension XFIXES -extension MIT-SHM' x11_isolation "${features[@]}"
   test_recording '-extension Composite' x11_without_composite "${features[@]}"
 done

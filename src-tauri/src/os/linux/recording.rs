@@ -129,11 +129,6 @@ pub fn recording_available() -> Result<(), String> {
     }
 }
 
-#[derive(Debug, Clone)]
-struct AudioInput {
-    source: String,
-}
-
 fn pulse_sources() -> Result<Vec<String>, String> {
     let output = Command::new("pactl")
         .args(["list", "short", "sources"])
@@ -159,16 +154,19 @@ fn pulse_sources() -> Result<Vec<String>, String> {
         .collect())
 }
 
-fn supports_pulse_input(listing: &str) -> bool {
+fn supports_format(listing: &str, name: &str, required: &str) -> bool {
     listing.lines().any(|line| {
         let mut fields = line.split_whitespace();
-        fields.next().is_some_and(|flags| flags.starts_with('D')) && fields.next() == Some("pulse")
+        fields
+            .next()
+            .is_some_and(|flags| flags.starts_with(required))
+            && fields.next() == Some(name)
     })
 }
 
-fn pulse_ffmpeg_available() -> Result<(), String> {
+fn pulse_supports_packet_pipe() -> Result<bool, String> {
     let output = Command::new("ffmpeg")
-        .args(["-hide_banner", "-devices"])
+        .args(["-hide_banner", "-formats"])
         .output()
         .map_err(|_| {
             crate::ui_text(
@@ -177,11 +175,12 @@ fn pulse_ffmpeg_available() -> Result<(), String> {
             )
             .to_string()
         })?;
-    if output.status.success()
-        && (supports_pulse_input(&String::from_utf8_lossy(&output.stdout))
-            || supports_pulse_input(&String::from_utf8_lossy(&output.stderr)))
-    {
-        Ok(())
+    let support = |name, flags| {
+        supports_format(&String::from_utf8_lossy(&output.stdout), name, flags)
+            || supports_format(&String::from_utf8_lossy(&output.stderr), name, flags)
+    };
+    if output.status.success() && support("pulse", "D") {
+        Ok(support("nut", "DE"))
     } else {
         Err(crate::ui_text(
             "当前 ffmpeg 未编译 PulseAudio 输入支持",
@@ -263,6 +262,7 @@ pub(super) struct AudioDevices {
     pub(super) system: Option<String>,
     pub(super) microphone: Option<String>,
     warning: Option<String>,
+    packet_pipe: bool,
 }
 
 // Use the same snapshot for capability checks and device selection within
@@ -272,7 +272,10 @@ pub(super) fn audio_devices(system: bool, microphone: bool) -> AudioDevices {
     if !system && !microphone {
         return devices;
     }
-    let sources = match pulse_ffmpeg_available().and_then(|_| pulse_sources()) {
+    let sources = match pulse_supports_packet_pipe().and_then(|packet_pipe| {
+        devices.packet_pipe = packet_pipe;
+        pulse_sources()
+    }) {
         Ok(sources) => sources,
         Err(error) => {
             devices.warning = Some(error);
@@ -310,9 +313,8 @@ fn wallclock_origin_offset() -> Option<String> {
     ))
 }
 
-fn build_audio_input_args(inputs: &[AudioInput], origin_offset: Option<&str>) -> Vec<String> {
-    let mut args = Vec::with_capacity(inputs.len() * 11);
-    for input in inputs {
+fn add_pulse_inputs(args: &mut Vec<String>, devices: &AudioDevices, origin_offset: Option<&str>) {
+    for input in devices.system.iter().chain(&devices.microphone) {
         if let Some(offset) = origin_offset {
             args.extend(["-itsoffset".into(), offset.into()]);
         }
@@ -328,83 +330,83 @@ fn build_audio_input_args(inputs: &[AudioInput], origin_offset: Option<&str>) ->
             "-f".into(),
             "pulse".into(),
             "-i".into(),
-            input.source.clone(),
+            input.clone(),
         ]);
     }
-    args
 }
 
-fn build_mux_args(audio_count: usize) -> Vec<String> {
-    let mut args = vec!["-map".into(), "0:v:0".into()];
-    match audio_count {
-        0 => {}
-        1 => {
-            args.extend([
-                "-map".into(),
-                "1:a:0".into(),
-                "-af".into(),
-                "aresample=async=1:first_pts=0".into(),
-                "-c:a".into(),
-                "aac".into(),
-                "-b:a".into(),
-                "160k".into(),
-            ]);
-        }
-        count => {
-            let resampled = (1..=count)
-                .map(|i| format!("[{i}:a:0]aresample=async=1:first_pts=0[a{i}];"))
-                .collect::<String>();
-            let mix_inputs = (1..=count).map(|i| format!("[a{i}]")).collect::<String>();
-            let filter = format!(
-                "{resampled}{mix_inputs}amix=inputs={count}:duration=longest:dropout_transition=0[mixed]"
-            );
-            args.extend([
-                "-filter_complex".into(),
-                filter,
-                "-map".into(),
-                "[mixed]".into(),
-                "-c:a".into(),
-                "aac".into(),
-                "-b:a".into(),
-                "160k".into(),
-            ]);
-        }
+fn add_audio_output(args: &mut Vec<String>, count: usize) {
+    if count == 1 {
+        args.extend([
+            "-map".into(),
+            "0:a:0".into(),
+            "-af".into(),
+            "aresample=async=1:first_pts=0".into(),
+        ]);
+    } else {
+        let resampled = (0..count)
+            .map(|i| format!("[{i}:a:0]aresample=async=1:first_pts=0[a{i}];"))
+            .collect::<String>();
+        let mix_inputs = (0..count).map(|i| format!("[a{i}]")).collect::<String>();
+        args.extend([
+            "-filter_complex".into(),
+            format!("{resampled}{mix_inputs}amix=inputs={count}:duration=longest:dropout_transition=0[mixed]"),
+            "-map".into(), "[mixed]".into(),
+        ]);
     }
-    args
+    // The video pipe reaches EOF on stop. Pulse inputs stay live.
+    args.extend([
+        "-c:a".into(),
+        "aac".into(),
+        "-b:a".into(),
+        "160k".into(),
+        "-shortest".into(),
+    ]);
 }
 
 const VIDEO_FPS: u32 = 30;
-const FRAME_PERIOD: Duration = Duration::from_nanos(1_000_000_000 / VIDEO_FPS as u64);
+pub(super) const HD_PIXELS: u64 = 1920 * 1080;
+pub(super) const FRAME_PERIOD: Duration = Duration::from_nanos(1_000_000_000 / VIDEO_FPS as u64);
 
-// FFmpeg can block on the first packets from a sleeping Pulse device.
-// Buffer up to two seconds of timestamped video for small windows, using
-// at most the same space as the normal four raw frames at 1080p.
-fn video_queue_size(width: u32, height: u32, with_audio: bool) -> u64 {
-    const BASE_FRAMES: u64 = 4;
-    const PIXEL_BUDGET: u64 = BASE_FRAMES * 1920 * 1080;
-    if !with_audio {
-        return BASE_FRAMES;
-    }
-    let pixels = u64::from(width) * u64::from(height);
-    (PIXEL_BUDGET / pixels).clamp(BASE_FRAMES, u64::from(2 * VIDEO_FPS))
-}
-
-fn build_video_encoder_args(
+fn encoder_args(
     pixel_format: &str,
     width: u32,
     height: u32,
-    audio_inputs: &[AudioInput],
+    devices: &AudioDevices,
     origin_offset: Option<&str>,
-) -> Vec<String> {
-    let mut args = vec!["-n".into()];
-    // Audio and video need a shared clock. For video alone let FFmpeg start
-    // at the first packet so encoder startup isn't padded with frozen frames.
-    if let Some(offset) = origin_offset.filter(|_| !audio_inputs.is_empty()) {
-        args.extend(["-copyts".into(), "-itsoffset".into(), offset.into()]);
+) -> (Vec<String>, Option<Vec<String>>) {
+    const RAW_BUDGET: u64 = 4 * HD_PIXELS;
+    const STARTUP_PACKETS: u64 = (2 * VIDEO_FPS) as u64;
+    let count = usize::from(devices.system.is_some()) + usize::from(devices.microphone.is_some());
+    let pixels = u64::from(width) * u64::from(height);
+    // Keep one process for silent captures and windows small enough that
+    // the entire queue fits in the normal four-frame 1080p budget.
+    let split = count > 0 && devices.packet_pipe && pixels > RAW_BUDGET / STARTUP_PACKETS;
+    let origin = origin_offset.filter(|_| count > 0);
+    let command = || {
+        let mut args = vec!["-n".to_owned()];
+        if origin.is_some() {
+            args.push("-copyts".into());
+        }
+        args
+    };
+    let mut args = command();
+    let direct_audio = count > 0 && !split;
+    let queue = if direct_audio {
+        // Minimal FFmpeg builds may have only rawvideo and Pulse inputs.
+        // Bound that queue by both time and the size of two seconds of 1080p.
+        add_pulse_inputs(&mut args, devices, origin);
+        (STARTUP_PACKETS * HD_PIXELS / pixels).clamp(1, STARTUP_PACKETS)
+    } else {
+        (RAW_BUDGET / pixels).clamp(1, 4)
+    };
+    // For video alone start at the first packet, without startup padding.
+    if let Some(offset) = origin {
+        args.extend(["-itsoffset".into(), offset.into()]);
     }
     args.extend([
         "-thread_queue_size".into(),
-        video_queue_size(width, height, !audio_inputs.is_empty()).to_string(),
+        queue.to_string(),
         "-probesize".into(),
         "32".into(),
         "-analyzeduration".into(),
@@ -424,7 +426,6 @@ fn build_video_encoder_args(
         "-i".into(),
         "pipe:0".into(),
     ]);
-    args.extend(build_audio_input_args(audio_inputs, origin_offset));
     // Convert changed frames once, before fps duplicates frames during quiet
     // periods. Avoid a full set of filter and encoder workers per host CPU.
     args.extend([
@@ -443,13 +444,52 @@ fn build_video_encoder_args(
         "-crf".into(),
         "23".into(),
     ]);
-    args.extend(build_mux_args(audio_inputs.len()));
-    // 视频通过 stdin 输入。停止时关闭该管道，但 PulseAudio 输入仍是实时流；
-    // shortest 让 FFmpeg 在视频 EOF 后结束并封装 MP4，而不是继续等待音频设备。
-    if !audio_inputs.is_empty() {
-        args.push("-shortest".into());
+    let video = if direct_audio { count } else { 0 };
+    args.extend([
+        "-map".into(),
+        format!("{video}:v:0"),
+        "-g".into(),
+        "60".into(),
+    ]);
+    if !split {
+        if direct_audio {
+            add_audio_output(&mut args, count);
+        }
+        return (args, None);
     }
-    args
+
+    // FFmpeg 6 can stop reading video until Pulse supplies its first packet.
+    // Queue compressed packets in a pipe, not seconds of full-size raw frames.
+    // NUT needs no growing seek index. Preserve the initial negative DTS for
+    // reordered H.264 frames and allow the reader to see their decode order.
+    args.extend([
+        "-avoid_negative_ts".into(),
+        "disabled".into(),
+        "-write_index".into(),
+        "0".into(),
+        "-f".into(),
+        "nut".into(),
+    ]);
+    let mut mux = command();
+    add_pulse_inputs(&mut mux, devices, origin);
+    mux.extend([
+        "-thread_queue_size".into(),
+        STARTUP_PACKETS.to_string(),
+        "-probesize".into(),
+        "32M".into(),
+        "-analyzeduration".into(),
+        "100000".into(),
+        "-f".into(),
+        "nut".into(),
+        "-i".into(),
+        "pipe:0".into(),
+        "-map".into(),
+        format!("{count}:v:0"),
+        "-c:v".into(),
+        "copy".into(),
+    ]);
+    add_audio_output(&mut mux, count);
+    (args, Some(mux))
 }
 
 pub(super) struct VideoFrame {
@@ -583,30 +623,61 @@ fn write_screen_frame_error(error: &dyn std::fmt::Display, english: bool) -> Str
     }
 }
 
-pub struct ActiveRecording {
+struct Encoder {
     child: Child,
+    diagnostic: mpsc::Receiver<String>,
+}
+
+impl Encoder {
+    fn finish(&mut self, timeout: Duration, english: bool) -> Result<(), String> {
+        let status = wait_for_child(&mut self.child, timeout, english)
+            .map_err(|e| wait_ffmpeg_error(&e, english))?;
+        if !status.success() {
+            return Err(ffmpeg_finalize_error(
+                &status,
+                &exit_diagnostic(&self.diagnostic),
+                english,
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        if let Ok(None) = self.child.try_wait() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+pub struct ActiveRecording {
+    video: Encoder,
+    mux: Option<Encoder>,
     portal: Option<PortalRecorder>,
     stop_flag: Arc<AtomicBool>,
     pump: Option<thread::JoinHandle<Result<(), String>>>,
-    diagnostic: mpsc::Receiver<String>,
 }
 
 impl ActiveRecording {
     pub fn exit_reason(&mut self) -> Option<String> {
         // The actual capture error is returned by stop() after joining the pump.
         // Keep blocking X11 calls off the watchdog's recorder lock.
-        match self.child.try_wait() {
-            Ok(Some(status)) if !status.success() => Some(unexpected_recorder_exit(status)),
-            Ok(_) if self.pump.as_ref().is_some_and(|p| p.is_finished()) => {
-                Some(match &self.portal {
-                    Some(portal) => portal_disconnect_message(portal.is_session_closed()),
-                    None => crate::ui_text("窗口画面采集已停止", "Window capture ended.").into(),
-                })
+        for process in self.mux.iter_mut().chain([&mut self.video]) {
+            match process.child.try_wait() {
+                Ok(Some(status)) => return Some(unexpected_recorder_exit(status)),
+                Err(error) => return Some(unexpected_recorder_error(&error)),
+                Ok(None) => {}
             }
-            Ok(Some(status)) => Some(unexpected_recorder_exit(status)),
-            Ok(None) => None,
-            Err(error) => Some(unexpected_recorder_error(&error)),
         }
+        self.pump
+            .as_ref()
+            .filter(|p| p.is_finished())
+            .map(|_| match &self.portal {
+                Some(portal) => portal_disconnect_message(portal.is_session_closed()),
+                None => crate::ui_text("窗口画面采集已停止", "Window capture ended.").into(),
+            })
     }
 
     pub fn stop(mut self) -> Result<(), String> {
@@ -622,8 +693,15 @@ impl ActiveRecording {
         }
         // Wait for ffmpeg before joining: a blocked pipe write needs the child
         // to exit (or time out) before it can return.
-        let status = wait_for_child(&mut self.child, Duration::from_secs(45), english)
-            .map_err(|e| wait_ffmpeg_error(&e, english))?;
+        let timeout = Duration::from_secs(45);
+        let start = Instant::now();
+        let video = self.video.finish(timeout, english);
+        // Always let the writer drain any complete packets, even on encoder
+        // failure. Its disk error is more useful than an upstream broken pipe.
+        if let Some(writer) = &mut self.mux {
+            writer.finish(timeout.saturating_sub(start.elapsed()), english)?;
+        }
+        video?;
         if let Some(pump) = self.pump.take() {
             if let Err(error) = pump.join().unwrap_or_else(|_| {
                 Err(if english {
@@ -641,10 +719,6 @@ impl ActiveRecording {
                 });
             }
         }
-        if !status.success() {
-            let detail = exit_diagnostic(&self.diagnostic);
-            return Err(ffmpeg_finalize_error(&status, &detail, english));
-        }
         stop_error.map_or(Ok(()), Err)
     }
 }
@@ -652,10 +726,6 @@ impl ActiveRecording {
 impl Drop for ActiveRecording {
     fn drop(&mut self) {
         self.stop_flag.store(true, Ordering::SeqCst);
-        if let Ok(None) = self.child.try_wait() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
     }
 }
 
@@ -694,44 +764,29 @@ pub fn start_recording(
     output: &Path,
 ) -> Result<(ActiveRecording, Option<String>), String> {
     let devices = audio_devices(record_system_audio, record_microphone);
-    let audio_inputs: Vec<_> = devices
-        .system
-        .into_iter()
-        .chain(devices.microphone)
-        .map(|source| AudioInput { source })
-        .collect();
     let active = match pick_recording_backend()? {
-        RecordingBackend::Portal => start_portal_recording(include_cursor, &audio_inputs, output)?,
+        RecordingBackend::Portal => start_portal_recording(include_cursor, &devices, output)?,
         RecordingBackend::X11Window { .. } => {
-            start_x11_recording(target_id, include_cursor, &audio_inputs, output)?
+            start_x11_recording(target_id, include_cursor, &devices, output)?
         }
     };
     Ok((active, devices.warning))
 }
 
-fn spawn_encoder(
-    mut cmd: Command,
-    output: &Path,
-) -> Result<(Child, std::sync::mpsc::Receiver<String>), String> {
-    // Flush completed keyframe groups, so ffmpeg need not write one final index
-    // for an hours-long session. Keep AAC timing when its first packet is late.
-    cmd.args([
-        "-g",
-        "60",
-        "-movflags",
-        "+frag_keyframe+delay_moov+default_base_moof",
-        "-flush_packets",
-        "1",
-        "-loglevel",
-        "error",
-        "-nostats",
-    ])
-    .arg(output)
-    .stdin(Stdio::piped())
-    .stdout(Stdio::null())
-    .stderr(Stdio::piped());
+fn spawn_encoder(mut cmd: Command, output: Option<&Path>) -> Result<Encoder, String> {
+    cmd.args(["-loglevel", "error", "-nostats", "-flush_packets", "1"])
+        .stderr(Stdio::piped());
+    if let Some(output) = output {
+        // Commit keyframe groups throughout the recording, including when
+        // the application exits before FFmpeg can write a final index.
+        cmd.args(["-movflags", "+frag_keyframe+delay_moov+default_base_moof"])
+            .arg(output)
+            .stdout(Stdio::null());
+        protect_output(&mut cmd, output);
+    } else {
+        cmd.arg("pipe:1").stdout(Stdio::piped());
+    }
     // Ask ffmpeg to close the file if the parent dies, including the race before prctl.
-    protect_output(&mut cmd, output);
     let parent = std::process::id();
     unsafe {
         cmd.pre_exec(move || {
@@ -763,13 +818,13 @@ fn spawn_encoder(
     let child = receiver.recv().map_err(|_| {
         crate::ui_text("ffmpeg 启动线程意外退出", "ffmpeg stopped during startup.").to_string()
     })??;
-    Ok((child, diagnostic))
+    Ok(Encoder { child, diagnostic })
 }
 
 fn start_x11_recording(
     target_id: u32,
     include_cursor: bool,
-    audio_inputs: &[AudioInput],
+    devices: &AudioDevices,
     output: &Path,
 ) -> Result<ActiveRecording, String> {
     let (capture, first) = WindowCapture::start(target_id, include_cursor)?;
@@ -777,14 +832,14 @@ fn start_x11_recording(
         FrameSource::Window(Box::new(capture)),
         None,
         first,
-        audio_inputs,
+        devices,
         output,
     )
 }
 
 fn start_portal_recording(
     include_cursor: bool,
-    audio_inputs: &[AudioInput],
+    devices: &AudioDevices,
     output: &Path,
 ) -> Result<ActiveRecording, String> {
     // 直接触发门户选择器（支持窗口与屏幕）并连接 PipeWire，不依赖 XWayland / Monitor::all。
@@ -812,37 +867,41 @@ fn start_portal_recording(
         frames: frame_rx,
         closed: video_recorder.session_closed_flag(),
     };
-    start_stream(source, Some(video_recorder), first, audio_inputs, output)
+    start_stream(source, Some(video_recorder), first, devices, output)
 }
 
 fn start_stream(
     mut source: FrameSource,
     portal: Option<PortalRecorder>,
     first: VideoFrame,
-    audio_inputs: &[AudioInput],
+    devices: &AudioDevices,
     output: &Path,
 ) -> Result<ActiveRecording, String> {
     let mut latest = FrameBuffer::new(first)?;
-    let origin_offset = wallclock_origin_offset();
-    let mut command = Command::new("ffmpeg");
-    command.args(build_video_encoder_args(
+    let (args, writer_args) = encoder_args(
         source.pixel_format(),
         latest.width,
         latest.height,
-        audio_inputs,
-        origin_offset.as_deref(),
-    ));
-    let (mut child, diagnostic) = spawn_encoder(command, output)?;
-    let Some(mut stdin) = child.stdin.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(
-            crate::ui_text("ffmpeg stdin 不可用", "Couldn’t send frames to ffmpeg.").into(),
-        );
+        devices,
+        wallclock_origin_offset().as_deref(),
+    );
+    let mut command = Command::new("ffmpeg");
+    command.args(args).stdin(Stdio::piped());
+    let mut video = spawn_encoder(command, writer_args.is_none().then_some(output))?;
+    let mux = if let Some(args) = writer_args {
+        let packets = video.child.stdout.take().ok_or_else(|| {
+            crate::ui_text("无法读取编码画面", "Couldn’t read the encoded video.").to_string()
+        })?;
+        let mut writer = Command::new("ffmpeg");
+        writer.args(args).stdin(packets);
+        Some(spawn_encoder(writer, Some(output))?)
+    } else {
+        None
     };
+    let mut stdin = video.child.stdin.take().ok_or_else(|| {
+        crate::ui_text("ffmpeg stdin 不可用", "Couldn’t send frames to ffmpeg.").to_string()
+    })?;
     if let Err(error) = stdin.write_all(&latest.bytes) {
-        let _ = child.kill();
-        let _ = child.wait();
         return Err(write_first_frame_error(
             &error,
             crate::interface_is_english(),
@@ -884,11 +943,11 @@ fn start_stream(
         outcome // dropping stdin flushes the encoder, including on source loss
     });
     Ok(ActiveRecording {
-        child,
+        video,
+        mux,
         portal,
         stop_flag,
         pump: Some(pump),
-        diagnostic,
     })
 }
 
@@ -1051,10 +1110,28 @@ mod tests {
 
     #[test]
     fn pulse_capture_requires_an_input_device_in_ffmpeg() {
-        assert!(supports_pulse_input("Devices:\n DE pulse  Pulse audio"));
-        assert!(supports_pulse_input(" D  pulse  Pulse audio input"));
-        assert!(!supports_pulse_input("  E pulse  Pulse audio output"));
-        assert!(!supports_pulse_input(" D  alsa   alsa with pulse plugin"));
+        assert!(supports_format(
+            "File formats:\n DE pulse  Pulse audio",
+            "pulse",
+            "D"
+        ));
+        assert!(supports_format(
+            " D  pulse  Pulse audio input",
+            "pulse",
+            "D"
+        ));
+        assert!(!supports_format(
+            "  E pulse  Pulse audio output",
+            "pulse",
+            "D"
+        ));
+        assert!(!supports_format(
+            " D  alsa   alsa with pulse plugin",
+            "pulse",
+            "D"
+        ));
+        assert!(supports_format(" DE nut NUT", "nut", "DE"));
+        assert!(!supports_format(" D  nut NUT", "nut", "DE"));
     }
 
     // env mutations must be serialized across tests
@@ -1212,104 +1289,103 @@ mod tests {
     }
 
     #[test]
-    fn audio_startup_queue_is_bounded_by_time_and_frame_size() {
-        assert_eq!(video_queue_size(360, 240, false), 4);
-        assert_eq!(video_queue_size(360, 240, true), 60);
-        assert_eq!(video_queue_size(640, 360, true), 36);
-        assert_eq!(video_queue_size(1280, 720, true), 9);
-        assert_eq!(video_queue_size(1920, 1080, true), 4);
-        assert_eq!(video_queue_size(3840, 2160, true), 4);
-    }
-
-    #[test]
-    fn x11_encodes_only_supplied_pixels_with_or_without_audio() {
+    fn raw_video_keeps_the_capture_clock_without_buffering_seconds_of_pixels() {
         let origin = "-1797433500.123456";
-        for audio in [
-            vec![],
-            vec![AudioInput {
-                source: "virtual_speaker.monitor".into(),
-            }],
-        ] {
-            let args = build_video_encoder_args("bgr0", 640, 360, &audio, Some(origin));
-            let queue = if audio.is_empty() { "4" } else { "36" };
-            assert!(args.windows(2).any(|w| w == ["-thread_queue_size", queue]));
-            assert!(args
-                .windows(2)
-                .any(|w| w == ["-use_wallclock_as_timestamps", "1"]));
-            assert_eq!(args.iter().any(|arg| arg == "-copyts"), !audio.is_empty());
-            assert_eq!(
-                args.iter().any(|arg| arg == "-itsoffset"),
-                !audio.is_empty()
-            );
-            assert!(args.windows(2).any(|w| w == ["-f", "rawvideo"]));
-            assert!(args.windows(2).any(|w| w == ["-i", "pipe:0"]));
-            assert!(args.windows(2).any(|w| w == ["-pix_fmt", "bgr0"]));
-            assert!(args.windows(2).any(|w| w == ["-video_size", "640x360"]));
-            assert!(args
-                .windows(2)
-                .any(|w| w == ["-vf", "format=yuv420p,fps=30:start_time=0"]));
-            assert_eq!(
-                args.iter().filter(|arg| arg.as_str() == origin).count(),
-                if audio.is_empty() { 0 } else { 1 + audio.len() }
-            );
-            assert!(!args.iter().any(|arg| arg == "x11grab"));
-            assert_eq!(
-                args.iter()
-                    .filter(|arg| arg.as_str() == "-nofind_stream_info")
-                    .count(),
-                audio.len()
-            );
-            assert_eq!(args.iter().any(|arg| arg == "-shortest"), !audio.is_empty());
-            assert_eq!(
-                args.iter()
-                    .any(|arg| arg == "aresample=async=1:first_pts=0"),
-                !audio.is_empty()
-            );
+        for pixel_format in ["bgr0", "rgba"] {
+            for offset in [None, Some(origin)] {
+                let devices = AudioDevices {
+                    system: offset.map(|_| "monitor".into()),
+                    packet_pipe: true,
+                    ..Default::default()
+                };
+                let (args, mux) = encoder_args(pixel_format, 1920, 1080, &devices, Some(origin));
+                assert_eq!(mux.is_some(), offset.is_some());
+                let (large, _) = encoder_args(pixel_format, 3840, 2160, &devices, Some(origin));
+                assert!(large.windows(2).any(|w| w == ["-thread_queue_size", "1"]));
+                for pair in [
+                    ["-thread_queue_size", "4"],
+                    ["-use_wallclock_as_timestamps", "1"],
+                    ["-f", "rawvideo"],
+                    ["-i", "pipe:0"],
+                    ["-pix_fmt", pixel_format],
+                    ["-video_size", "1920x1080"],
+                    ["-vf", "format=yuv420p,fps=30:start_time=0"],
+                    ["-c:v", "libx264"],
+                    ["-g", "60"],
+                ] {
+                    assert!(args.windows(2).any(|w| w == pair));
+                }
+                assert_eq!(args.iter().any(|arg| arg == "-copyts"), offset.is_some());
+                assert_eq!(
+                    args.windows(2).any(|w| w == ["-itsoffset", origin]),
+                    offset.is_some()
+                );
+                assert!(!args
+                    .iter()
+                    .any(|arg| matches!(&**arg, "x11grab" | "pulse" | "-shortest")));
+            }
         }
     }
 
     #[test]
-    fn x11_and_portal_encoder_args_with_two_audio_inputs_resample_each_before_amix() {
+    fn audio_writer_opens_pulse_first_and_copies_timestamped_video() {
         let origin = "-1797433500.654321";
-        let audio = [
-            AudioInput {
-                source: "virtual_speaker.monitor".into(),
-            },
-            AudioInput {
-                source: "virtual_mic".into(),
-            },
-        ];
-        let x11_args = build_video_encoder_args("bgr0", 640, 360, &audio, Some(origin));
-        assert_eq!(
-            x11_args
-                .iter()
-                .filter(|arg| arg.as_str() == "-nofind_stream_info")
-                .count(),
-            2
-        );
-        assert!(!x11_args.iter().any(|arg| arg == "-start_at_zero"));
-        assert_eq!(
-            x11_args.iter().filter(|arg| arg.as_str() == origin).count(),
-            3
-        );
-        let expected_filter = "[1:a:0]aresample=async=1:first_pts=0[a1];[2:a:0]aresample=async=1:first_pts=0[a2];[a1][a2]amix=inputs=2:duration=longest:dropout_transition=0[mixed]";
-        assert!(x11_args
-            .windows(2)
-            .any(|w| w == ["-filter_complex", expected_filter]));
-        assert!(x11_args.windows(2).any(|w| w == ["-map", "[mixed]"]));
-
-        let portal_args = build_video_encoder_args("rgba", 480, 270, &audio, Some(origin));
-        assert!(portal_args
-            .windows(4)
-            .any(|w| w == ["-itsoffset", origin, "-thread_queue_size", "60"]));
-        assert!(portal_args.windows(2).any(|w| w == ["-i", "pipe:0"]));
-        assert!(portal_args
-            .windows(2)
-            .any(|w| w == ["-vf", "format=yuv420p,fps=30:start_time=0"]));
-        assert!(portal_args
-            .windows(2)
-            .any(|w| w == ["-filter_complex", expected_filter]));
-        assert_eq!(portal_args.last().map(String::as_str), Some("-shortest"));
+        let audio = ["virtual_speaker.monitor", "virtual_mic"];
+        for count in 1..=2 {
+            let mut devices = AudioDevices {
+                system: Some(audio[0].into()),
+                microphone: (count == 2).then(|| audio[1].into()),
+                packet_pipe: true,
+                warning: None,
+            };
+            let (video, mux) = encoder_args("bgr0", 1920, 1080, &devices, Some(origin));
+            assert!(video.windows(2).any(|w| w == ["-f", "nut"]));
+            let (small, helper) = encoder_args("bgr0", 360, 240, &devices, Some(origin));
+            assert!(helper.is_none());
+            assert!(small.windows(2).any(|w| w == ["-thread_queue_size", "60"]));
+            let args = mux.unwrap();
+            devices.packet_pipe = false;
+            let (raw, mux) = encoder_args("rgba", 1920, 1080, &devices, Some(origin));
+            assert!(mux.is_none());
+            assert!(!raw.iter().any(|v| v == "nut"));
+            assert!(raw
+                .windows(2)
+                .any(|w| w == ["-map", &format!("{count}:v:0")]));
+            assert!(raw.windows(2).any(|w| w == ["-thread_queue_size", "60"]));
+            assert_eq!(raw.last().map(String::as_str), Some("-shortest"));
+            let (large, _) = encoder_args("bgr0", 3840, 2160, &devices, Some(origin));
+            assert!(large.windows(2).any(|w| w == ["-thread_queue_size", "15"]));
+            let position = |value: &str| args.iter().position(|v| v == value).unwrap();
+            for input in &audio[..count] {
+                assert!(position(input) < position("pipe:0"));
+            }
+            assert_eq!(args.iter().filter(|s| *s == origin).count(), count);
+            assert_eq!(
+                args.iter().filter(|s| *s == "-nofind_stream_info").count(),
+                count
+            );
+            assert!(args.iter().any(|v| v == "-copyts"));
+            assert!(!args.iter().any(|v| matches!(
+                &**v,
+                "-use_wallclock_as_timestamps" | "-start_at_zero" | "rawvideo"
+            )));
+            assert!(args.windows(2).any(|w| w == ["-thread_queue_size", "60"]));
+            assert!(args
+                .windows(2)
+                .any(|w| w == ["-map", &format!("{count}:v:0")]));
+            assert!(args.windows(2).any(|w| w == ["-c:v", "copy"]));
+            assert_eq!(args.last().map(String::as_str), Some("-shortest"));
+            if count == 1 {
+                assert!(args.windows(2).any(|w| w == ["-map", "0:a:0"]));
+                assert!(args
+                    .windows(2)
+                    .any(|w| w == ["-af", "aresample=async=1:first_pts=0"]));
+            } else {
+                let filter = "[0:a:0]aresample=async=1:first_pts=0[a0];[1:a:0]aresample=async=1:first_pts=0[a1];[a0][a1]amix=inputs=2:duration=longest:dropout_transition=0[mixed]";
+                assert!(args.windows(2).any(|w| w == ["-filter_complex", filter]));
+                assert!(args.windows(2).any(|w| w == ["-map", "[mixed]"]));
+            }
+        }
     }
 
     #[test]
@@ -1400,11 +1476,14 @@ mod tests {
         let (diag_tx, diag_rx) = std::sync::mpsc::sync_channel(1);
         drop(diag_tx);
         let mut active = ActiveRecording {
-            child: killed_child,
+            video: Encoder {
+                child: killed_child,
+                diagnostic: diag_rx,
+            },
+            mux: None,
             stop_flag: Arc::new(AtomicBool::new(false)),
             portal: None,
             pump: None,
-            diagnostic: diag_rx,
         };
         let exit_msg = active.exit_reason().expect("killed child has exit_reason");
         assert!(

@@ -223,6 +223,19 @@ fn x11_isolation_checks_every_encoded_frame() -> XResult<()> {
     }
     let reason = recording.stop().unwrap_err();
     assert!(reason.contains(closed()), "{reason}");
+    // Reuse the same process immediately after an interrupted capture.
+    let next = window(&conn, root, Some(BLUE))?;
+    let second = stage.join("next.mp4");
+    let (retry, _) = start_recording(next, false, false, false, &second)?;
+    settle();
+    retry.stop()?;
+    assert!(Command::new("ffmpeg")
+        .args(["-nostdin", "-v", "error", "-xerror", "-i"])
+        .arg(&second)
+        .args(["-map", "0:v:0", "-f", "null", "-"])
+        .status()?
+        .success());
+    std::fs::remove_file(second)?;
     let decoded = Command::new("ffmpeg")
         .args(["-nostdin", "-v", "error", "-xerror", "-i"])
         .arg(&output)
@@ -315,6 +328,33 @@ fn x11_isolation_partial_repaint_after_remap() -> XResult<()> {
         let fresh = capture.frame()?.expect("missing repaint");
         assert!(pixels(&fresh).all(|p| p[1] == 255));
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires private Xvfb with Composite, DAMAGE and XFixes"]
+fn x11_isolation_waits_for_client_content_after_server_background() -> XResult<()> {
+    let (conn, screen) = x11rb::connect(None)?;
+    let target = window(&conn, conn.setup().roots[screen].root, Some(BLUE))?;
+    paint_green_strip(&conn, target, 128)?;
+    let (mut capture, first) = WindowCapture::start(target, false)?;
+    assert!(pixels(&first).all(|p| p[1] == 255));
+    conn.unmap_window(target)?.check()?;
+    conn.map_window(target)?.check()?;
+    assert!(
+        capture.frame()?.is_none(),
+        "server background flashed before repaint"
+    );
+    paint_green_strip(&conn, target, 128)?;
+    let frame = capture.frame()?.expect("client redraw was delayed");
+    assert!(pixels(&frame).all(|p| p[1] == 255));
+
+    conn.unmap_window(target)?.check()?;
+    conn.map_window(target)?.check()?;
+    assert!(capture.frame()?.is_none());
+    thread::sleep(Duration::from_millis(100));
+    let frame = capture.frame()?.expect("static background never resumed");
+    assert!(pixels(&frame).all(|p| p[0] == 255));
     Ok(())
 }
 

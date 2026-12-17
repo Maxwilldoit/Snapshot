@@ -2,7 +2,7 @@
 //! never read a multi-hour recording into memory or rewrite the original.
 use std::{
     fs::File,
-    io::{self, BufReader, Read, Seek},
+    io::{self, BufReader, Read, Seek, SeekFrom, Write},
     path::Path,
 };
 
@@ -67,6 +67,12 @@ impl Atom {
         Err(invalid())
     }
 
+    fn expect(&mut self, file: &mut Input, kind: &[u8; 4]) -> io::Result<Self> {
+        self.next(file)?
+            .filter(|a| &a.kind == kind)
+            .ok_or_else(invalid)
+    }
+
     fn video(mut self, file: &mut Input) -> io::Result<(u32, bool)> {
         while let Some(track) = self.next(file)? {
             if &track.kind != b"trak" {
@@ -108,10 +114,110 @@ impl Atom {
     }
 }
 
+pub(super) struct Prefix {
+    pub complete: u64,
+    pub tail: Option<Tail>,
+}
+
+pub(super) struct Tail {
+    pub end: u64,
+    run: Atom,
+    samples: u32,
+}
+
+impl Tail {
+    // Only the single video run emitted by our FFmpeg writer. Never infer
+    // boundaries from payload bytes, or shorten one track of a mixed fragment.
+    fn inspect(file: &mut Input, mut moof: Atom, mdat: Atom, video_id: u32) -> io::Result<Self> {
+        let size = u64::from(mdat.word(file, 0)?);
+        if mdat.word(file, 4)?.to_be_bytes() != *b"mdat" || size <= mdat.end - mdat.data {
+            return Err(invalid());
+        }
+        let start = moof.data - 8;
+        let fragment = moof.expect(file, b"mfhd")?;
+        let mut traf = moof.expect(file, b"traf")?;
+        let header = traf.expect(file, b"tfhd")?;
+        let time = traf.expect(file, b"tfdt")?;
+        let run_start = traf.data;
+        let run = traf.expect(file, b"trun")?;
+        let count = run.word(file, 4)?;
+        let duration = header.word(file, 8)?;
+        if fragment.end - fragment.data != 8
+            || fragment.word(file, 0)? != 0
+            || time.end - time.data != 12
+            || time.word(file, 0)? != 0x01000000
+            || header.end - header.data != 20
+            || moof.data != moof.end
+            || traf.data != traf.end
+            || run.data != run_start + 8
+            || run.end != mdat.data
+            || header.word(file, 0)? != 0x020038
+            || header.word(file, 4)? != video_id
+            || header.word(file, 16)? != 0x01010000
+            || duration == 0
+            || run.word(file, 0)? != 0x0a05
+            || !(2..=60).contains(&count)
+            || run.end - run.data != 16 + 8 * u64::from(count)
+            || u64::from(run.word(file, 8)?) != mdat.data + 8 - start
+            || run.word(file, 12)? != 0x02000000
+        {
+            return Err(invalid());
+        }
+        // Decode order can put a future reference frame before earlier B
+        // frames. Keep the longest prefix that is also gapless in display order.
+        let origin = u64::from(run.word(file, 20)?);
+        let mut seen = 0_u64;
+        let mut bytes = 8_u64;
+        let mut kept = None;
+        for i in 0..count {
+            let entry = 16 + 8 * u64::from(i);
+            let len = run.word(file, entry)?;
+            let pts = u64::from(i) * u64::from(duration) + u64::from(run.word(file, entry + 4)?);
+            let offset = pts.checked_sub(origin).ok_or_else(invalid)?;
+            let index = offset / u64::from(duration);
+            if len == 0
+                || offset % u64::from(duration) != 0
+                || index >= u64::from(count)
+                || seen & (1 << index) != 0
+            {
+                return Err(invalid());
+            }
+            seen |= 1 << index;
+            bytes += u64::from(len);
+            if bytes <= mdat.end - mdat.data && seen == (1 << (i + 1)) - 1 {
+                kept = Some(Self {
+                    end: mdat.data + bytes,
+                    run,
+                    samples: i + 1,
+                });
+            }
+        }
+        kept.filter(|_| bytes == size).ok_or_else(invalid)
+    }
+
+    pub fn repair_copy(&self, path: &Path) -> io::Result<()> {
+        let mut file = File::options().write(true).open(path)?;
+        let retained = 16 + 8 * self.samples;
+        let padding = self.run.end - self.run.data - u64::from(retained);
+        // Repurpose the removed 8-byte entries as a free box so no media
+        // bytes move and every existing data offset stays valid.
+        file.seek(SeekFrom::Start(self.run.data - 8))?;
+        file.write_all(&(8 + retained).to_be_bytes())?;
+        file.seek(SeekFrom::Start(self.run.data + 4))?;
+        file.write_all(&self.samples.to_be_bytes())?;
+        file.seek(SeekFrom::Start(self.run.data + u64::from(retained)))?;
+        file.write_all(&(padding as u32).to_be_bytes())?;
+        file.write_all(b"free")?;
+        file.seek(SeekFrom::Start(self.run.end))?;
+        file.write_all(&((self.end - self.run.end) as u32).to_be_bytes())?;
+        file.sync_all()
+    }
+}
+
 /// Length through the last complete sample group. AVAssetWriter can put
 /// mdat before its moof, while FFmpeg puts moof before mdat. Keep fragments
 /// for the other tracks, but don't report a file with only audio as video.
-pub(super) fn valid_prefix(path: &Path) -> io::Result<u64> {
+pub(super) fn valid_prefix(path: &Path) -> io::Result<Prefix> {
     let mut file = BufReader::new(File::open(path)?);
     let mut root = Atom {
         kind: *b"file",
@@ -126,11 +232,24 @@ pub(super) fn valid_prefix(path: &Path) -> io::Result<u64> {
     let mut media = false;
     let mut fragment = false;
     let mut last = 0;
+    let mut pending = None;
+    let mut tail = None;
     loop {
+        let previous = pending.take();
+        let start = root.data;
         let atom = match root.next(&mut file) {
             Ok(Some(a)) => a,
             Ok(None) => break,
-            Err(e) if e.kind() == io::ErrorKind::InvalidData => break,
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                if let Some((moof, id)) = previous {
+                    match Tail::inspect(&mut file, moof, root, id) {
+                        Ok(repair) => tail = Some(repair),
+                        Err(e) if e.kind() == io::ErrorKind::InvalidData => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                break;
+            }
             Err(e) => return Err(e),
         };
         match &atom.kind {
@@ -141,8 +260,14 @@ pub(super) fn valid_prefix(path: &Path) -> io::Result<u64> {
                 fragment = samples;
             }
             b"moof" => {
-                match atom.video_fragment(&mut file, video_id.ok_or_else(invalid)?) {
-                    Ok(video) => has_samples |= video,
+                let id = video_id.ok_or_else(invalid)?;
+                match atom.video_fragment(&mut file, id) {
+                    Ok(video) => {
+                        if video && !fragment && !media && atom.data == start + 8 {
+                            pending = Some((atom, id));
+                        }
+                        has_samples |= video;
+                    }
                     Err(e) if e.kind() == io::ErrorKind::InvalidData => break,
                     Err(e) => return Err(e),
                 }
@@ -159,9 +284,12 @@ pub(super) fn valid_prefix(path: &Path) -> io::Result<u64> {
             last = atom.end;
         }
     }
-    if last == 0 {
+    if last == 0 && tail.is_none() {
         Err(invalid())
     } else {
-        Ok(last)
+        Ok(Prefix {
+            complete: last,
+            tail,
+        })
     }
 }

@@ -82,7 +82,7 @@ impl Clip {
                 pick("没有收到可保存的视频帧", "No video frames were saved").into()
             }));
         }
-        let end = mp4::valid_prefix(output).map_err(|e| {
+        let prefix = mp4::valid_prefix(output).map_err(|e| {
             if e.kind() == io::ErrorKind::InvalidData {
                 resolved();
             }
@@ -99,12 +99,13 @@ impl Clip {
         if current.len() != meta.len() || current.modified().ok() != meta.modified().ok() {
             return Err(still_writing_error(&raw(), english));
         }
-        let trimmed = end < meta.len();
+        let trimmed = prefix.complete < meta.len();
+        let mut end = prefix.complete;
         let recovered;
         let source = if trimmed {
             // Never truncate in place. A damaged last fragment may contain more
             // data than we can currently recover, and copying can hit ENOSPC.
-            recovered = copy_prefix(output, end)
+            (recovered, end) = copy_recording(output, prefix)
                 .map_err(|e| format_retention_io_error(&e, output, english))?;
             problem
                 .get_or_insert_with(|| pick("录像末尾不完整", "Incomplete final fragment").into());
@@ -349,6 +350,23 @@ fn clone_and_trim_prefix_with(
             (!should_fallback_to_stream_copy(&err)).then_some(Err(err))
         }
     }
+}
+
+fn copy_recording(source: &Path, prefix: mp4::Prefix) -> io::Result<(PathBuf, u64)> {
+    if let Some(tail) = prefix.tail {
+        let repaired = copy_prefix(source, tail.end).and_then(|copy| {
+            tail.repair_copy(&copy).inspect_err(|_| {
+                let _ = fs::remove_file(&copy);
+            })?;
+            Ok(copy)
+        });
+        // Even a successful reflink may fail to allocate a block on patch.
+        // Fall back to whole fragments, or retain the receipt for a retry.
+        if repaired.is_ok() || prefix.complete == 0 {
+            return repaired.map(|path| (path, tail.end));
+        }
+    }
+    copy_prefix(source, prefix.complete).map(|path| (path, prefix.complete))
 }
 
 fn copy_prefix(source: &Path, len: u64) -> io::Result<PathBuf> {

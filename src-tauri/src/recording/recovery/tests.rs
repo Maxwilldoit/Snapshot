@@ -123,6 +123,56 @@ fn restart_recovers_only_completed_fragments_without_modifying_the_source() {
 }
 
 #[test]
+fn truncated_video_run_keeps_only_complete_gapless_frames() {
+    fn words(values: &[u32]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_be_bytes()).collect()
+    }
+    // A keyframe followed by frames in presentation order 2, 1, 3.
+    let tfhd = atom(b"tfhd", &words(&[0x020038, 1, 512, 4, 0x01010000]));
+    let tfdt = atom(b"tfdt", &words(&[0x01000000, 0, 0]));
+    let run = atom(
+        b"trun",
+        &words(&[0xa05, 4, 0, 0x02000000, 4, 1024, 4, 1536, 4, 512, 4, 1024]),
+    );
+    let traf = atom(b"traf", &[tfhd, tfdt, run].concat());
+    let mut moof = atom(b"moof", &[atom(b"mfhd", &words(&[0, 1])), traf].concat());
+    let trun = moof.windows(4).position(|b| b == b"trun").unwrap() - 4;
+    let offset = (moof.len() as u32 + 8).to_be_bytes();
+    moof[trun + 16..trun + 20].copy_from_slice(&offset);
+    let data = atom(b"mdat", b"key!pic2pic1pic3");
+    let init = header(0);
+    for (available, kept) in [(4, 1), (9, 1), (15, 3)] {
+        let input = [&init[..], &moof, &data[..8 + available]].concat();
+        let f = SessionFiles::new(&input);
+        recover(&f.index, &f.receipt).unwrap_err();
+        let (path, _) = f.saved();
+        assert_eq!(fs::read(&f.clip.output).unwrap(), input);
+        let saved = fs::read(&path).unwrap();
+        let count = init.len() + trun + 12;
+        assert_eq!(&saved[count..count + 4], &(kept as u32).to_be_bytes());
+        let payload = init.len() + moof.len() + 8;
+        assert_eq!(&saved[payload..], &data[8..8 + 4 * kept]);
+        assert_eq!(
+            mp4::valid_prefix(&path).unwrap().complete,
+            saved.len() as u64
+        );
+    }
+
+    // A foreign track, wrong data offset, invalid sizes or timestamps must
+    // never displace an earlier intact fragment.
+    let complete = [init, fragment(1), atom(b"mdat", b"safe")].concat();
+    for bad in [trun - 36, trun + 16, trun + 24, trun + 36, trun + 48] {
+        let mut broken = moof.clone();
+        broken[bad + 3] ^= 1;
+        let input = [&complete[..], &broken, &data[..23]].concat();
+        let f = SessionFiles::new(&input);
+        recover(&f.index, &f.receipt).unwrap_err();
+        assert_eq!(fs::read(f.saved().0).unwrap(), complete);
+        assert_eq!(fs::read(&f.clip.output).unwrap(), input);
+    }
+}
+
+#[test]
 fn empty_or_audio_only_recordings_are_never_reported_as_success() {
     for bytes in [
         vec![],
@@ -438,6 +488,57 @@ fn recovery_and_finish_errors_emit_clean_english_without_chinese_leaks() {
 }
 
 /// Optional end-to-end check with a real muxer and decoder, without desktop or mic access.
+#[test]
+#[ignore = "requires FFmpeg with libx264"]
+fn recover_real_fragmented_mp4_cut_inside_first_video_run() {
+    use std::process::Command;
+
+    let video = Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=30",
+            "-t",
+            "3",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-g",
+            "60",
+            "-movflags",
+            "+frag_keyframe+delay_moov+default_base_moof",
+            "-f",
+            "mp4",
+            "pipe:1",
+        ])
+        .output()
+        .unwrap();
+    assert!(video.status.success());
+    let bytes = video.stdout;
+    let mdat = bytes.windows(4).position(|s| s == b"mdat").unwrap() - 4;
+    let size = u32::from_be_bytes(bytes[mdat..mdat + 4].try_into().unwrap()) as usize;
+    let interrupted = &bytes[..mdat + size - 1];
+    let f = SessionFiles::new(interrupted);
+    recover(&f.index, &f.receipt).unwrap_err();
+    assert_eq!(fs::read(&f.clip.output).unwrap(), interrupted);
+    let decoded = Command::new("ffmpeg")
+        .args(["-v", "error", "-xerror", "-i"])
+        .arg(f.saved().0)
+        .args(["-map", "0:v:0", "-f", "framehash", "pipe:1"])
+        .output()
+        .unwrap();
+    assert!(decoded.status.success());
+    let frames = String::from_utf8_lossy(&decoded.stdout)
+        .lines()
+        .filter(|l| l.starts_with("0,"))
+        .count();
+    assert!((55..60).contains(&frames), "recovered {frames} frames");
+}
+
 #[test]
 #[ignore = "requires FFmpeg with libx264 and AAC"]
 fn recover_real_fragmented_mp4() {

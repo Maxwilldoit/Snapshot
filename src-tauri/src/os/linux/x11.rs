@@ -1,6 +1,10 @@
 //! Read only the selected client's redirected pixmap. A root-window crop, or
 //! GetImage on an obscured window, can include pixels from other applications.
-use std::time::{Duration, Instant};
+use std::{
+    fs::File,
+    os::unix::fs::FileExt,
+    time::{Duration, Instant},
+};
 
 use x11rb::{
     connection::Connection,
@@ -8,6 +12,7 @@ use x11rb::{
     protocol::{
         composite::{ConnectionExt as _, Redirect},
         damage::{ConnectionExt as _, ReportLevel},
+        shm::ConnectionExt as _,
         xfixes::{ConnectionExt as _, GetCursorImageReply},
         xproto::{
             Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, ImageFormat,
@@ -86,6 +91,7 @@ struct Surface {
     painted: bool,
     paints: Vec<Rectangle>,
     mapping: bool,
+    background_since: Option<Instant>,
     dirty: bool,
     pixmap: Option<Pixmap>,
 }
@@ -129,10 +135,44 @@ impl Surface {
     }
 }
 
+// MIT-SHM 1.2 can return a private file descriptor over a local X socket.
+// Use the server's segment, never a globally accessible System V key.
+struct SharedImage {
+    id: u32,
+    file: File,
+    capacity: usize,
+}
+
+impl SharedImage {
+    fn allocate(conn: &RustConnection, capacity: usize) -> Option<Self> {
+        // Limit the extra surface to one 1080p frame. At 4K faster reads
+        // can overwhelm the encoder and leave hundreds of MiB to drain.
+        if capacity as u64 > super::recording::HD_PIXELS * 4 {
+            return None;
+        }
+        let version = conn.shm_query_version().ok()?.reply().ok()?;
+        if (version.major_version, version.minor_version) < (1, 2) {
+            return None;
+        }
+        let id = conn.generate_id().ok()?;
+        let reply = conn
+            .shm_create_segment(id, capacity.try_into().ok()?, false)
+            .ok()?
+            .reply()
+            .ok()?;
+        Some(Self {
+            id,
+            file: reply.shm_fd.into(),
+            capacity,
+        })
+    }
+}
+
 /// The connection is exclusive to this recording. Dropping it releases
 /// redirection, the event subscriptions and the last named pixmap together.
 pub(super) struct WindowCapture {
     conn: RustConnection,
+    shared: Option<SharedImage>,
     window: Window,
     root: Window,
     ancestors: Vec<Window>,
@@ -219,6 +259,10 @@ impl WindowCapture {
         track.check()?;
         redirect.check()?;
         let mut capture = Self {
+            shared: SharedImage::allocate(
+                &conn,
+                usize::from(geometry.width) * usize::from(geometry.height) * 4,
+            ),
             conn,
             window,
             root: geometry.root,
@@ -252,6 +296,7 @@ impl WindowCapture {
             self.conn.free_pixmap(id)?.check()?;
         }
         self.surface.painted = false;
+        self.surface.background_since = None;
         self.surface.paints.clear();
         self.cursor = None;
         self.waiting = None;
@@ -301,7 +346,14 @@ impl WindowCapture {
                     exposed = true;
                     self.conn.sync()?;
                 }
-                Event::Expose(e) if e.count == 0 => exposed = false,
+                Event::Expose(e) if e.count == 0 => {
+                    exposed = false;
+                    // On remap the server can paint a full background before
+                    // Expose tells the client to redraw its actual content.
+                    if self.surface.painted && self.surface.pixmap.is_none() {
+                        self.surface.background_since = Some(Instant::now());
+                    }
+                }
                 // The parent subscription duplicates the client's notification.
                 Event::ConfigureNotify(e) if e.window == self.window && e.event != self.window => {}
                 // XComposite reports newly exposed pixels as DAMAGE even when
@@ -318,6 +370,7 @@ impl WindowCapture {
                     self.conn.sync()?;
                 }
                 Event::DamageNotify(e) if e.drawable == self.window && !exposed => {
+                    self.surface.background_since = None;
                     self.surface.damage(e.area);
                     damage_received = true;
                 }
@@ -341,6 +394,47 @@ impl WindowCapture {
         Ok(None)
     }
 
+    fn pixels(&self, pixmap: Pixmap, offset: i16, width: u16, height: u16) -> XResult<Vec<u8>> {
+        let size = usize::from(width) * usize::from(height) * 4;
+        if let Some(shared) = self.shared.as_ref().filter(|s| s.capacity >= size) {
+            let reply = self
+                .conn
+                .shm_get_image(
+                    pixmap,
+                    offset,
+                    offset,
+                    width,
+                    height,
+                    u32::MAX,
+                    ImageFormat::Z_PIXMAP.into(),
+                    shared.id,
+                    0,
+                )?
+                .reply()?;
+            if reply.size as usize != size || !matches!(reply.depth, 24 | 32) {
+                return Err(ui_text("画面数据不完整", "A video frame was incomplete.").into());
+            }
+            let mut pixels = vec![0; size];
+            shared.file.read_exact_at(&mut pixels, 0)?;
+            return Ok(pixels);
+        }
+        // Remote displays, older servers and larger resizes use the same
+        // isolated pixmap via the regular X11 transport.
+        Ok(self
+            .conn
+            .get_image(
+                ImageFormat::Z_PIXMAP,
+                pixmap,
+                offset,
+                offset,
+                width,
+                height,
+                u32::MAX,
+            )?
+            .reply()?
+            .data)
+    }
+
     fn read(&mut self) -> XResult<Option<VideoFrame>> {
         let attrs = self.conn.get_window_attributes(self.window)?.reply()?;
         self.events()?;
@@ -358,6 +452,15 @@ impl WindowCapture {
         }
         if !self.surface.painted {
             return self.wait_for_paint();
+        }
+        // Keep the last safe frame until the next paint. A static client may
+        // legitimately use just its background, so wait at most two frames.
+        if self
+            .surface
+            .background_since
+            .is_some_and(|t| t.elapsed() < super::recording::FRAME_PERIOD * 2)
+        {
+            return Ok(None);
         }
         let cursor = if self.include_cursor {
             self.pointer()?
@@ -392,25 +495,14 @@ impl WindowCapture {
             (self.surface.width, self.surface.height, self.surface.border);
         let offset = i16::try_from(border)?;
         self.surface.dirty = false;
-        let result = self
-            .conn
-            .get_image(
-                ImageFormat::Z_PIXMAP,
-                pixmap,
-                offset,
-                offset,
-                width,
-                height,
-                u32::MAX,
-            )?
-            .reply();
+        let result = self.pixels(pixmap, offset, width, height);
         // A map or resize can race NameWindowPixmap/GetImage. A destroyed
         // XID must never be rebound to a new window that reused its number.
         self.events()?;
         if self.surface.pixmap != Some(pixmap) {
             return Ok(None);
         }
-        let mut raw = result?.data;
+        let mut raw = result?;
         if raw.len() != usize::from(width) * usize::from(height) * 4 {
             return Err(ui_text("画面数据不完整", "A video frame was incomplete.").into());
         }
