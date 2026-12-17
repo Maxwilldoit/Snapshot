@@ -35,6 +35,8 @@ use zbus::{
     zvariant::{DeserializeDict, OwnedFd as ZbusOwnedFd, OwnedObjectPath, Type, Value},
 };
 
+use super::recording::VideoFrame;
+
 /// ScreenCast SourceTypes 位掩码：1 = Monitor，2 = Window。
 const SOURCE_MONITOR: u32 = 1;
 const SOURCE_WINDOW: u32 = 2;
@@ -73,12 +75,6 @@ struct StartResults {
     streams: Option<Vec<(u32, StartStreamInfo)>>,
 }
 
-pub(super) struct PortalFrame {
-    pub(super) width: u32,
-    pub(super) height: u32,
-    pub(super) raw: Vec<u8>,
-}
-
 pub(super) struct PortalRecorder {
     is_running: Arc<AtomicBool>,
     session_closed: Arc<AtomicBool>,
@@ -88,7 +84,7 @@ pub(super) struct PortalRecorder {
 }
 
 impl PortalRecorder {
-    pub(super) fn start(include_cursor: bool) -> Result<(Self, Receiver<PortalFrame>), String> {
+    pub(super) fn start(include_cursor: bool) -> Result<(Self, Receiver<VideoFrame>), String> {
         let conn = Connection::session().map_err(|error| {
             if crate::interface_is_english() {
                 format!(
@@ -149,7 +145,7 @@ impl PortalRecorder {
         };
         let pw_fd = open_pipewire_remote(&proxy, &session_path).ok();
 
-        let (frame_tx, frame_rx) = mpsc::sync_channel::<PortalFrame>(4);
+        let (frame_tx, frame_rx) = mpsc::sync_channel::<VideoFrame>(4);
         let (stop_tx, stop_rx) = pw_channel::channel::<()>();
         let is_running = Arc::new(AtomicBool::new(true));
         let session_closed = Arc::new(AtomicBool::new(false));
@@ -460,7 +456,7 @@ fn run_pipewire_stream(
     stream_id: u32,
     pw_fd: Option<StdOwnedFd>,
     is_running: Arc<AtomicBool>,
-    frame_tx: mpsc::SyncSender<PortalFrame>,
+    frame_tx: mpsc::SyncSender<VideoFrame>,
     stop_rx: pw_channel::Receiver<()>,
     init_tx: &mpsc::Sender<Result<(), String>>,
 ) -> Result<(), String> {
@@ -537,7 +533,7 @@ fn run_pipewire_stream(
                 size.height,
                 stride,
             ) {
-                let _ = frame_tx.try_send(PortalFrame {
+                let _ = frame_tx.try_send(VideoFrame {
                     width: size.width,
                     height: size.height,
                     raw: rgba,

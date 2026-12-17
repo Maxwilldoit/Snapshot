@@ -19,6 +19,7 @@ mod scrolling;
 mod session;
 mod still;
 mod window;
+mod x11;
 
 use crate::capabilities::{CapabilityStatus, PlatformCapabilities};
 use crate::capture::Area;

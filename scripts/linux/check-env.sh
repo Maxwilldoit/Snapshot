@@ -20,10 +20,24 @@ session_type="${XDG_SESSION_TYPE:-}"
 if [[ -n "${WAYLAND_DISPLAY:-}" || "${session_type,,}" == wayland ]]; then
   info "Wayland session — recording uses portal ScreenCast (needs xdg-desktop-portal + PipeWire); no scrolling capture"
   if [[ -n "${DISPLAY:-}" ]]; then
-    info "XWayland present — without the portal, recording falls back to x11grab (X11 windows only)"
+    info "XWayland present — without the portal, only X11 windows can be recorded via XComposite"
   fi
-elif [[ -n "${DISPLAY:-}" ]]; then ok "X11 session (x11grab recording, scrolling capture)"
+elif [[ -n "${DISPLAY:-}" ]]; then ok "X11 session (XComposite window recording, scrolling capture)"
 else miss "No DISPLAY / WAYLAND_DISPLAY"
+fi
+
+if [[ -n "${DISPLAY:-}" ]]; then
+  if extensions="$(xdpyinfo -queryExtensions 2>/dev/null)"; then
+    for extension in Composite DAMAGE XFIXES; do
+      if grep -Eq "^[[:space:]]+$extension[[:space:]]" <<<"$extensions"; then
+        ok "$extension"
+      else
+        miss "$extension unavailable (needed for X11 window recording)"
+      fi
+    done
+  else
+    info "Could not query X11 extensions with xdpyinfo (window recording needs Composite, DAMAGE and XFIXES)"
+  fi
 fi
 
 echo "Build tools"

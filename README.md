@@ -262,6 +262,8 @@ Open **System Settings → Privacy & Security → Screen Recording**, select Sna
 | `tesseract` | Offline image OCR (`eng`, `chi_sim`, or `chi_tra`) |
 | `StatusNotifierHost` | System tray icon (GNOME needs the AppIndicator extension) |
 
+X11 window recording requires Composite, DAMAGE and XFixes. While the window is minimized, the video holds its last frame and enabled audio continues. Snapshot waits for a complete window image on restore. If it cannot isolate the window, it stops and attempts to save the clip.
+
 Debian / Ubuntu dependency script: [`scripts/linux/install-deps.sh`](scripts/linux/install-deps.sh).
 
 </details>

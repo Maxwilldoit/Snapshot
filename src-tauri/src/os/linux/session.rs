@@ -2,7 +2,7 @@
 //!
 //! 环境变量「设了但是空的」一律按没设处理。`export WAYLAND_DISPLAY=` 这类空值在容器、
 //! 远程桌面和一些启动脚本里并不少见，按「存在」算会把 X11 会话误判成 Wayland，
-//! 滚动长截图、x11grab 录制都会被挡掉。scripts/linux/check-env.sh 也是这条规则（`-n`）。
+//! 滚动长截图、XComposite 录制都会被挡掉。scripts/linux/check-env.sh 也是这条规则（`-n`）。
 
 use std::env;
 
