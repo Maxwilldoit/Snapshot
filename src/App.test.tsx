@@ -5,6 +5,8 @@ import { emit } from "@tauri-apps/api/event";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import type { PlatformCapabilities, Settings } from "./types";
 import { invokeArgs, setupTauriMock } from "./test/tauri";
+import { App } from "./App";
+import * as edition from "./lib/edition";
 
 const settings: Settings = {
   baseUrl: "",
@@ -40,23 +42,19 @@ const capabilities: PlatformCapabilities = {
   includeCursor: { available: true },
 };
 
-async function renderApp(handle: (command: string, payload?: InvokeArgs) => unknown) {
+function renderApp(handle: (command: string, payload?: InvokeArgs) => unknown) {
   setupTauriMock((command, payload) => {
     const result = handle(command, payload);
     return result === undefined && command === "list_trash" ? [] : result;
   }, { currentWindow: "main", shouldMockEvents: true });
-  vi.resetModules();
-  const { App } = await import("./App");
   render(<App />);
 }
 
 describe("Snapshot Lite", () => {
-  afterEach(() => vi.doUnmock("./lib/edition"));
-
   it("只加载核心页面，快速操作和停止录制均可直达", async () => {
-    vi.doMock("./lib/edition", () => ({ LITE: true }));
+    vi.spyOn(edition, "LITE", "get").mockReturnValue(true);
     const calls: Array<[string, InvokeArgs | undefined]> = [];
-    await renderApp((command, payload) => {
+    renderApp((command, payload) => {
       calls.push([command, payload]);
       if (command === "load_settings") return { ...settings, petAssets: undefined, templates: undefined };
       if (command === "platform_capabilities") return { ...capabilities, clipboardHistory: { available: true } };
@@ -91,7 +89,7 @@ describe("主窗口后台预读", () => {
       id: "trash-1", trashedAt: 5, kind: "recording",
       record: { id: "video", fileName: "test.mp4", appName: "Terminal", createdAt: 4, sizeBytes: 2000 },
     }]);
-    await renderApp((command) => {
+    renderApp((command) => {
       if (command === "load_settings") return settings;
       if (command === "platform_capabilities") return { ...capabilities, clipboardHistory: { available: true } };
       if (command === "list_snapshots" || command === "list_recordings") return [];
@@ -132,7 +130,7 @@ describe("主窗口后台预读", () => {
 describe("主窗口 Prompt 页的内嵌 Prompt 库", () => {
   it("只提供一个新建入口，换页和快捷入口保留草稿，隐藏时不接管快捷键", async () => {
     const calls: string[] = [];
-    await renderApp((command) => {
+    renderApp((command) => {
       calls.push(command);
       if (command === "load_settings") return settings;
       if (command === "platform_capabilities") return capabilities;
@@ -168,7 +166,7 @@ describe("主窗口 Prompt 页的内嵌 Prompt 库", () => {
   });
 
   it("工具栏在历史、库、设置三个区块间切换，草稿跨区块保留", async () => {
-    await renderApp((command) => {
+    renderApp((command) => {
       if (command === "load_settings") return settings;
       if (command === "platform_capabilities") return capabilities;
       if (command === "list_saved_prompts" || command === "list_snapshots" || command === "list_prompt_history") return [];
@@ -206,7 +204,7 @@ describe("主窗口 Prompt 页的内嵌 Prompt 库", () => {
 
   it("读取失败可以重试；保存失败仍保留正文和可操作的编辑器", async () => {
     let attempts = 0;
-    await renderApp((command) => {
+    renderApp((command) => {
       if (command === "load_settings") return settings;
       if (command === "platform_capabilities") return capabilities;
       if (command === "list_saved_prompts") return ++attempts === 1 ? Promise.reject("无法读取文件") : [];
@@ -232,7 +230,7 @@ describe("主窗口 Prompt 页的内嵌 Prompt 库", () => {
 
   it("新建、编辑取消或保存回到列表时不自动展开顶栏搜索框，且编辑态不展示重复返回按钮", async () => {
     let saved: Array<{ id: string; title: string; content: string; updatedAt: number }> = [];
-    await renderApp((command, payload) => {
+    renderApp((command, payload) => {
       if (command === "load_settings") return settings;
       if (command === "platform_capabilities") return capabilities;
       if (command === "list_saved_prompts") return saved;
@@ -276,7 +274,7 @@ describe("主窗口 Prompt 页的内嵌 Prompt 库", () => {
 describe("global shortcuts", () => {
   it("hands an edited binding to the backend immediately and shows its verdict", async () => {
     const calls: Array<{ command: string; payload?: InvokeArgs }> = [];
-    await renderApp((command, payload) => {
+    renderApp((command, payload) => {
       calls.push({ command, payload });
       if (command === "load_settings") return settings;
       if (command === "platform_capabilities") return capabilities;
@@ -305,7 +303,7 @@ describe("global shortcuts", () => {
   });
 
   it("tells the user which keys could not be registered at startup", async () => {
-    await renderApp((command) => {
+    renderApp((command) => {
       if (command === "load_settings") return settings;
       if (command === "platform_capabilities") return capabilities;
       if (command === "get_shortcut_conflicts") return ["Alt+Shift+2"];
@@ -321,7 +319,7 @@ describe("capture feedback", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("does not render a screen flash overlay on capture-shot", async () => {
-    await renderApp((command) => {
+    renderApp((command) => {
       if (command === "load_settings") return settings;
       if (command === "platform_capabilities") return capabilities;
       if (command === "get_shortcut_conflicts") return [];
@@ -376,7 +374,7 @@ describe("capture feedback", () => {
       }
     }
     vi.stubGlobal("AudioContext", CountingAudioContext);
-    await renderApp((command) => {
+    renderApp((command) => {
       if (command === "load_settings") return settings;
       if (command === "platform_capabilities") return capabilities;
       if (command === "get_shortcut_conflicts") return [];
@@ -406,7 +404,7 @@ describe("capture feedback", () => {
       { id: "snap-1", fileName: "1.png", appName: "Alpha", width: 800, height: 600, sizeBytes: 1024, createdAt: 1000 },
     ];
     let delaySnapshots = false;
-    await renderApp((command) => {
+    renderApp((command) => {
       if (command === "load_settings") return settings;
       if (command === "platform_capabilities") return capabilities;
       if (command === "get_shortcut_conflicts") return [];
@@ -450,7 +448,7 @@ describe("capture feedback", () => {
     let currentSnapshots = [
       { id: "snap-keep", fileName: "1.png", appName: "Alpha", width: 800, height: 600, sizeBytes: 1024, createdAt: 1000 },
     ];
-    await renderApp((command) => {
+    renderApp((command) => {
       if (command === "load_settings") return settings;
       if (command === "platform_capabilities") return capabilities;
       if (command === "get_shortcut_conflicts") return [];
@@ -539,7 +537,7 @@ describe("侧栏资料库右键清空与二次确认", () => {
     const deletedPromptHistory = vi.fn();
     const purgedTrash = vi.fn();
 
-    await renderApp((command, payload) => {
+    renderApp((command, payload) => {
       if (command === "load_settings") return settings;
       if (command === "platform_capabilities") return { ...capabilities, clipboardHistory: { available: true } };
       if (command === "get_shortcut_conflicts") return [];

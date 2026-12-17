@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import type { PlatformCapabilities, Settings, TrashEntry } from "../types";
 import { setupTauriMock, type IPCHandler } from "../test/tauri";
+import { App } from "../App";
 
 vi.mock("../lib/petAutoScale", () => ({ measurePetScale: vi.fn().mockResolvedValue(null) }));
 vi.mock("../lib/sound", () => ({
@@ -76,8 +77,6 @@ function handler(command: string) {
 
 async function renderApp(handle: IPCHandler = handler) {
   setupTauriMock(handle, { currentWindow: "main", shouldMockEvents: true });
-  vi.resetModules();
-  const { App } = await import("../App");
   render(<App />);
   // 等设置加载完（加载态消失，出现侧边栏导航）
   await screen.findByRole("button", { name: "历史" });
