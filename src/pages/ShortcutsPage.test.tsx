@@ -4,6 +4,7 @@ import { emit } from "@tauri-apps/api/event";
 import { describe, expect, it, vi } from "vitest";
 import type { ShortcutBinding, Settings } from "../types";
 import { invokeArgs, setupTauriMock, type IPCHandler } from "../test/tauri";
+import { App } from "../App";
 
 // Deliberately omit shortcutsPaused: older settings and fixtures default to active.
 const base: Settings = {
@@ -48,8 +49,6 @@ async function renderApp(handle: IPCHandler = () => undefined, initial: Settings
     if (command === "get_recording_dir") return "C:\\Recordings";
     return undefined;
   }, { currentWindow: "main", shouldMockEvents: true });
-  vi.resetModules();
-  const { App } = await import("../App");
   render(<App />);
   const user = userEvent.setup();
   // 主窗口默认打开截图记录；快捷键在侧栏「设置 · 快捷键」
@@ -515,10 +514,8 @@ describe("pause state pushed from the menu bar", () => {
   });
 
   it("persists edited bindings through the real preview backend without a pause switch", async () => {
-    vi.resetModules();
     const { installPreviewBackend } = await import("../lib/preview");
     installPreviewBackend();
-    const { App } = await import("../App");
     const { loadSettings } = await import("../lib/backend");
     render(<App />);
     const user = userEvent.setup();

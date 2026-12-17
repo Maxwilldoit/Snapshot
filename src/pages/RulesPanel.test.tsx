@@ -1,9 +1,10 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import type { Settings } from "../types";
 import { setupTauriMock } from "../test/tauri";
+import { App } from "../App";
 
 const base: Settings = {
   baseUrl: "",
@@ -49,8 +50,6 @@ async function openPreferences() {
     },
     { currentWindow: "main", shouldMockEvents: true },
   );
-  vi.resetModules();
-  const { App } = await import("../App");
   render(<App />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: /^Prompt$/ }));

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { invokeArgs, setupTauriMock, type IPCHandler } from "../test/tauri";
 import type { Settings } from "../types";
+import { App } from "../App";
 
 vi.mock("../lib/petAutoScale", () => ({ measurePetScale: vi.fn().mockResolvedValue(null) }));
 
@@ -19,8 +20,6 @@ const base: Settings = {
 async function renderPetPage(handle: IPCHandler = () => undefined, settings: Settings = base) {
   const ipc = vi.fn<IPCHandler>((command, payload) => command === "load_settings" ? structuredClone(settings) : handle(command, payload));
   setupTauriMock(ipc, { currentWindow: "main", shouldMockEvents: true });
-  vi.resetModules();
-  const { App } = await import("../App");
   const view = render(<StrictMode><App /></StrictMode>);
   const user = userEvent.setup();
   // 侧栏「桌面伴侣」下每只一行；先点名字打开桌面上那只的详情
