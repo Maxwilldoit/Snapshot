@@ -262,6 +262,8 @@ Lite 保留标注、贴图、历史、回收站、快捷键和按需文字识别
 | `tesseract` | 离线图片 OCR（建议安装 `chi_sim`、`chi_tra`、`eng`） |
 | `StatusNotifierHost` | 系统托盘图标（GNOME 需启用 AppIndicator 扩展） |
 
+X11 窗口录屏需要 Composite、DAMAGE 和 XFixes 扩展。窗口最小化时，视频停留在最后一帧，已开启的音频继续录制。还原后，收到完整窗口画面才会恢复更新。若无法继续单独采集目标窗口，应用会停止录制并尝试保存已有录像。
+
 Debian / Ubuntu 一键依赖脚本：[`scripts/linux/install-deps.sh`](scripts/linux/install-deps.sh)。
 
 </details>

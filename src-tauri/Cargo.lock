@@ -4390,6 +4390,7 @@ dependencies = [
  "windows",
  "windows-sys 0.61.2",
  "x11-dl",
+ "x11rb",
  "xcap",
  "zbus 5.19.0",
  "zip",
