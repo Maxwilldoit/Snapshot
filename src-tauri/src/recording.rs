@@ -20,15 +20,24 @@ pub(crate) struct RecordOptions {
 }
 
 impl RecordOptions {
+    fn requested(settings: &settings::Settings) -> Self {
+        Self {
+            include_cursor: settings.include_cursor,
+            system_audio: settings.record_system_audio,
+            microphone: settings.record_microphone,
+        }
+    }
+
+    #[cfg(any(test, not(target_os = "linux")))]
     /// A preference from another OS stays saved, but hidden, unsupported inputs
     /// must not be sent to this recorder (for example a macOS 15 microphone
     /// preference opened on macOS 14).
     fn supported(settings: &settings::Settings, caps: &capabilities::PlatformCapabilities) -> Self {
-        Self {
-            include_cursor: settings.include_cursor && caps.include_cursor.available,
-            system_audio: settings.record_system_audio && caps.recording_system_audio.available,
-            microphone: settings.record_microphone && caps.recording_microphone.available,
-        }
+        let mut options = Self::requested(settings);
+        options.include_cursor &= caps.include_cursor.available;
+        options.system_audio &= caps.recording_system_audio.available;
+        options.microphone &= caps.recording_microphone.available;
+        options
     }
 }
 
@@ -552,7 +561,8 @@ fn prepare_recording(
 ) -> Result<(Active, Option<String>), String> {
     // Wayland 门户录制由系统弹窗挑选窗口或屏幕，不强依赖 X11 的窗口列表或「上一个应用」；
     // 其余后端指定了窗口就录它，没指定回到「上一个应用」。
-    let target = if os::recording_uses_system_picker() {
+    let system_picker = os::recording_uses_system_picker();
+    let target = if system_picker {
         target_id
             .filter(|_| os::can_enumerate_windows())
             .and_then(|id| list_tracked_window(app, id).ok())
@@ -580,7 +590,12 @@ fn prepare_recording(
     fs::create_dir_all(&output_dir).map_err(|error| error.to_string())?;
     let output = staging_output(&output_dir)?;
 
-    let used_previous = target_id.is_none() && !os::recording_uses_system_picker();
+    let used_previous = target_id.is_none() && !system_picker;
+    // Linux resolves the actual Pulse device names at start. Probing all
+    // platform capabilities here would run those commands twice.
+    #[cfg(target_os = "linux")]
+    let options = RecordOptions::requested(&settings);
+    #[cfg(not(target_os = "linux"))]
     let options = RecordOptions::supported(&settings, &os::capabilities());
     let mut clip = Clip {
         target: target.app_name,
