@@ -373,6 +373,22 @@ fn build_mux_args(audio_count: usize) -> Vec<String> {
     args
 }
 
+const VIDEO_FPS: u32 = 30;
+const FRAME_PERIOD: Duration = Duration::from_nanos(1_000_000_000 / VIDEO_FPS as u64);
+
+// FFmpeg can block on the first packets from a sleeping Pulse device.
+// Buffer up to two seconds of timestamped video for small windows, using
+// at most the same space as the normal four raw frames at 1080p.
+fn video_queue_size(width: u32, height: u32, with_audio: bool) -> u64 {
+    const BASE_FRAMES: u64 = 4;
+    const PIXEL_BUDGET: u64 = BASE_FRAMES * 1920 * 1080;
+    if !with_audio {
+        return BASE_FRAMES;
+    }
+    let pixels = u64::from(width) * u64::from(height);
+    (PIXEL_BUDGET / pixels).clamp(BASE_FRAMES, u64::from(2 * VIDEO_FPS))
+}
+
 fn build_video_encoder_args(
     pixel_format: &str,
     width: u32,
@@ -381,13 +397,14 @@ fn build_video_encoder_args(
     origin_offset: Option<&str>,
 ) -> Vec<String> {
     let mut args = vec!["-n".into()];
-    if let Some(offset) = origin_offset {
+    // Audio and video need a shared clock. For video alone let FFmpeg start
+    // at the first packet so encoder startup isn't padded with frozen frames.
+    if let Some(offset) = origin_offset.filter(|_| !audio_inputs.is_empty()) {
         args.extend(["-copyts".into(), "-itsoffset".into(), offset.into()]);
     }
     args.extend([
-        // Each queued packet contains an entire uncompressed frame.
         "-thread_queue_size".into(),
-        "4".into(),
+        video_queue_size(width, height, !audio_inputs.is_empty()).to_string(),
         "-probesize".into(),
         "32".into(),
         "-analyzeduration".into(),
@@ -399,7 +416,7 @@ fn build_video_encoder_args(
         "-video_size".into(),
         format!("{width}x{height}"),
         "-framerate".into(),
-        "30".into(),
+        VIDEO_FPS.to_string(),
         // A live source may deliver 60 fps, 5 fps or only changed frames. Treating
         // every arrival as exactly 1/30 s silently changes video speed vs audio.
         "-use_wallclock_as_timestamps".into(),
@@ -414,7 +431,7 @@ fn build_video_encoder_args(
         "-filter_threads".into(),
         "2".into(),
         "-vf".into(),
-        "format=yuv420p,fps=30:start_time=0".into(),
+        format!("format=yuv420p,fps={VIDEO_FPS}:start_time=0"),
         "-c:v".into(),
         "libx264".into(),
         "-threads:v".into(),
@@ -461,7 +478,7 @@ impl FrameSource {
         match self {
             Self::Window(window) => {
                 thread::sleep(next.saturating_duration_since(Instant::now()));
-                *next = Instant::now() + Duration::from_secs_f64(1.0 / 30.0);
+                *next = Instant::now() + FRAME_PERIOD;
                 window.frame()
             }
             Self::Portal { frames, closed } => {
@@ -861,7 +878,7 @@ fn start_stream(
             write(&latest.bytes)?;
             written = Instant::now();
         }
-        if written.elapsed() > Duration::from_millis(33) {
+        if written.elapsed() > FRAME_PERIOD {
             write(&latest.bytes)?;
         }
         outcome // dropping stdin flushes the encoder, including on source loss
@@ -1195,6 +1212,16 @@ mod tests {
     }
 
     #[test]
+    fn audio_startup_queue_is_bounded_by_time_and_frame_size() {
+        assert_eq!(video_queue_size(360, 240, false), 4);
+        assert_eq!(video_queue_size(360, 240, true), 60);
+        assert_eq!(video_queue_size(640, 360, true), 36);
+        assert_eq!(video_queue_size(1280, 720, true), 9);
+        assert_eq!(video_queue_size(1920, 1080, true), 4);
+        assert_eq!(video_queue_size(3840, 2160, true), 4);
+    }
+
+    #[test]
     fn x11_encodes_only_supplied_pixels_with_or_without_audio() {
         let origin = "-1797433500.123456";
         for audio in [
@@ -1204,6 +1231,16 @@ mod tests {
             }],
         ] {
             let args = build_video_encoder_args("bgr0", 640, 360, &audio, Some(origin));
+            let queue = if audio.is_empty() { "4" } else { "36" };
+            assert!(args.windows(2).any(|w| w == ["-thread_queue_size", queue]));
+            assert!(args
+                .windows(2)
+                .any(|w| w == ["-use_wallclock_as_timestamps", "1"]));
+            assert_eq!(args.iter().any(|arg| arg == "-copyts"), !audio.is_empty());
+            assert_eq!(
+                args.iter().any(|arg| arg == "-itsoffset"),
+                !audio.is_empty()
+            );
             assert!(args.windows(2).any(|w| w == ["-f", "rawvideo"]));
             assert!(args.windows(2).any(|w| w == ["-i", "pipe:0"]));
             assert!(args.windows(2).any(|w| w == ["-pix_fmt", "bgr0"]));
@@ -1213,7 +1250,7 @@ mod tests {
                 .any(|w| w == ["-vf", "format=yuv420p,fps=30:start_time=0"]));
             assert_eq!(
                 args.iter().filter(|arg| arg.as_str() == origin).count(),
-                1 + audio.len()
+                if audio.is_empty() { 0 } else { 1 + audio.len() }
             );
             assert!(!args.iter().any(|arg| arg == "x11grab"));
             assert_eq!(
@@ -1264,7 +1301,7 @@ mod tests {
         let portal_args = build_video_encoder_args("rgba", 480, 270, &audio, Some(origin));
         assert!(portal_args
             .windows(4)
-            .any(|w| w == ["-itsoffset", origin, "-thread_queue_size", "4"]));
+            .any(|w| w == ["-itsoffset", origin, "-thread_queue_size", "60"]));
         assert!(portal_args.windows(2).any(|w| w == ["-i", "pipe:0"]));
         assert!(portal_args
             .windows(2)
