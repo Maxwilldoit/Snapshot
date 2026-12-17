@@ -12,6 +12,13 @@ const RED: u32 = 0xff0000;
 const BLUE: u32 = 0x0000ff;
 const CYAN: u32 = 0x00ffff;
 
+fn pixels(frame: &VideoFrame) -> impl Iterator<Item = &[u8; 4]> {
+    let (pixels, tail) = frame.raw.as_chunks::<4>();
+    assert!(tail.is_empty());
+    assert_eq!(pixels.len(), frame.width as usize * frame.height as usize);
+    pixels.iter()
+}
+
 #[test]
 fn new_surface_requires_a_complete_paint() {
     let mut surface = Surface {
@@ -135,7 +142,7 @@ fn x11_isolation_checks_cursor_and_reused_window_id() -> XResult<()> {
     assert!(capture.pointer()?.is_none());
     paint(&conn, target, BLUE)?;
     let f = capture.frame()?.expect("occluded window did not update");
-    assert!(f.raw.chunks_exact(4).all(|p| p[..3] == [255, 0, 0]));
+    assert!(pixels(&f).all(|p| p[..3] == [255, 0, 0]));
     conn.destroy_window(cover)?.check()?;
     conn.destroy_window(target)?.check()?;
     conn.create_window(
@@ -230,15 +237,15 @@ fn x11_isolation_checks_every_encoded_frame() -> XResult<()> {
         "{}",
         String::from_utf8_lossy(&decoded.stderr)
     );
-    let frames = decoded.stdout.chunks_exact(128 * 96 * 3);
+    let (frames, remainder) = decoded.stdout.as_chunks::<{ 128 * 96 * 3 }>();
     let count = frames.len();
     assert!(
-        count >= 78 && frames.remainder().is_empty(),
+        count >= 78 && remainder.is_empty(),
         "short recording: {count} frames"
     );
     let mut phases = [0usize; 3];
-    for (i, frame) in frames.enumerate() {
-        for rgb in frame.chunks_exact(3) {
+    for (i, frame) in frames.iter().enumerate() {
+        for rgb in frame.as_chunks::<3>().0 {
             assert!(
                 rgb[0] < 50 && (rgb[1] > 160 || rgb[2] > 160),
                 "unexpected pixel {rgb:?} in frame {i}"
@@ -270,7 +277,7 @@ fn x11_isolation_partial_repaint_after_remap() -> XResult<()> {
     let fill = |width| paint_green_strip(&conn, target, width);
     fill(128)?;
     let (mut capture, first) = WindowCapture::start(target, false)?;
-    assert!(first.raw.chunks_exact(4).all(|p| p[1] == 255));
+    assert!(pixels(&first).all(|p| p[1] == 255));
     for (covered, rapid) in [(false, false), (true, false), (true, true)] {
         let cover = if covered {
             Some(window(&conn, root, Some(RED))?)
@@ -299,14 +306,14 @@ fn x11_isolation_partial_repaint_after_remap() -> XResult<()> {
             conn.destroy_window(cover)?.check()?;
             if let Some(frame) = capture.frame()? {
                 assert!(
-                    frame.raw.chunks_exact(4).all(|p| p[2] == 0),
+                    pixels(&frame).all(|p| p[2] == 0),
                     "exposure revealed the occluder"
                 );
             }
         }
         fill(128)?;
         let fresh = capture.frame()?.expect("missing repaint");
-        assert!(fresh.raw.chunks_exact(4).all(|p| p[1] == 255));
+        assert!(pixels(&fresh).all(|p| p[1] == 255));
     }
     Ok(())
 }
@@ -331,10 +338,7 @@ fn x11_isolation_rapid_cover_move_and_iconify() -> XResult<()> {
             .check()?;
         let frame = capture.frame()?.expect("missing frame on remap");
         let bgr = color.to_le_bytes();
-        assert!(frame
-            .raw
-            .chunks_exact(4)
-            .all(|pixel| pixel[..3] == bgr[..3]));
+        assert!(pixels(&frame).all(|pixel| pixel[..3] == bgr[..3]));
     }
     Ok(())
 }
@@ -352,13 +356,13 @@ fn x11_isolation_hidden_window_manager_frame() -> XResult<()> {
     .check()?;
     let target = window(&conn, outer, Some(GREEN))?;
     let (mut capture, first) = WindowCapture::start(target, false)?;
-    assert!(first.raw.chunks_exact(4).all(|p| p[1] == 255));
+    assert!(pixels(&first).all(|p| p[1] == 255));
     conn.unmap_window(outer)?.check()?;
     assert!(capture.frame()?.is_none());
     conn.map_window(outer)?.check()?;
     paint(&conn, target, BLUE)?;
     let frame = capture.frame()?.expect("missing frame after parent remap");
-    assert!(frame.raw.chunks_exact(4).all(|p| p[..3] == [255, 0, 0]));
+    assert!(pixels(&frame).all(|p| p[..3] == [255, 0, 0]));
     Ok(())
 }
 
@@ -391,7 +395,7 @@ fn x11_isolation_initial_partial_cover() -> XResult<()> {
         .check()?;
         match WindowCapture::start(target, false) {
             Ok((_capture, frame)) => assert!(
-                frame.raw.chunks_exact(4).all(|p| p[2] == 0),
+                pixels(&frame).all(|p| p[2] == 0),
                 "red in first frame {background:?}"
             ),
             Err(e) => assert!(background.is_none(), "failed valid background {e}"),
@@ -422,25 +426,25 @@ fn x11_isolation_move_while_resizing() -> XResult<()> {
     .check()?;
     if let Some(frame) = capture.frame()? {
         assert!(
-            frame.raw.chunks_exact(4).all(|p| p[2] == 0),
+            pixels(&frame).all(|p| p[2] == 0),
             "exposure leaked the new area"
         );
     }
     fill(128)?;
     if let Some(frame) = capture.frame()? {
         assert!(
-            frame.raw.chunks_exact(4).all(|p| p[2] == 0),
+            pixels(&frame).all(|p| p[2] == 0),
             "partial draw leaked the new area"
         );
     }
     fill(190)?;
     let frame = capture.frame()?.expect("full paint did not resume capture");
-    assert!(frame.raw.chunks_exact(4).all(|p| p[1] == 255));
+    assert!(pixels(&frame).all(|p| p[1] == 255));
     conn.configure_window(target, &ConfigureWindowAux::new().width(120u32))?
         .check()?;
     paint(&conn, target, BLUE)?;
     let shrunk = capture.frame()?.expect("missing full repaint after shrink");
     assert_eq!(shrunk.width, 120);
-    assert!(shrunk.raw.chunks_exact(4).all(|p| p[..3] == [255, 0, 0]));
+    assert!(pixels(&shrunk).all(|p| p[..3] == [255, 0, 0]));
     Ok(())
 }

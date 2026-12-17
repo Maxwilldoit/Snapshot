@@ -2,6 +2,10 @@
 //! XComposite pixmap。两者共用同一条带时间戳的分片 MP4 编码路径。
 
 use crate::recording::child::{exit_diagnostic, protect_output, read_diagnostic_tail};
+use fast_image_resize::{
+    images::{Image, ImageRef},
+    FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
+};
 use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -63,15 +67,15 @@ pub fn pick_recording_backend() -> Result<RecordingBackend, String> {
     }
 }
 
-fn ensure_ffmpeg() -> Result<(), String> {
-    if Command::new("ffmpeg").arg("-version").output().is_err() {
-        return Err(crate::ui_text(
+fn ffmpeg_launch_error(error: std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        return crate::ui_text(
             "未找到 ffmpeg，请安装后将它加入 PATH（如 apt install ffmpeg）",
             "Recording needs ffmpeg. Install it (for example, apt install ffmpeg) and make sure it’s on your PATH.",
         )
-        .into());
+        .into();
     }
-    Ok(())
+    start_ffmpeg_error(&error, crate::interface_is_english())
 }
 
 /// 探测 session bus 上 ScreenCast portal 是否存在（不弹授权框）。
@@ -115,7 +119,10 @@ pub fn portal_screencast_available() -> Result<(), String> {
 
 /// 录制是否可用：X11/`$DISPLAY` 或 portal ScreenCast。
 pub fn recording_available() -> Result<(), String> {
-    ensure_ffmpeg()?;
+    Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .map_err(ffmpeg_launch_error)?;
     match pick_recording_backend()? {
         RecordingBackend::Portal => Ok(()),
         RecordingBackend::X11Window { .. } => x11::available(),
@@ -152,8 +159,14 @@ fn pulse_sources() -> Result<Vec<String>, String> {
         .collect())
 }
 
+fn supports_pulse_input(listing: &str) -> bool {
+    listing.lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        fields.next().is_some_and(|flags| flags.starts_with('D')) && fields.next() == Some("pulse")
+    })
+}
+
 fn pulse_ffmpeg_available() -> Result<(), String> {
-    ensure_ffmpeg()?;
     let output = Command::new("ffmpeg")
         .args(["-hide_banner", "-devices"])
         .output()
@@ -164,12 +177,10 @@ fn pulse_ffmpeg_available() -> Result<(), String> {
             )
             .to_string()
         })?;
-    let listing = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    if listing.contains("pulse") {
+    if output.status.success()
+        && (supports_pulse_input(&String::from_utf8_lossy(&output.stdout))
+            || supports_pulse_input(&String::from_utf8_lossy(&output.stderr)))
+    {
         Ok(())
     } else {
         Err(crate::ui_text(
@@ -180,8 +191,7 @@ fn pulse_ffmpeg_available() -> Result<(), String> {
     }
 }
 
-fn system_audio_source() -> Result<String, String> {
-    pulse_ffmpeg_available()?;
+fn system_audio_source(sources: &[String]) -> Result<String, String> {
     let sink = Command::new("pactl")
         .args(["get-default-sink"])
         .output()
@@ -208,7 +218,7 @@ fn system_audio_source() -> Result<String, String> {
         .into());
     }
     let monitor = format!("{sink}.monitor");
-    if pulse_sources()?.iter().any(|source| source == &monitor) {
+    if sources.iter().any(|source| source == &monitor) {
         Ok(monitor)
     } else {
         Err(crate::ui_text(
@@ -219,8 +229,7 @@ fn system_audio_source() -> Result<String, String> {
     }
 }
 
-fn microphone_source() -> Result<String, String> {
-    pulse_ffmpeg_available()?;
+fn microphone_source(sources: &[String]) -> Result<String, String> {
     let source = Command::new("pactl")
         .args(["get-default-source"])
         .output()
@@ -238,7 +247,7 @@ fn microphone_source() -> Result<String, String> {
     if source.is_empty() || source.ends_with(".monitor") {
         return Err(crate::ui_text("没有可用的默认麦克风输入", "No microphone was found.").into());
     }
-    if pulse_sources()?.iter().any(|item| item == &source) {
+    if sources.iter().any(|item| item == &source) {
         Ok(source)
     } else {
         Err(crate::ui_text(
@@ -249,30 +258,45 @@ fn microphone_source() -> Result<String, String> {
     }
 }
 
-pub fn system_audio_capability() -> crate::capabilities::CapabilityStatus {
-    crate::capabilities::CapabilityStatus::probe(system_audio_source().map(|_| ()))
+#[derive(Default)]
+pub(super) struct AudioDevices {
+    pub(super) system: Option<String>,
+    pub(super) microphone: Option<String>,
+    warning: Option<String>,
 }
 
-pub fn microphone_capability() -> crate::capabilities::CapabilityStatus {
-    crate::capabilities::CapabilityStatus::probe(microphone_source().map(|_| ()))
-}
-
-fn selected_audio_inputs(
-    record_system_audio: bool,
-    record_microphone: bool,
-) -> Result<Vec<AudioInput>, String> {
-    let mut inputs = Vec::new();
-    if record_system_audio {
-        inputs.push(AudioInput {
-            source: system_audio_source()?,
-        });
+// Use the same snapshot for capability checks and device selection within
+// each request. Never cache a default source across recordings.
+pub(super) fn audio_devices(system: bool, microphone: bool) -> AudioDevices {
+    let mut devices = AudioDevices::default();
+    if !system && !microphone {
+        return devices;
     }
-    if record_microphone {
-        inputs.push(AudioInput {
-            source: microphone_source()?,
-        });
+    let sources = match pulse_ffmpeg_available().and_then(|_| pulse_sources()) {
+        Ok(sources) => sources,
+        Err(error) => {
+            devices.warning = Some(error);
+            return devices;
+        }
+    };
+    if system {
+        match system_audio_source(&sources) {
+            Ok(name) => devices.system = Some(name),
+            Err(error) => devices.warning = Some(error),
+        }
     }
-    Ok(inputs)
+    if microphone {
+        match microphone_source(&sources) {
+            Ok(name) => devices.microphone = Some(name),
+            Err(error) => {
+                devices.warning = Some(match devices.warning {
+                    Some(system_error) => format!("{system_error} {error}"),
+                    None => error,
+                })
+            }
+        }
+    }
+    devices
 }
 
 fn wallclock_origin_offset() -> Option<String> {
@@ -384,11 +408,17 @@ fn build_video_encoder_args(
         "pipe:0".into(),
     ]);
     args.extend(build_audio_input_args(audio_inputs, origin_offset));
+    // Convert changed frames once, before fps duplicates frames during quiet
+    // periods. Avoid a full set of filter and encoder workers per host CPU.
     args.extend([
+        "-filter_threads".into(),
+        "2".into(),
         "-vf".into(),
-        "fps=30:start_time=0".into(),
+        "format=yuv420p,fps=30:start_time=0".into(),
         "-c:v".into(),
         "libx264".into(),
+        "-threads:v".into(),
+        "4".into(),
         "-preset".into(),
         "veryfast".into(),
         "-pix_fmt".into(),
@@ -646,18 +676,20 @@ pub fn start_recording(
     record_microphone: bool,
     output: &Path,
 ) -> Result<(ActiveRecording, Option<String>), String> {
-    ensure_ffmpeg()?;
-    let audio_inputs = selected_audio_inputs(record_system_audio, record_microphone)?;
-    match pick_recording_backend()? {
-        RecordingBackend::Portal => {
-            let active = start_portal_recording(include_cursor, &audio_inputs, output)?;
-            Ok((active, None))
-        }
+    let devices = audio_devices(record_system_audio, record_microphone);
+    let audio_inputs: Vec<_> = devices
+        .system
+        .into_iter()
+        .chain(devices.microphone)
+        .map(|source| AudioInput { source })
+        .collect();
+    let active = match pick_recording_backend()? {
+        RecordingBackend::Portal => start_portal_recording(include_cursor, &audio_inputs, output)?,
         RecordingBackend::X11Window { .. } => {
-            let active = start_x11_recording(target_id, include_cursor, &audio_inputs, output)?;
-            Ok((active, None))
+            start_x11_recording(target_id, include_cursor, &audio_inputs, output)?
         }
-    }
+    };
+    Ok((active, devices.warning))
 }
 
 fn spawn_encoder(
@@ -708,10 +740,7 @@ fn spawn_encoder(
             }
         }
         Err(error) => {
-            let _ = ready.send(Err(start_ffmpeg_error(
-                &error,
-                crate::interface_is_english(),
-            )));
+            let _ = ready.send(Err(ffmpeg_launch_error(error)));
         }
     });
     let child = receiver.recv().map_err(|_| {
@@ -741,8 +770,6 @@ fn start_portal_recording(
     audio_inputs: &[AudioInput],
     output: &Path,
 ) -> Result<ActiveRecording, String> {
-    portal_screencast_available()?;
-
     // 直接触发门户选择器（支持窗口与屏幕）并连接 PipeWire，不依赖 XWayland / Monitor::all。
     let (video_recorder, frame_rx) = PortalRecorder::start(include_cursor)?;
 
@@ -778,18 +805,13 @@ fn start_stream(
     audio_inputs: &[AudioInput],
     output: &Path,
 ) -> Result<ActiveRecording, String> {
-    let width = first.width & !1;
-    let height = first.height & !1;
-    if width < 2 || height < 2 {
-        return Err(crate::ui_text("录制画面尺寸无效", "The video frame size is invalid.").into());
-    }
-    let mut latest = fit_frame(first, width, height).map_err(|e| e.to_string())?;
+    let mut latest = FrameBuffer::new(first)?;
     let origin_offset = wallclock_origin_offset();
     let mut command = Command::new("ffmpeg");
     command.args(build_video_encoder_args(
         source.pixel_format(),
-        width,
-        height,
+        latest.width,
+        latest.height,
         audio_inputs,
         origin_offset.as_deref(),
     ));
@@ -801,7 +823,7 @@ fn start_stream(
             crate::ui_text("ffmpeg stdin 不可用", "Couldn’t send frames to ffmpeg.").into(),
         );
     };
-    if let Err(error) = stdin.write_all(&latest) {
+    if let Err(error) = stdin.write_all(&latest.bytes) {
         let _ = child.kill();
         let _ = child.wait();
         return Err(write_first_frame_error(
@@ -826,9 +848,7 @@ fn start_stream(
                 break;
             }
             match frame {
-                Ok(Some(frame)) => {
-                    latest = fit_frame(frame, width, height).map_err(|e| e.to_string())?
-                }
+                Ok(Some(frame)) => latest.set(frame)?,
                 // Keep timestamps and MP4 fragments advancing without sampling
                 // elsewhere when the source is static, hidden or being remapped.
                 Ok(None) if written.elapsed() < Duration::from_millis(500) => continue,
@@ -838,11 +858,11 @@ fn start_stream(
                     break;
                 }
             }
-            write(&latest)?;
+            write(&latest.bytes)?;
             written = Instant::now();
         }
         if written.elapsed() > Duration::from_millis(33) {
-            write(&latest)?;
+            write(&latest.bytes)?;
         }
         outcome // dropping stdin flushes the encoder, including on source loss
     });
@@ -856,41 +876,73 @@ fn start_stream(
 }
 
 /// Maintain the rawvideo dimensions negotiated on the first frame across resizes.
-fn fit_frame(frame: VideoFrame, dst_w: u32, dst_h: u32) -> std::io::Result<Vec<u8>> {
-    let VideoFrame {
-        width: src_w,
-        height: src_h,
-        mut raw,
-    } = frame;
-    let invalid = || {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            crate::ui_text("画面数据不完整", "A video frame was incomplete."),
-        )
-    };
-    let len = (src_w as usize)
-        .checked_mul(src_h as usize)
-        .and_then(|n| n.checked_mul(4))
-        .ok_or_else(invalid)?;
-    if len == 0 || raw.len() < len {
-        return Err(invalid());
-    }
-    if (src_w & !1) == dst_w && (src_h & !1) == dst_h {
-        let stride = src_w as usize * 4;
-        let row = dst_w as usize * 4;
-        if stride != row {
-            for y in 1..dst_h as usize {
-                raw.copy_within(y * stride..y * stride + row, y * row);
-            }
+struct FrameBuffer {
+    width: u32,
+    height: u32,
+    bytes: Vec<u8>,
+    resizer: Resizer,
+}
+
+impl FrameBuffer {
+    fn new(first: VideoFrame) -> Result<Self, String> {
+        let (width, height) = (first.width & !1, first.height & !1);
+        if width < 2 || height < 2 {
+            return Err(
+                crate::ui_text("录制画面尺寸无效", "The video frame size is invalid.").into(),
+            );
         }
-        raw.truncate(row * dst_h as usize);
-        return Ok(raw);
+        let mut output = Self {
+            width,
+            height,
+            bytes: Vec::new(),
+            resizer: Resizer::new(),
+        };
+        output.set(first)?;
+        Ok(output)
     }
-    let frame = image::RgbaImage::from_raw(src_w, src_h, raw).ok_or_else(invalid)?;
-    Ok(
-        image::imageops::resize(&frame, dst_w, dst_h, image::imageops::FilterType::Triangle)
-            .into_raw(),
-    )
+
+    fn set(&mut self, frame: VideoFrame) -> Result<(), String> {
+        let (dst_w, dst_h) = (self.width, self.height);
+        let VideoFrame {
+            width: src_w,
+            height: src_h,
+            mut raw,
+        } = frame;
+        let invalid =
+            || crate::ui_text("画面数据不完整", "A video frame was incomplete.").to_string();
+        let len = (src_w as usize)
+            .checked_mul(src_h as usize)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(invalid)?;
+        if len == 0 || raw.len() < len {
+            return Err(invalid());
+        }
+        if (src_w & !1) == dst_w && (src_h & !1) == dst_h {
+            let stride = src_w as usize * 4;
+            let row = dst_w as usize * 4;
+            if stride != row {
+                for y in 1..dst_h as usize {
+                    raw.copy_within(y * stride..y * stride + row, y * row);
+                }
+            }
+            raw.truncate(row * dst_h as usize);
+            self.bytes = raw;
+            self.resizer.reset_internal_buffers();
+            return Ok(());
+        }
+        // Keep the previous output allocation and the scaler's scratch space.
+        // BGR0 has a padding byte instead of alpha. Treat all four channels
+        // independently, just like the original triangle filter.
+        let src = ImageRef::new(src_w, src_h, &raw, PixelType::U8x4).map_err(|_| invalid())?;
+        let mut dst = Image::from_slice_u8(dst_w, dst_h, &mut self.bytes, PixelType::U8x4)
+            .map_err(|_| invalid())?;
+        let options = ResizeOptions::new()
+            .resize_alg(ResizeAlg::Convolution(FilterType::Bilinear))
+            .use_alpha(false);
+        self.resizer
+            .resize(&src, &mut dst, &options)
+            .map_err(|_| invalid())
+    }
 }
 
 #[cfg(test)]
@@ -905,8 +957,9 @@ mod tests {
             height: 3,
             raw: (0..36).collect(),
         };
+        let mut buffer = FrameBuffer::new(odd).unwrap();
         assert_eq!(
-            fit_frame(odd, 2, 2).unwrap(),
+            buffer.bytes,
             [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 19]
         );
         let resized = VideoFrame {
@@ -914,13 +967,77 @@ mod tests {
             height: 4,
             raw: vec![255; 96],
         };
-        assert_eq!(fit_frame(resized, 2, 2).unwrap(), vec![255; 16]);
+        buffer.set(resized).unwrap();
+        assert_eq!(buffer.bytes, vec![255; 16]);
         let partial = VideoFrame {
             width: 2,
             height: 2,
             raw: vec![0; 15],
         };
-        assert!(fit_frame(partial, 2, 2).is_err());
+        assert!(buffer.set(partial).is_err());
+    }
+
+    #[test]
+    fn resized_frames_keep_colors_even_with_zero_x11_padding() {
+        let mut buffer = FrameBuffer::new(VideoFrame {
+            width: 40,
+            height: 24,
+            raw: vec![0; 40 * 24 * 4],
+        })
+        .unwrap();
+        let allocation = buffer.bytes.as_ptr();
+        for (w, h) in [(25u32, 13u32), (81, 49), (38, 22)] {
+            let raw: Vec<_> = (0..w * h)
+                .flat_map(|i| [(i * 63) as u8, (i * 17) as u8, (i * 5) as u8, 0])
+                .collect();
+            let reference = image::imageops::resize(
+                &image::RgbaImage::from_raw(w, h, raw.clone()).unwrap(),
+                40,
+                24,
+                image::imageops::FilterType::Triangle,
+            );
+            buffer
+                .set(VideoFrame {
+                    width: w,
+                    height: h,
+                    raw,
+                })
+                .unwrap();
+            assert_eq!(buffer.bytes.as_ptr(), allocation);
+            let max_error = buffer
+                .bytes
+                .iter()
+                .zip(reference.as_raw())
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap();
+            assert!(
+                max_error <= 2,
+                "resize {w}x{h} changed color by {max_error}"
+            );
+        }
+        buffer
+            .set(VideoFrame {
+                width: 40,
+                height: 24,
+                raw: vec![5; 40 * 24 * 4],
+            })
+            .unwrap();
+        assert_eq!(buffer.resizer.size_of_internal_buffers(), 0);
+    }
+
+    #[test]
+    fn video_only_needs_no_pulse_device() {
+        let audio = audio_devices(false, false);
+        assert!(audio.system.is_none() && audio.microphone.is_none() && audio.warning.is_none());
+    }
+
+    #[test]
+    fn pulse_capture_requires_an_input_device_in_ffmpeg() {
+        assert!(supports_pulse_input("Devices:\n DE pulse  Pulse audio"));
+        assert!(supports_pulse_input(" D  pulse  Pulse audio input"));
+        assert!(!supports_pulse_input("  E pulse  Pulse audio output"));
+        assert!(!supports_pulse_input(" D  alsa   alsa with pulse plugin"));
     }
 
     // env mutations must be serialized across tests
@@ -1091,7 +1208,9 @@ mod tests {
             assert!(args.windows(2).any(|w| w == ["-i", "pipe:0"]));
             assert!(args.windows(2).any(|w| w == ["-pix_fmt", "bgr0"]));
             assert!(args.windows(2).any(|w| w == ["-video_size", "640x360"]));
-            assert!(args.windows(2).any(|w| w == ["-vf", "fps=30:start_time=0"]));
+            assert!(args
+                .windows(2)
+                .any(|w| w == ["-vf", "format=yuv420p,fps=30:start_time=0"]));
             assert_eq!(
                 args.iter().filter(|arg| arg.as_str() == origin).count(),
                 1 + audio.len()
@@ -1149,7 +1268,7 @@ mod tests {
         assert!(portal_args.windows(2).any(|w| w == ["-i", "pipe:0"]));
         assert!(portal_args
             .windows(2)
-            .any(|w| w == ["-vf", "fps=30:start_time=0"]));
+            .any(|w| w == ["-vf", "format=yuv420p,fps=30:start_time=0"]));
         assert!(portal_args
             .windows(2)
             .any(|w| w == ["-filter_complex", expected_filter]));

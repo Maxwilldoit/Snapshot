@@ -138,12 +138,17 @@ pub(crate) fn capabilities() -> PlatformCapabilities {
     } else {
         CapabilityStatus::probe(scrolling::ensure_xdotool())
     };
+    let audio = recording::audio_devices(true, true);
     PlatformCapabilities {
         os: "linux".into(),
         display_server: session::display_server_label().into(),
         recording: CapabilityStatus::probe(recording::recording_available()),
-        recording_system_audio: recording::system_audio_capability(),
-        recording_microphone: recording::microphone_capability(),
+        recording_system_audio: CapabilityStatus {
+            available: audio.system.is_some(),
+        },
+        recording_microphone: CapabilityStatus {
+            available: audio.microphone.is_some(),
+        },
         autostart: CapabilityStatus::probe(autostart::autostart_capability()),
         scrolling: Some(scrolling),
         include_cursor: CapabilityStatus::yes(),
