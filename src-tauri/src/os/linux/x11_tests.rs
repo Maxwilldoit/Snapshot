@@ -20,6 +20,29 @@ fn pixels(frame: &VideoFrame) -> impl Iterator<Item = &[u8; 4]> {
 }
 
 #[test]
+fn image_reply_reuses_only_the_validated_pixel_payload() {
+    let mut reply = vec![0; 40];
+    reply[..2].copy_from_slice(&[1, 24]);
+    reply[4..8].copy_from_slice(&2u32.to_ne_bytes());
+    reply[32..].fill(7);
+    let payload = reply[32..].as_ptr();
+    let pixels = image_payload(reply, 8).unwrap();
+    assert_eq!(pixels.as_ptr(), payload);
+    assert_eq!(&pixels[..], &[7; 8]);
+
+    let mut reply = vec![0; 40];
+    reply[..2].copy_from_slice(&[1, 32]);
+    reply[4..8].copy_from_slice(&2u32.to_ne_bytes());
+    assert!(image_payload(reply.clone(), 4).is_err());
+    assert!(image_payload(reply[..7].to_vec(), 8).is_err());
+    reply[1] = 16;
+    assert!(image_payload(reply.clone(), 8).is_err());
+    reply[1] = 32;
+    reply[4..8].copy_from_slice(&3u32.to_ne_bytes());
+    assert!(image_payload(reply, 8).is_err());
+}
+
+#[test]
 fn new_surface_requires_a_complete_paint() {
     let mut surface = Surface {
         width: 100,

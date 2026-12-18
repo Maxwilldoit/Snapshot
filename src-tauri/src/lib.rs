@@ -296,15 +296,12 @@ fn init_x11_threads() {
 fn init_x11_threads() {}
 
 fn configure_platform_windows(config: &mut tauri::Config) {
-    // Linux warms the editor when there are screenshots to edit. Lite
-    // opens it on demand on every platform.
+    // Filter before Tauri allocates webviews. Lite opens the editor on first use.
     config.app.windows.retain_mut(|window| {
-        if window.label == "annotate" && cfg!(any(target_os = "linux", feature = "lite")) {
-            window.create = false;
-        }
         if cfg!(feature = "lite") {
             match window.label.as_str() {
                 "pet" | "pet-catalog" | "launchpad" => return false,
+                "annotate" => window.create = false,
                 "main" => {
                     window.title = "Snapshot Lite".into();
                     window.width = 740.;
@@ -946,10 +943,7 @@ mod pet_asset_tests {
             .iter()
             .find(|w| w.label == "annotate")
             .unwrap();
-        assert_eq!(
-            editor.create,
-            !cfg!(any(target_os = "linux", feature = "lite"))
-        );
+        assert_eq!(editor.create, !cfg!(feature = "lite"));
         if cfg!(feature = "lite") {
             assert_eq!(labels, ["main", "quick-menu", "annotate"]);
             return;
