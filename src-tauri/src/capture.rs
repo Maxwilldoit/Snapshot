@@ -265,11 +265,27 @@ pub(crate) fn finalize_capture(
 pub(crate) struct AnnotateSession {
     id: u64,
     source: snapshots::SnapshotSource,
+    closing_after_save: bool,
 }
 
 fn next_annotate_session_id() -> u64 {
     static SEQUENCE: AtomicU64 = AtomicU64::new(1);
     SEQUENCE.fetch_add(1, Ordering::Relaxed)
+}
+
+fn editor_to_focus(
+    current: &Option<AnnotateSession>,
+    replacing: Option<u64>,
+) -> Result<Option<&AnnotateSession>, String> {
+    if let Some(id) = replacing {
+        active_session(current, id)?;
+        return Ok(None);
+    }
+    // A successful save is followed by a short confirmation animation. An
+    // external reopen needs a fresh URL and ID before the old close arrives.
+    Ok(current
+        .as_ref()
+        .filter(|session| !session.closing_after_save))
 }
 
 pub(crate) fn open_annotate_window(
@@ -282,26 +298,26 @@ pub(crate) fn open_annotate_window(
     let (width_px, height_px) = (source.record.width, source.record.height);
     let (session_id, previous) = {
         let mut current = state.annotate_session.lock();
-        if let Some(existing) = current.as_ref() {
-            if replacing.is_none() {
-                let changed = existing.source.record.id != source.record.id;
-                drop(current);
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-                if changed {
-                    window
-                        .emit("markup-request", &source.record.id)
-                        .map_err(|e| e.to_string())?;
-                }
-                return Ok(());
+        if let Some(existing) = editor_to_focus(&current, replacing)? {
+            let changed = existing.source.record.id != source.record.id;
+            drop(current);
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+            if changed {
+                window
+                    .emit("markup-request", &source.record.id)
+                    .map_err(|e| e.to_string())?;
             }
-        }
-        if current.as_ref().map(|s| s.id) != replacing {
-            return Err("待标注的截图已更换，请重新打开标注".into());
+            return Ok(());
         }
         let id = next_annotate_session_id();
-        (id, current.replace(AnnotateSession { id, source }))
+        let previous = current.replace(AnnotateSession {
+            id,
+            source,
+            closing_after_save: false,
+        });
+        (id, previous)
     };
     let monitor = annotate_target_monitor(app, &window, replacing.is_some());
     let scale = monitor
@@ -554,6 +570,7 @@ pub(crate) async fn commit_markup(
         let session = current.as_mut().unwrap();
         let changed = !data.is_empty();
         if !changed && !copy {
+            session.closing_after_save = true;
             return Ok(None);
         }
         let image = if changed {
@@ -580,17 +597,17 @@ pub(crate) async fn commit_markup(
             } else {
                 clipboard::copy_image(&image)
             };
-            if save && changed {
-                if result.is_err() {
-                    // Advance session ID so reopening the committed image uses a fresh
-                    // media://markup/<id> URL instead of hitting the document image cache.
-                    session.id = next_annotate_session_id();
+            if let Err(error) = result {
+                if !save || !changed {
+                    return Err(error);
                 }
-                // A retry must operate on the edited record, not archive it a second time.
-                return Ok(result.err());
+                // The saved image needs a fresh media URL. Leave the editor
+                // active so a clipboard retry never archives it a second time.
+                session.id = next_annotate_session_id();
+                return Ok(Some(error));
             }
-            result?;
         }
+        session.closing_after_save = save;
         Ok(None)
     })
     .await
@@ -703,6 +720,31 @@ mod blend_tests {
 #[cfg(test)]
 mod annotate_window_tests {
     use super::{annotate_window_logical_size, centered_work_area_origin};
+
+    #[test]
+    fn reopening_a_saved_image_does_not_refocus_the_closing_session() {
+        use super::{editor_to_focus, next_annotate_session_id, snapshots, AnnotateSession};
+        let id = next_annotate_session_id();
+        let mut current = Some(AnnotateSession {
+            id,
+            closing_after_save: false,
+            source: snapshots::SnapshotSource {
+                directory: "history".into(),
+                record: serde_json::from_value(serde_json::json!({
+                    "id": "a", "fileName": "a.png", "appName": "Editor",
+                    "width": 100, "height": 80, "sizeBytes": 128, "createdAt": 1
+                }))
+                .unwrap(),
+            },
+        });
+        assert_eq!(editor_to_focus(&current, None).unwrap().unwrap().id, id);
+        current.as_mut().unwrap().closing_after_save = true;
+        assert!(editor_to_focus(&current, None).unwrap().is_none());
+        assert!(editor_to_focus(&current, Some(id)).unwrap().is_none());
+        current.as_mut().unwrap().id = next_annotate_session_id();
+        assert!(editor_to_focus(&current, Some(id)).is_err());
+        assert!(editor_to_focus(&None, Some(id)).is_err());
+    }
 
     #[test]
     fn high_dpi_large_capture_stays_inside_the_work_area() {

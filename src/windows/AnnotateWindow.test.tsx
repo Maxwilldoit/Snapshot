@@ -481,6 +481,23 @@ describe("截图标注：对象编辑与裁剪出口", () => {
     await waitFor(() => expect(calls.at(-1)).toEqual({ command: "annotate_close", args: { sessionId: null } }));
   });
 
+  it("保存后立刻重开同一张截图，旧会话的自动关闭不会隐藏新画布", async () => {
+    let id = 10;
+    const { drag, calls } = await editor(null, () => ({
+      id, title: "同一张截图", imageData: `data:image/png;base64,${id}`,
+    }));
+    drag([10, 5], [30, 20]);
+    fireEvent.click(button("保存"));
+    expect(await screen.findByText("已保存")).toBeTruthy();
+    id++;
+    await act(async () => { await emit("annotate-ready"); });
+    await waitFor(() => expect(button("画笔").disabled).toBe(false));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)); });
+    expect(calls.some((call) => call.command === "annotate_close")).toBe(false);
+    key({ key: "Escape" });
+    await waitFor(() => expect(calls.at(-1)).toEqual({ command: "annotate_close", args: { sessionId: 11 } }));
+  });
+
   it("切换失败保留原有画笔和撤销历史，关闭时仍保护未保存的内容", async () => {
     const { drag } = await editor(null, (command) => {
       if (command === "annotate_snapshot") throw new Error("快照文件已被移动或删除");
