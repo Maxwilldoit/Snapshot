@@ -73,7 +73,7 @@ impl Atom {
             .ok_or_else(invalid)
     }
 
-    fn video(mut self, file: &mut Input) -> io::Result<(u32, bool)> {
+    fn video(mut self, file: &mut Input) -> io::Result<(u32, u32)> {
         while let Some(track) = self.next(file)? {
             if &track.kind != b"trak" {
                 continue;
@@ -94,28 +94,30 @@ impl Atom {
             if id == 0 || (samples > 0 && table.child(file, b"stts")?.word(file, 4)? == 0) {
                 return Err(invalid());
             }
-            return Ok((id, samples > 0));
+            return Ok((id, samples));
         }
         Err(invalid())
     }
 
-    fn video_fragment(mut self, file: &mut Input, video_id: u32) -> io::Result<bool> {
+    fn video_fragment(mut self, file: &mut Input, video_id: u32) -> io::Result<u32> {
+        let mut samples = 0_u32;
         while let Some(mut track) = self.next(file)? {
             if &track.kind != b"traf" || track.child(file, b"tfhd")?.word(file, 4)? != video_id {
                 continue;
             }
             while let Some(run) = track.next(file)? {
-                if &run.kind == b"trun" && run.word(file, 4)? != 0 {
-                    return Ok(true);
+                if &run.kind == b"trun" {
+                    samples = samples.saturating_add(run.word(file, 4)?);
                 }
             }
         }
-        Ok(false)
+        Ok(samples)
     }
 }
 
 pub(super) struct Prefix {
     pub complete: u64,
+    pub video_samples: u32,
     pub tail: Option<Tail>,
 }
 
@@ -228,7 +230,8 @@ pub(super) fn valid_prefix(path: &Path) -> io::Result<Prefix> {
         return Err(invalid());
     }
     let mut video_id = None;
-    let mut has_samples = false;
+    let mut video_samples = 0_u32;
+    let mut complete_samples = 0;
     let mut media = false;
     let mut fragment = false;
     let mut last = 0;
@@ -256,17 +259,17 @@ pub(super) fn valid_prefix(path: &Path) -> io::Result<Prefix> {
             b"moov" => {
                 let (id, samples) = atom.video(&mut file)?;
                 video_id = Some(id);
-                has_samples = samples;
-                fragment = samples;
+                video_samples = samples;
+                fragment = samples != 0;
             }
             b"moof" => {
                 let id = video_id.ok_or_else(invalid)?;
                 match atom.video_fragment(&mut file, id) {
-                    Ok(video) => {
-                        if video && !fragment && !media && atom.data == start + 8 {
+                    Ok(samples) => {
+                        if samples != 0 && !fragment && !media && atom.data == start + 8 {
                             pending = Some((atom, id));
                         }
-                        has_samples |= video;
+                        video_samples = video_samples.saturating_add(samples);
                     }
                     Err(e) if e.kind() == io::ErrorKind::InvalidData => break,
                     Err(e) => return Err(e),
@@ -280,8 +283,9 @@ pub(super) fn valid_prefix(path: &Path) -> io::Result<Prefix> {
             media = false;
             fragment = false;
         }
-        if has_samples && !media && !fragment {
+        if video_samples != 0 && !media && !fragment {
             last = atom.end;
+            complete_samples = video_samples;
         }
     }
     if last == 0 && tail.is_none() {
@@ -289,6 +293,7 @@ pub(super) fn valid_prefix(path: &Path) -> io::Result<Prefix> {
     } else {
         Ok(Prefix {
             complete: last,
+            video_samples: complete_samples.saturating_add(tail.as_ref().map_or(0, |t| t.samples)),
             tail,
         })
     }

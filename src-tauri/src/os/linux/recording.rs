@@ -1,13 +1,16 @@
 //! Wayland 通过 ScreenCast + PipeWire 取帧，X11 / XWayland 只读目标窗口的
 //! XComposite pixmap。两者共用同一条带时间戳的分片 MP4 编码路径。
 
-use crate::recording::child::{exit_diagnostic, protect_output, read_diagnostic_tail};
+use crate::recording::child::{
+    exit_diagnostic, inherit_file, opening_path, protect_output, read_diagnostic_tail,
+};
 use bytes::BytesMut;
 use fast_image_resize::{
     images::{Image, ImageRef},
     FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
 };
 use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -165,7 +168,13 @@ fn supports_format(listing: &str, name: &str, required: &str) -> bool {
     })
 }
 
-fn pulse_supports_packet_pipe() -> Result<bool, String> {
+#[derive(Clone, Copy)]
+enum PacketPipe {
+    Nut,
+    NutWithOpening,
+}
+
+fn pulse_packet_pipe() -> Result<Option<PacketPipe>, String> {
     let output = Command::new("ffmpeg")
         .args(["-hide_banner", "-formats"])
         .output()
@@ -181,7 +190,13 @@ fn pulse_supports_packet_pipe() -> Result<bool, String> {
             || supports_format(&String::from_utf8_lossy(&output.stderr), name, flags)
     };
     if output.status.success() && support("pulse", "D") {
-        Ok(support("nut", "DE"))
+        Ok(support("nut", "DE").then(|| {
+            if support("tee", "E") {
+                PacketPipe::NutWithOpening
+            } else {
+                PacketPipe::Nut
+            }
+        }))
     } else {
         Err(crate::ui_text(
             "当前 ffmpeg 未编译 PulseAudio 输入支持",
@@ -263,7 +278,7 @@ pub(super) struct AudioDevices {
     pub(super) system: Option<String>,
     pub(super) microphone: Option<String>,
     warning: Option<String>,
-    packet_pipe: bool,
+    packet_pipe: Option<PacketPipe>,
 }
 
 // Use the same snapshot for capability checks and device selection within
@@ -273,7 +288,7 @@ pub(super) fn audio_devices(system: bool, microphone: bool) -> AudioDevices {
     if !system && !microphone {
         return devices;
     }
-    let sources = match pulse_supports_packet_pipe().and_then(|packet_pipe| {
+    let sources = match pulse_packet_pipe().and_then(|packet_pipe| {
         devices.packet_pipe = packet_pipe;
         pulse_sources()
     }) {
@@ -366,6 +381,7 @@ fn add_audio_output(args: &mut Vec<String>, count: usize) {
 }
 
 const VIDEO_FPS: u32 = 30;
+const MP4_FLAGS: &str = "+frag_keyframe+delay_moov+default_base_moof";
 pub(super) const HD_PIXELS: u64 = 1920 * 1080;
 pub(super) const FRAME_PERIOD: Duration = Duration::from_nanos(1_000_000_000 / VIDEO_FPS as u64);
 
@@ -382,7 +398,7 @@ fn encoder_args(
     let pixels = u64::from(width) * u64::from(height);
     // Keep one process for silent captures and windows small enough that
     // the entire queue fits in the normal four-frame 1080p budget.
-    let split = count > 0 && devices.packet_pipe && pixels > RAW_BUDGET / STARTUP_PACKETS;
+    let split = count > 0 && devices.packet_pipe.is_some() && pixels > RAW_BUDGET / STARTUP_PACKETS;
     let origin = origin_offset.filter(|_| count > 0);
     let command = || {
         let mut args = vec!["-n".to_owned()];
@@ -465,16 +481,6 @@ fn encoder_args(
 
     // FFmpeg 6 can stop reading video until Pulse supplies its first packet.
     // Queue compressed packets in a pipe, not seconds of full-size raw frames.
-    // NUT needs no growing seek index. Preserve the initial negative DTS for
-    // reordered H.264 frames and allow the reader to see their decode order.
-    args.extend([
-        "-avoid_negative_ts".into(),
-        "disabled".into(),
-        "-write_index".into(),
-        "0".into(),
-        "-f".into(),
-        "nut".into(),
-    ]);
     let mut mux = command();
     add_pulse_inputs(&mut mux, devices, origin);
     mux.extend([
@@ -778,19 +784,66 @@ pub fn start_recording(
     Ok((active, devices.warning))
 }
 
-fn spawn_encoder(mut cmd: Command, output: Option<&Path>) -> Result<Encoder, String> {
+fn configure_output(
+    cmd: &mut Command,
+    output: &Path,
+    pipe: Option<PacketPipe>,
+) -> Result<(), String> {
+    // Both NUT paths keep the negative DTS of reordered frames and omit the
+    // growing seek index. Only the final writer opens the main MP4.
+    match pipe {
+        Some(PacketPipe::NutWithOpening) => {
+            // Pulse can stall the muxer before it writes a single byte. Mirror
+            // up to two seconds of the same encoded packets in short fragments.
+            // The noise filter only drops later packets on the secondary output.
+            // Pass an fd so even a path containing tee delimiters is safe.
+            let file = std::fs::File::options()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(opening_path(output))
+                .map_err(|e| format!("{e}\n{}", output.display()))?;
+            let fd = inherit_file(cmd, file);
+            let packets = VIDEO_FPS * 2;
+            cmd.args(["-flags:v", "+global_header", "-f", "tee"])
+                .arg(format!(
+                    "[f=mp4:bsfs/v=noise=drop=floor(n/{packets}):movflags={MP4_FLAGS}:frag_duration=250000:flush_packets=1:onfail=ignore]pipe:{fd}|\
+                     [f=nut:write_index=0:avoid_negative_ts=disabled:flush_packets=1]pipe:1"
+                ))
+                .stdout(Stdio::piped());
+        }
+        Some(PacketPipe::Nut) => {
+            cmd.args([
+                "-avoid_negative_ts",
+                "disabled",
+                "-write_index",
+                "0",
+                "-f",
+                "nut",
+                "pipe:1",
+            ])
+            .stdout(Stdio::piped());
+        }
+        None => {
+            cmd.args(["-movflags", MP4_FLAGS])
+                .arg(output)
+                .stdout(Stdio::null());
+        }
+    }
+    if !matches!(pipe, Some(PacketPipe::Nut)) {
+        protect_output(cmd, output);
+    }
+    Ok(())
+}
+
+fn spawn_encoder(
+    mut cmd: Command,
+    output: &Path,
+    pipe: Option<PacketPipe>,
+) -> Result<Encoder, String> {
     cmd.args(["-loglevel", "error", "-nostats", "-flush_packets", "1"])
         .stderr(Stdio::piped());
-    if let Some(output) = output {
-        // Commit keyframe groups throughout the recording, including when
-        // the application exits before FFmpeg can write a final index.
-        cmd.args(["-movflags", "+frag_keyframe+delay_moov+default_base_moof"])
-            .arg(output)
-            .stdout(Stdio::null());
-        protect_output(&mut cmd, output);
-    } else {
-        cmd.arg("pipe:1").stdout(Stdio::piped());
-    }
+    configure_output(&mut cmd, output, pipe)?;
     // Ask ffmpeg to close the file if the parent dies, including the race before prctl.
     let parent = std::process::id();
     unsafe {
@@ -892,14 +945,18 @@ fn start_stream(
     );
     let mut command = Command::new("ffmpeg");
     command.args(args).stdin(Stdio::piped());
-    let mut video = spawn_encoder(command, writer_args.is_none().then_some(output))?;
+    let mut video = spawn_encoder(
+        command,
+        output,
+        writer_args.as_ref().and(devices.packet_pipe),
+    )?;
     let mux = if let Some(args) = writer_args {
         let packets = video.child.stdout.take().ok_or_else(|| {
             crate::ui_text("无法读取编码画面", "Couldn’t read the encoded video.").to_string()
         })?;
         let mut writer = Command::new("ffmpeg");
         writer.args(args).stdin(packets);
-        Some(spawn_encoder(writer, Some(output))?)
+        Some(spawn_encoder(writer, output, None)?)
     } else {
         None
     };
@@ -1139,6 +1196,86 @@ mod tests {
         assert!(!supports_format(" D  nut NUT", "nut", "DE"));
     }
 
+    #[test]
+    fn plain_nut_does_not_require_a_second_output() {
+        let mut command = Command::new("ffmpeg");
+        configure_output(&mut command, Path::new("unused"), Some(PacketPipe::Nut)).unwrap();
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(
+            args,
+            [
+                "-avoid_negative_ts",
+                "disabled",
+                "-write_index",
+                "0",
+                "-f",
+                "nut",
+                "pipe:1"
+            ]
+        );
+    }
+
+    #[test]
+    #[ignore = "requires FFmpeg with libx264, tee, nut and the noise bitstream filter"]
+    fn bounded_opening_matches_the_full_video_frame_for_frame() {
+        let dir = std::env::temp_dir().join(format!("snapshot-tee-|:{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let output = dir.join("recording.mp4");
+        let opening = opening_path(&output);
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=30",
+            "-frames:v",
+            "120",
+            "-c:v",
+            "libx264",
+            "-map",
+            "0:v:0",
+            "-g",
+            "60",
+            "-force_key_frames",
+            "0.5,2",
+        ]);
+        configure_output(&mut cmd, &output, Some(PacketPipe::NutWithOpening)).unwrap();
+        let packets = cmd.output().unwrap();
+        assert!(
+            packets.status.success(),
+            "{}",
+            String::from_utf8_lossy(&packets.stderr)
+        );
+        assert!(!output.exists());
+        let nut = dir.join("full.nut");
+        std::fs::write(&nut, packets.stdout).unwrap();
+        let hashes = |path: &Path| {
+            let result = Command::new("ffmpeg")
+                .args([
+                    "-v", "error", "-xerror", "-i", "pipe:0", "-f", "framemd5", "-",
+                ])
+                .stdin(std::fs::File::open(path).unwrap())
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            String::from_utf8_lossy(&result.stdout)
+                .lines()
+                .filter(|l| l.starts_with("0,"))
+                .map(|l| l.rsplit(',').next().unwrap().trim().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let full = hashes(&nut);
+        assert_eq!(full.len(), 120);
+        assert_eq!(hashes(&opening), full[..60]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     // env mutations must be serialized across tests
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -1300,7 +1437,7 @@ mod tests {
             for offset in [None, Some(origin)] {
                 let devices = AudioDevices {
                     system: offset.map(|_| "monitor".into()),
-                    packet_pipe: true,
+                    packet_pipe: Some(PacketPipe::Nut),
                     ..Default::default()
                 };
                 let (args, mux) = encoder_args(pixel_format, 1920, 1080, &devices, Some(origin));
@@ -1341,16 +1478,15 @@ mod tests {
             let mut devices = AudioDevices {
                 system: Some(audio[0].into()),
                 microphone: (count == 2).then(|| audio[1].into()),
-                packet_pipe: true,
+                packet_pipe: Some(PacketPipe::Nut),
                 warning: None,
             };
-            let (video, mux) = encoder_args("bgr0", 1920, 1080, &devices, Some(origin));
-            assert!(video.windows(2).any(|w| w == ["-f", "nut"]));
+            let (_, mux) = encoder_args("bgr0", 1920, 1080, &devices, Some(origin));
             let (small, helper) = encoder_args("bgr0", 360, 240, &devices, Some(origin));
             assert!(helper.is_none());
             assert!(small.windows(2).any(|w| w == ["-thread_queue_size", "60"]));
             let args = mux.unwrap();
-            devices.packet_pipe = false;
+            devices.packet_pipe = None;
             let (raw, mux) = encoder_args("rgba", 1920, 1080, &devices, Some(origin));
             assert!(mux.is_none());
             assert!(!raw.iter().any(|v| v == "nut"));
