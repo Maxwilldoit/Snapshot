@@ -2,6 +2,7 @@
 //! XComposite pixmap。两者共用同一条带时间戳的分片 MP4 编码路径。
 
 use crate::recording::child::{exit_diagnostic, protect_output, read_diagnostic_tail};
+use bytes::BytesMut;
 use fast_image_resize::{
     images::{Image, ImageRef},
     FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
@@ -450,6 +451,10 @@ fn encoder_args(
         format!("{video}:v:0"),
         "-g".into(),
         "60".into(),
+        // Commit a playable opening fragment early, then resume the usual
+        // two-second boundaries. This also applies before the NUT handoff.
+        "-force_key_frames".into(),
+        "0.5,2".into(),
     ]);
     if !split {
         if direct_audio {
@@ -495,7 +500,7 @@ fn encoder_args(
 pub(super) struct VideoFrame {
     pub(super) width: u32,
     pub(super) height: u32,
-    pub(super) raw: Vec<u8>,
+    pub(super) raw: BytesMut,
 }
 
 enum FrameSource {
@@ -955,7 +960,7 @@ fn start_stream(
 struct FrameBuffer {
     width: u32,
     height: u32,
-    bytes: Vec<u8>,
+    bytes: BytesMut,
     resizer: Resizer,
 }
 
@@ -970,7 +975,7 @@ impl FrameBuffer {
         let mut output = Self {
             width,
             height,
-            bytes: Vec::new(),
+            bytes: BytesMut::new(),
             resizer: Resizer::new(),
         };
         output.set(first)?;
@@ -1035,20 +1040,20 @@ mod tests {
         };
         let mut buffer = FrameBuffer::new(odd).unwrap();
         assert_eq!(
-            buffer.bytes,
+            buffer.bytes[..],
             [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 19]
         );
         let resized = VideoFrame {
             width: 6,
             height: 4,
-            raw: vec![255; 96],
+            raw: BytesMut::from(&[255; 96][..]),
         };
         buffer.set(resized).unwrap();
         assert_eq!(buffer.bytes, vec![255; 16]);
         let partial = VideoFrame {
             width: 2,
             height: 2,
-            raw: vec![0; 15],
+            raw: BytesMut::zeroed(15),
         };
         assert!(buffer.set(partial).is_err());
     }
@@ -1058,7 +1063,7 @@ mod tests {
         let mut buffer = FrameBuffer::new(VideoFrame {
             width: 40,
             height: 24,
-            raw: vec![0; 40 * 24 * 4],
+            raw: BytesMut::zeroed(40 * 24 * 4),
         })
         .unwrap();
         let allocation = buffer.bytes.as_ptr();
@@ -1076,7 +1081,7 @@ mod tests {
                 .set(VideoFrame {
                     width: w,
                     height: h,
-                    raw,
+                    raw: BytesMut::from(raw.as_slice()),
                 })
                 .unwrap();
             assert_eq!(buffer.bytes.as_ptr(), allocation);
@@ -1096,7 +1101,7 @@ mod tests {
             .set(VideoFrame {
                 width: 40,
                 height: 24,
-                raw: vec![5; 40 * 24 * 4],
+                raw: BytesMut::from(&[5; 40 * 24 * 4][..]),
             })
             .unwrap();
         assert_eq!(buffer.resizer.size_of_internal_buffers(), 0);
@@ -1312,6 +1317,7 @@ mod tests {
                     ["-vf", "format=yuv420p,fps=30:start_time=0"],
                     ["-c:v", "libx264"],
                     ["-g", "60"],
+                    ["-force_key_frames", "0.5,2"],
                 ] {
                     assert!(args.windows(2).any(|w| w == pair));
                 }

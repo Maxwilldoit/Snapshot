@@ -4389,6 +4389,7 @@ name = "snapshot"
 version = "0.5.0"
 dependencies = [
  "arboard",
+ "bytes",
  "chrono",
  "core-foundation 0.10.1",
  "dirs",

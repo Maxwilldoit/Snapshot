@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use bytes::{Buf, Bytes, BytesMut};
 use x11rb::{
     connection::Connection,
     errors::ReplyError,
@@ -394,7 +395,7 @@ impl WindowCapture {
         Ok(None)
     }
 
-    fn pixels(&self, pixmap: Pixmap, offset: i16, width: u16, height: u16) -> XResult<Vec<u8>> {
+    fn pixels(&self, pixmap: Pixmap, offset: i16, width: u16, height: u16) -> XResult<BytesMut> {
         let size = usize::from(width) * usize::from(height) * 4;
         if let Some(shared) = self.shared.as_ref().filter(|s| s.capacity >= size) {
             let reply = self
@@ -414,13 +415,13 @@ impl WindowCapture {
             if reply.size as usize != size || !matches!(reply.depth, 24 | 32) {
                 return Err(ui_text("画面数据不完整", "A video frame was incomplete.").into());
             }
-            let mut pixels = vec![0; size];
+            let mut pixels = BytesMut::zeroed(size);
             shared.file.read_exact_at(&mut pixels, 0)?;
             return Ok(pixels);
         }
         // Remote displays, older servers and larger resizes use the same
         // isolated pixmap via the regular X11 transport.
-        Ok(self
+        let reply = self
             .conn
             .get_image(
                 ImageFormat::Z_PIXMAP,
@@ -431,8 +432,8 @@ impl WindowCapture {
                 height,
                 u32::MAX,
             )?
-            .reply()?
-            .data)
+            .raw_reply()?;
+        image_payload(reply, size)
     }
 
     fn read(&mut self) -> XResult<Option<VideoFrame>> {
@@ -538,6 +539,21 @@ impl WindowCapture {
         }
         Ok(None)
     }
+}
+
+// GetImage's typed reply copies the entire payload out of the wire buffer.
+// Keep the allocation and advance past the fixed X11 reply header instead.
+fn image_payload(reply: Vec<u8>, size: usize) -> XResult<BytesMut> {
+    const HEADER: usize = 32;
+    if reply.len().checked_sub(HEADER) != Some(size)
+        || !matches!(reply.as_slice(), [1, 24 | 32, ..])
+        || u32::from_ne_bytes(reply[4..8].try_into()?) as usize != size / 4
+    {
+        return Err(ui_text("画面数据不完整", "A video frame was incomplete.").into());
+    }
+    let mut pixels = BytesMut::from(Bytes::from(reply));
+    pixels.advance(HEADER);
+    Ok(pixels)
 }
 
 // A window manager may put one or more frames between the client and

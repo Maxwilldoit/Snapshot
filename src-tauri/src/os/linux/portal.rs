@@ -536,7 +536,7 @@ fn run_pipewire_stream(
                 let _ = frame_tx.try_send(VideoFrame {
                     width: size.width,
                     height: size.height,
-                    raw: rgba,
+                    raw: bytes::Bytes::from(rgba).into(),
                 });
             }
         })
