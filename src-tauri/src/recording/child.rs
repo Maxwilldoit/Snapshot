@@ -2,7 +2,10 @@
 use std::{
     fs::File,
     io::{self, Read},
-    os::{fd::AsRawFd, unix::process::CommandExt},
+    os::{
+        fd::{AsRawFd, RawFd},
+        unix::process::CommandExt,
+    },
     path::Path,
     process::Command,
     sync::mpsc,
@@ -19,16 +22,27 @@ pub(crate) fn protect_output(command: &mut Command, output: &Path) {
     if dir.try_lock_shared().is_err() {
         return;
     }
+    inherit_file(command, dir);
+}
+
+pub(crate) fn inherit_file(command: &mut Command, file: File) -> RawFd {
+    let fd = file.as_raw_fd();
     // SAFETY: only the child inherits the descriptor. fcntl is async-signal-safe,
     // and the captured file remains open until the child execs.
     unsafe {
         command.pre_exec(move || {
-            if libc::fcntl(dir.as_raw_fd(), libc::F_SETFD, 0) == -1 {
+            if libc::fcntl(file.as_raw_fd(), libc::F_SETFD, 0) == -1 {
                 return Err(io::Error::last_os_error());
             }
             Ok(())
         });
     }
+    fd
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn opening_path(output: &Path) -> std::path::PathBuf {
+    output.with_extension("opening.mp4")
 }
 
 const DIAGNOSTIC_BYTES: usize = 8_000;
@@ -84,7 +98,18 @@ mod tests {
         let busy = matches!(dir.try_lock(), Err(std::fs::TryLockError::WouldBlock));
         child.wait().unwrap();
         assert!(busy);
-        dir.try_lock().unwrap();
+        // Another test can fork while our shared lock is open. Its copy
+        // closes on exec. Allow that short window just as recovery does.
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        loop {
+            match dir.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(err) => panic!("directory still locked after helper exited: {err}"),
+            }
+        }
         std::fs::remove_dir(&stage).unwrap();
     }
 

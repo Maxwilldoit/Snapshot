@@ -122,6 +122,114 @@ fn restart_recovers_only_completed_fragments_without_modifying_the_source() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn opening_rescues_a_missing_empty_or_incomplete_writer_once() {
+    let frame = [header(0), fragment(1), atom(b"mdat", b"opening")].concat();
+    for main in [None, Some(vec![]), Some(header(0))] {
+        let f = SessionFiles::new(main.as_deref().unwrap_or_default());
+        if main.is_none() {
+            fs::remove_file(&f.clip.output).unwrap();
+        }
+        let opening = child::opening_path(&f.clip.output);
+        fs::write(&opening, &frame).unwrap();
+        let message = recover_with_locale(&f.index, &f.receipt, true).unwrap_err();
+        assert!(message.contains("without audio"));
+        let (saved, record) = f.saved();
+        assert_eq!(fs::read(saved).unwrap(), frame);
+        assert!(record.app_name.contains("Recovered"));
+        assert!(!f.receipt.exists() && !opening.exists());
+        if let Some(bytes) = main.filter(|bytes| !bytes.is_empty()) {
+            assert_eq!(fs::read(&f.clip.output).unwrap(), bytes);
+        } else {
+            assert!(!f.clip.output.parent().unwrap().exists());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn complete_main_fragment_wins_and_discards_the_opening() {
+    let video = [header(0), fragment(1), atom(b"mdat", b"main")].concat();
+    for interrupted in [false, true] {
+        let f = SessionFiles::new(&video);
+        let opening = child::opening_path(&f.clip.output);
+        fs::write(&opening, [header(1), atom(b"mdat", b"opening")].concat()).unwrap();
+        if interrupted {
+            let error = recover_with_locale(&f.index, &f.receipt, true).unwrap_err();
+            assert!(!error.contains("without audio"));
+        } else {
+            f.clip.finish(&f.index, None).unwrap();
+        }
+        assert_eq!(fs::read(f.saved().0).unwrap(), video);
+        assert!(!f.clip.output.parent().unwrap().exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shorter_main_clip_keeps_the_extra_silent_frames_outside_history() {
+    let video = [header(0), fragment(1), atom(b"mdat", b"first")].concat();
+    let f = SessionFiles::new(&video);
+    let opening = child::opening_path(&f.clip.output);
+    let longer = [video.clone(), fragment(1), atom(b"mdat", b"second")].concat();
+    fs::write(&opening, &longer).unwrap();
+    let error = recover_with_locale(&f.index, &f.receipt, true).unwrap_err();
+    assert!(error.contains(&opening.display().to_string()));
+    assert_eq!(fs::read(f.saved().0).unwrap(), video);
+    assert_eq!(fs::read(opening).unwrap(), longer);
+    assert!(!f.receipt.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupted_supplement_has_a_playable_copy_and_an_untouched_original() {
+    let video = [header(0), fragment(1), atom(b"mdat", b"first")].concat();
+    let f = SessionFiles::new(&video);
+    let opening = child::opening_path(&f.clip.output);
+    let longer = [video.clone(), fragment(1), atom(b"mdat", b"second")].concat();
+    let broken = [longer.clone(), fragment(1), b"partial".to_vec()].concat();
+    fs::write(&opening, &broken).unwrap();
+    let error = recover_with_locale(&f.index, &f.receipt, true).unwrap_err();
+    let extra = error
+        .lines()
+        .find(|line| line.contains("/recovered-"))
+        .unwrap();
+    assert_eq!(fs::read(extra).unwrap(), longer);
+    assert_eq!(fs::read(f.saved().0).unwrap(), video);
+    assert_eq!(fs::read(opening).unwrap(), broken);
+    assert!(!f.receipt.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_empty_opening_does_not_leave_a_staging_directory() {
+    let f = SessionFiles::new(b"");
+    fs::write(child::opening_path(&f.clip.output), []).unwrap();
+    assert!(recover(&f.index, &f.receipt).is_err());
+    assert!(!f.index.exists() && !f.receipt.exists());
+    assert!(!f.clip.output.parent().unwrap().exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn never_recover_a_linked_or_audio_only_opening() {
+    let f = SessionFiles::new(b"");
+    let other = f.root.join("private");
+    fs::write(&other, [header(1), atom(b"mdat", b"frame")].concat()).unwrap();
+    std::os::unix::fs::symlink(&other, child::opening_path(&f.clip.output)).unwrap();
+    assert!(recover(&f.index, &f.receipt).is_err());
+    assert!(!f.index.exists() && other.exists());
+    let f = SessionFiles::new(b"");
+    fs::write(
+        child::opening_path(&f.clip.output),
+        [header(0), fragment(2), atom(b"mdat", b"audio")].concat(),
+    )
+    .unwrap();
+    assert!(recover(&f.index, &f.receipt).is_err());
+    assert!(!f.index.exists());
+}
+
 #[test]
 fn truncated_video_run_keeps_only_complete_gapless_frames() {
     fn words(values: &[u32]) -> Vec<u8> {

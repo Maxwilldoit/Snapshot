@@ -56,14 +56,39 @@ impl Clip {
             let _ = fs::remove_file(self.receipt(index));
         };
         let pick = |zh: &'static str, en: &'static str| if english { en } else { zh };
-        let output = &self.output;
-        let stage = output
+        let stage = self
+            .output
             .parent()
             .ok_or_else(|| invalid_recording_path_error(english))?;
+        #[cfg(any(target_os = "linux", all(test, unix)))]
+        let opening = Some(child::opening_path(&self.output));
+        #[cfg(not(any(target_os = "linux", all(test, unix))))]
+        let opening: Option<PathBuf> = None;
+        let (output, selected) = select_video(&self.output, opening.as_deref());
+        if output != self.output && selected.is_ok() {
+            let note = pick(
+                "仅恢复了开头的画面，没有声音",
+                "Only the opening video was recovered, without audio.",
+            );
+            problem = Some(match problem {
+                Some(reason) => format!("{reason}\n{note}"),
+                None => note.into(),
+            });
+        }
         let raw = || retained_source_note(output, english);
-        let meta = match fs::symlink_metadata(output) {
-            Ok(meta) if meta.is_file() => meta,
-            Ok(_) => return Err(invalid_recording_path_error(english).into()),
+        let Video { meta, prefix } = match selected {
+            Ok(Some(video)) => video,
+            Ok(None) => {
+                resolved();
+                let _ = fs::remove_file(output);
+                let _ = fs::remove_dir(stage);
+                return Err(problem.unwrap_or_else(|| {
+                    pick("没有收到可保存的视频帧", "No video frames were saved").into()
+                }));
+            }
+            Err(e) if e.kind() == io::ErrorKind::InvalidInput => {
+                return Err(invalid_recording_path_error(english).into())
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 if stage.is_dir() {
                     resolved();
@@ -72,34 +97,26 @@ impl Clip {
                 return Err(problem
                     .unwrap_or_else(|| unavailable_recording_file_error(output, &e, english)));
             }
-            Err(e) => return Err(format!("{e}\n{}", output.display())),
-        };
-        if meta.len() == 0 {
-            resolved();
-            let _ = fs::remove_file(output);
-            let _ = fs::remove_dir(stage);
-            return Err(problem.unwrap_or_else(|| {
-                pick("没有收到可保存的视频帧", "No video frames were saved").into()
-            }));
-        }
-        let prefix = mp4::valid_prefix(output).map_err(|e| {
-            if e.kind() == io::ErrorKind::InvalidData {
-                resolved();
+            Err(e) => {
+                if e.kind() == io::ErrorKind::InvalidData {
+                    resolved();
+                }
+                return Err(format!(
+                    "{} ({e})\n{}",
+                    problem
+                        .as_deref()
+                        .unwrap_or(pick("录制文件不完整", "Incomplete recording")),
+                    raw()
+                ));
             }
-            format!(
-                "{} ({e})\n{}",
-                problem
-                    .as_deref()
-                    .unwrap_or(pick("录制文件不完整", "Incomplete recording")),
-                raw()
-            )
-        })?;
+        };
         let current = fs::symlink_metadata(output)
             .map_err(|e| format_retention_io_error(&e, output, english))?;
         if current.len() != meta.len() || current.modified().ok() != meta.modified().ok() {
             return Err(still_writing_error(&raw(), english));
         }
         let trimmed = prefix.complete < meta.len();
+        let main_samples = prefix.video_samples;
         let mut end = prefix.complete;
         let recovered;
         let source = if trimmed {
@@ -162,6 +179,32 @@ impl Clip {
             )
         })?;
         let _ = fs::remove_file(source);
+        if output != self.output {
+            if fs::symlink_metadata(&self.output).is_ok_and(|m| m.is_file() && m.len() == 0) {
+                let _ = fs::remove_file(&self.output);
+            }
+        } else if let Some(path) = &opening {
+            if let Some(message) = &mut problem {
+                match extra_opening(path, main_samples) {
+                    Ok(Some(extra)) => message.push_str(&format!(
+                        "\n{}\n{}",
+                        pick(
+                            "另有无声开头片段保留在",
+                            "Additional silent opening footage retained at"
+                        ),
+                        extra.display()
+                    )),
+                    Ok(None) => {}
+                    Err(err) => message.push_str(&format!(
+                        "\n{} ({err})\n{}",
+                        pick("开头片段未能修复", "Couldn’t repair the opening footage."),
+                        retained_source_note(path, english)
+                    )),
+                }
+            } else {
+                let _ = fs::remove_file(path);
+            }
+        }
         let _ = fs::remove_dir(stage);
         if let Some(reason) = problem {
             let mut message = format!(
@@ -180,6 +223,82 @@ impl Clip {
         }
         Ok(())
     }
+}
+
+struct Video {
+    meta: fs::Metadata,
+    prefix: mp4::Prefix,
+}
+
+// The writer may have saved only half a second with audio. Keep any
+// additional frames in a playable file without a duplicate history entry.
+fn extra_opening(path: &Path, main_samples: u32) -> io::Result<Option<PathBuf>> {
+    match inspect_video(path) {
+        Ok(Some(video)) if video.prefix.video_samples > main_samples => {
+            if video.prefix.complete < video.meta.len() {
+                return copy_recording(path, video.prefix).map(|(copy, _)| Some(copy));
+            }
+            Ok(Some(path.to_owned()))
+        }
+        Ok(_) => {
+            fs::remove_file(path)?;
+            Ok(None)
+        }
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+// While Pulse is starting the video encoder can commit fragments before
+// the main writer opens its MP4. A complete main fragment always wins.
+fn select_video<'a>(
+    output: &'a Path,
+    opening: Option<&'a Path>,
+) -> (&'a Path, io::Result<Option<Video>>) {
+    use io::ErrorKind::{InvalidData, InvalidInput, NotFound};
+    let main = inspect_video(output);
+    let needs_opening = match &main {
+        Ok(Some(video)) => video.prefix.complete == 0,
+        Ok(None) => true,
+        Err(e) => matches!(e.kind(), NotFound | InvalidData),
+    };
+    if let Some(path) = opening.filter(|_| needs_opening) {
+        match inspect_video(path) {
+            Ok(Some(video)) if video.prefix.complete > 0 || !matches!(main, Ok(Some(_))) => {
+                return (path, Ok(Some(video)));
+            }
+            Ok(None) => {
+                let _ = fs::remove_file(path);
+            }
+            // A transient error must keep the receipt for a future retry.
+            Err(e) if !matches!(e.kind(), NotFound | InvalidData | InvalidInput) => {
+                return (path, Err(e));
+            }
+            _ => {}
+        }
+    }
+    (output, main)
+}
+
+fn inspect_video(path: &Path) -> io::Result<Option<Video>> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    if meta.len() == 0 {
+        return Ok(None);
+    }
+    Ok(Some(Video {
+        meta,
+        prefix: mp4::valid_prefix(path)?,
+    }))
 }
 
 fn invalid_recording_path_error(english: bool) -> &'static str {
