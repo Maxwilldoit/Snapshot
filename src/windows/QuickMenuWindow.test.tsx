@@ -120,6 +120,23 @@ describe("快捷菜单：截取自身主窗口", () => {
     expect(screen.queryByText(label)).toBeNull();
   });
 
+  it("设备启动后，命令先于录制事件返回也会显示已开录", async () => {
+    let finish!: (status: RecordingStatus) => void;
+    const { user } = await renderPalette((command) => {
+      if (command === "get_recording_status") return { phase: "idle", target: null, startedAt: null };
+      if (command === "list_capturable_windows") return windowList;
+      if (command === "start_recording") return new Promise<RecordingStatus>((resolve) => { finish = resolve; });
+    });
+    await act(async () => { await emit("palette-opened", "record"); });
+    await user.click(await screen.findByRole("option", { name: /Visual Studio Code/ }));
+    await act(async () => { await emit("recording-changed", { phase: "starting", target: null, startedAt: null }); });
+    expect(screen.getByText("正在启动窗口录屏…")).toBeTruthy();
+    const live = { phase: "recording", target: "Visual Studio Code", startedAt: 123 } satisfies RecordingStatus;
+    await act(async () => { finish(live); });
+    await act(async () => { await emit("recording-changed", live); });
+    expect(screen.getByText("开始录制 Visual Studio Code")).toBeTruthy();
+  });
+
   it("启动命令迟到的成功回包不会覆盖已经停止的录制", async () => {
     let finish!: (status: RecordingStatus) => void;
     const { user } = await renderPalette((command) => {

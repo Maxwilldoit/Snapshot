@@ -331,7 +331,11 @@ export function QuickMenuWindow() {
       const next = stop && current.startedAt != null
         ? await stopCurrentRecording(current.startedAt)
         : await startRecording(item?.id);
-      if (revision === recordingRevision.current) applyRecording(next);
+      // The command can finish between its transition and final status events.
+      // Never overwrite a later stop or a new recording with a delayed reply.
+      const ownTransition = recordingRevision.current === revision + 1
+        && latestRecording.current.phase === (stop ? "saving" : "starting");
+      if (revision === recordingRevision.current || ownTransition) applyRecording(next);
       const latest = latestRecording.current;
       if (token !== runToken.current || latest.phase !== next.phase || latest.startedAt !== next.startedAt) return;
       if (stop) {

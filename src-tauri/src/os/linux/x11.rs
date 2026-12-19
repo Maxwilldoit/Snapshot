@@ -8,13 +8,13 @@ use std::{
 
 use bytes::{Buf, Bytes, BytesMut};
 use x11rb::{
-    connection::Connection,
+    connection::{Connection, RequestConnection},
     errors::ReplyError,
     protocol::{
-        composite::{ConnectionExt as _, Redirect},
-        damage::{ConnectionExt as _, ReportLevel},
-        shm::ConnectionExt as _,
-        xfixes::{ConnectionExt as _, GetCursorImageReply},
+        composite::{self, ConnectionExt as _, Redirect},
+        damage::{self, ConnectionExt as _, ReportLevel},
+        shm::{self, ConnectionExt as _},
+        xfixes::{self, ConnectionExt as _, GetCursorImageReply},
         xproto::{
             Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, ImageFormat,
             ImageOrder, MapState, Pixmap, Rectangle, VisualClass, Window,
@@ -33,12 +33,25 @@ type XResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn connect() -> XResult<RustConnection> {
     let (conn, _) = RustConnection::connect(None)?;
-    let version = conn.composite_query_version(0, 4)?.reply()?;
+    // Issue independent queries together. Every round trip before the first
+    // safe frame also delays opening the audio devices on a busy display.
+    for ext in [
+        composite::X11_EXTENSION_NAME,
+        damage::X11_EXTENSION_NAME,
+        xfixes::X11_EXTENSION_NAME,
+        shm::X11_EXTENSION_NAME,
+    ] {
+        conn.prefetch_extension_information(ext)?;
+    }
+    let version = conn.composite_query_version(0, 4)?;
+    let damage = conn.damage_query_version(1, 1)?;
+    let fixes = conn.xfixes_query_version(2, 0)?;
+    let version = version.reply()?;
     if version.major_version == 0 && version.minor_version < 2 {
         return Err("XComposite 0.2".into());
     }
-    conn.damage_query_version(1, 1)?.reply()?;
-    if conn.xfixes_query_version(2, 0)?.reply()?.major_version < 2 {
+    damage.reply()?;
+    if fixes.reply()?.major_version < 2 {
         return Err("XFixes 2.0".into());
     }
     Ok(conn)
@@ -146,9 +159,8 @@ struct SharedImage {
 
 impl SharedImage {
     fn allocate(conn: &RustConnection, capacity: usize) -> Option<Self> {
-        // Limit the extra surface to one 1080p frame. At 4K faster reads
-        // can overwhelm the encoder and leave hundreds of MiB to drain.
-        if capacity as u64 > super::recording::HD_PIXELS * 4 {
+        // One private surface, bounded by the same pixel budget as the video pipe.
+        if capacity as u64 > super::recording::RAW_BUDGET * 4 {
             return None;
         }
         let version = conn.shm_query_version().ok()?.reply().ok()?;
@@ -209,15 +221,19 @@ impl WindowCapture {
         if window == 0 || setup.roots.iter().any(|screen| screen.root == window) {
             return Err(ui_text("请选择应用窗口", "Select an application window.").into());
         }
-        conn.change_window_attributes(
+        let subscribe = conn.change_window_attributes(
             window,
             &ChangeWindowAttributesAux::new().event_mask(
                 EventMask::STRUCTURE_NOTIFY | EventMask::VISIBILITY_CHANGE | EventMask::EXPOSURE,
             ),
-        )?
-        .check()?;
-        let attrs = conn.get_window_attributes(window)?.reply()?;
-        let geometry = conn.get_geometry(window)?.reply()?;
+        )?;
+        let attrs = conn.get_window_attributes(window)?;
+        let geometry = conn.get_geometry(window)?;
+        let wm_state = conn.intern_atom(false, b"WM_STATE")?;
+        let attrs = attrs.reply()?;
+        subscribe.check()?;
+        let geometry = geometry.reply()?;
+        let wm_state = wm_state.reply()?.atom;
         if attrs.map_state != MapState::VIEWABLE {
             return Err(repaint_error().into());
         }
@@ -246,7 +262,6 @@ impl WindowCapture {
             )
             .into());
         }
-        let wm_state = conn.intern_atom(false, b"WM_STATE")?.reply()?.atom;
         let ancestors = watch_ancestors(&conn, window)?;
         let damage = conn.generate_id()?;
         // Get the initial visible area before redirection. A covering window
@@ -385,17 +400,33 @@ impl WindowCapture {
     }
 
     pub(super) fn frame(&mut self) -> Result<Option<VideoFrame>, String> {
-        self.read().map_err(capture_error)
+        self.frame_reusing(&mut BytesMut::new())
+            .map(|frame| frame.map(|(pixels, _)| pixels))
     }
 
-    fn wait_for_paint(&mut self) -> XResult<Option<VideoFrame>> {
+    pub(super) fn frame_reusing(
+        &mut self,
+        previous: &mut BytesMut,
+    ) -> Result<Option<(VideoFrame, Instant)>, String> {
+        self.read(previous).map_err(capture_error)
+    }
+
+    fn wait_for_paint(&mut self) -> XResult<Option<(VideoFrame, Instant)>> {
         if self.waiting.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(3) {
             return Err(repaint_error().into());
         }
         Ok(None)
     }
 
-    fn pixels(&self, pixmap: Pixmap, offset: i16, width: u16, height: u16) -> XResult<BytesMut> {
+    // A successful SHM request leaves the pixels in the server's segment.
+    // Don't overwrite the last safe frame until we recheck the pixmap below.
+    fn pixels(
+        &self,
+        pixmap: Pixmap,
+        offset: i16,
+        width: u16,
+        height: u16,
+    ) -> XResult<Option<BytesMut>> {
         let size = usize::from(width) * usize::from(height) * 4;
         if let Some(shared) = self.shared.as_ref().filter(|s| s.capacity >= size) {
             let reply = self
@@ -415,9 +446,7 @@ impl WindowCapture {
             if reply.size as usize != size || !matches!(reply.depth, 24 | 32) {
                 return Err(ui_text("画面数据不完整", "A video frame was incomplete.").into());
             }
-            let mut pixels = BytesMut::zeroed(size);
-            shared.file.read_exact_at(&mut pixels, 0)?;
-            return Ok(pixels);
+            return Ok(None);
         }
         // Remote displays, older servers and larger resizes use the same
         // isolated pixmap via the regular X11 transport.
@@ -433,10 +462,10 @@ impl WindowCapture {
                 u32::MAX,
             )?
             .raw_reply()?;
-        image_payload(reply, size)
+        image_payload(reply, size).map(Some)
     }
 
-    fn read(&mut self) -> XResult<Option<VideoFrame>> {
+    fn read(&mut self, previous: &mut BytesMut) -> XResult<Option<(VideoFrame, Instant)>> {
         let attrs = self.conn.get_window_attributes(self.window)?.reply()?;
         self.events()?;
         if attrs.map_state != MapState::VIEWABLE {
@@ -496,6 +525,9 @@ impl WindowCapture {
             (self.surface.width, self.surface.height, self.surface.border);
         let offset = i16::try_from(border)?;
         self.surface.dirty = false;
+        // Timestamp the GetImage request, before copying a large pixmap
+        // across X11 and blending the cursor can delay it by another frame.
+        let captured = Instant::now();
         let result = self.pixels(pixmap, offset, width, height);
         // A map or resize can race NameWindowPixmap/GetImage. A destroyed
         // XID must never be rebound to a new window that reused its number.
@@ -503,20 +535,40 @@ impl WindowCapture {
         if self.surface.pixmap != Some(pixmap) {
             return Ok(None);
         }
-        let mut raw = result?;
-        if raw.len() != usize::from(width) * usize::from(height) * 4 {
-            return Err(ui_text("画面数据不完整", "A video frame was incomplete.").into());
-        }
+        let size = usize::from(width) * usize::from(height) * 4;
+        let mut raw = match (result?, &self.shared) {
+            (Some(raw), _) if raw.len() == size => raw,
+            (None, Some(shared)) => {
+                let mut pixels = if previous.len() == size {
+                    std::mem::take(previous)
+                } else {
+                    // A large allocation can begin 16 bytes into a page.
+                    // That offset made each 4K SHM read take 15 ms instead
+                    // of 4 ms on x86-64. Align the reusable storage once.
+                    const ALIGN: usize = 64;
+                    let mut storage = BytesMut::zeroed(size + ALIGN - 1);
+                    storage.advance(storage.as_ptr().align_offset(ALIGN));
+                    storage.truncate(size);
+                    storage
+                };
+                shared.file.read_exact_at(&mut pixels, 0)?;
+                pixels
+            }
+            _ => return Err(ui_text("画面数据不完整", "A video frame was incomplete.").into()),
+        };
         if let Some((x, y, image)) = cursor {
             draw_cursor(&mut raw, width, height, x, y, &image);
         }
         self.cursor = position;
         self.waiting = None;
-        Ok(Some(VideoFrame {
-            width: width.into(),
-            height: height.into(),
-            raw,
-        }))
+        Ok(Some((
+            VideoFrame {
+                width: width.into(),
+                height: height.into(),
+                raw,
+            },
+            captured,
+        )))
     }
 
     // A pointer inside the window's bounding box can belong to the window
