@@ -9,6 +9,7 @@ use fast_image_resize::{
     images::{Image, ImageRef},
     FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
 };
+use parking_lot::Mutex;
 use std::io::Write;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::OpenOptionsExt;
@@ -17,7 +18,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,8 @@ use super::session::{display_server_label, is_wayland_session, x11_display};
 use super::x11::{self, WindowCapture};
 
 mod capture_time;
+mod codec;
+use codec::Codec;
 mod mixed_mp4;
 
 /// 录制后端。
@@ -175,7 +178,7 @@ fn supports_format(listing: &str, name: &str, required: &str) -> bool {
 #[derive(Clone, Copy)]
 enum PacketPipe {
     Nut,
-    NutWithOpening,
+    NutWithOpening { packet_filter: bool },
 }
 
 #[derive(Clone, Copy)]
@@ -188,7 +191,7 @@ struct FfmpegFeatures {
 }
 
 // Refresh when the UI checks recording availability. Do not start FFmpeg
-// twice more between selecting a window and opening the microphone. Only
+// again between selecting a window and opening the microphone. Only
 // executable features are reusable. Resolve the actual devices on every start.
 fn ffmpeg_features(refresh: bool) -> std::io::Result<FfmpegFeatures> {
     static FEATURES: parking_lot::Mutex<Option<FfmpegFeatures>> = parking_lot::Mutex::new(None);
@@ -208,7 +211,19 @@ fn ffmpeg_features(refresh: bool) -> std::io::Result<FfmpegFeatures> {
     };
     let packet_pipe = support("nut", "DE").then(|| {
         if support("tee", "E") {
-            PacketPipe::NutWithOpening
+            // A tee muxer can exist without the packet-drop expression (e.g.
+            // Ubuntu 22.04). With onfail=ignore this silently writes only
+            // the MP4 header, losing the opening if audio fails to start.
+            let packet_filter = Command::new("ffmpeg")
+                .args(["-hide_banner", "-h", "bsf=noise"])
+                .output()
+                .is_ok_and(|help| {
+                    help.status.success()
+                        && String::from_utf8_lossy(&help.stdout)
+                            .lines()
+                            .any(|line| line.split_whitespace().next() == Some("-drop"))
+                });
+            PacketPipe::NutWithOpening { packet_filter }
         } else {
             PacketPipe::Nut
         }
@@ -311,7 +326,7 @@ fn microphone_source(sources: &[String]) -> Result<String, String> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct AudioDevices {
     pub(super) system: Option<String>,
     pub(super) microphone: Option<String>,
@@ -407,11 +422,16 @@ fn add_audio_output(args: &mut Vec<String>, count: usize, origin: Option<&str>) 
         // On a cold source Pulse's estimated latency can change by hundreds of
         // milliseconds during the first packets. Feeding those jumps straight
         // into async resampling inserts silence or drops part of the first word.
-        // Keep prompt sources on their own timestamps even if the other source
-        // takes seconds. Clock the opening by the samples actually delivered.
+        // The wall clock is read when the filter runs, *after* the video
+        // header and both inputs arrive. A busy 4K encoder can queue several
+        // hundred ms of valid PCM there. Moving those packets to "now" makes
+        // the resampler discard the same amount of speech at the 2 s handoff.
+        // Keep the device clock for streams starting within 0.5 s, even
+        // when the other audio device is still waking up.
+        // A late device wake can still need the arrival-time correction.
         let opening = origin.map_or_else(String::new, |offset| {
             format!(
-                "asetpts='if(eq(N,0),st(0,if(gt(STARTPTS*TB,0.25),\
+                "asetpts='if(eq(N,0),st(0,if(gt(STARTPTS*TB,0.5),\
                  max(STARTPTS,(time(0){offset}-NB_SAMPLES/SR)/TB),STARTPTS)));\
                  if(lt(N,2*SR),ld(0)+N/SR/TB,PTS)',"
             )
@@ -499,6 +519,7 @@ impl VideoInput {
 }
 
 fn encoder_args(
+    codec: &Codec,
     input: VideoInput,
     width: u32,
     height: u32,
@@ -521,6 +542,7 @@ fn encoder_args(
         args
     };
     let mut args = command();
+    codec.device_args(&mut args);
     let direct_audio = count > 0 && !split;
     let queue = if direct_audio {
         // Minimal FFmpeg builds may have only rawvideo and Pulse inputs.
@@ -572,36 +594,15 @@ fn encoder_args(
             // Keep the capture clock without filling gaps with duplicates.
             args.extend(["-enc_time_base:v".into(), format!("1:{VIDEO_FPS}")]);
         }
-        "format=yuv420p,setpts='if(eq(N,0),0,PTS)'".to_owned()
+        "setpts='if(eq(N,0),0,PTS)'".to_owned()
     } else {
-        format!("format=yuv420p,fps={VIDEO_FPS}:start_time=0")
+        format!("fps={VIDEO_FPS}:start_time=0")
     };
-    args.extend([
-        "-filter_threads".into(),
-        "2".into(),
-        "-vf".into(),
-        filter,
-        "-c:v".into(),
-        "libx264".into(),
-        "-threads:v".into(),
-        "4".into(),
-        "-preset".into(),
-        "veryfast".into(),
-        "-pix_fmt".into(),
-        "yuv420p".into(),
-        "-crf".into(),
-        "23".into(),
-    ]);
-    if variable_rate.is_some() || devices.dual() {
-        // Don't hold a lookahead queue of full-size frames. The audio writer
-        // also needs the video header before it can report the first mix.
-        args.extend([
-            "-tune".into(),
-            "zerolatency".into(),
-            "-x264-params".into(),
-            "ref=2".into(),
-        ]);
-    }
+    codec.encode_args(
+        &mut args,
+        &filter,
+        variable_rate.is_some() || devices.dual(),
+    );
     let video = if direct_audio { count } else { 0 };
     args.extend([
         "-map".into(),
@@ -781,13 +782,20 @@ fn write_screen_frame_error(error: &dyn std::fmt::Display, english: bool) -> Str
 }
 
 struct MixedOutput {
-    started: mpsc::Receiver<()>,
     finished: mpsc::Receiver<std::io::Result<()>>,
     writer: thread::JoinHandle<()>,
 }
 
+#[derive(Default)]
+struct InputProgress {
+    stalled_at: OnceLock<Instant>,
+    writing_raw: AtomicBool,
+}
+
 struct Encoder {
     child: Child,
+    input: Arc<InputProgress>,
+    opening: Option<mpsc::Receiver<std::io::Result<()>>>,
     diagnostic: mpsc::Receiver<String>,
     mixed: Option<MixedOutput>,
 }
@@ -795,8 +803,40 @@ struct Encoder {
 impl Encoder {
     fn finish(&mut self, timeout: Duration, english: bool) -> Result<(), String> {
         let begin = Instant::now();
-        let status = wait_for_child(&mut self.child, timeout, english)
+        let pid = self.child.id();
+        let mut interrupted = None;
+        let expired = || {
+            // Rawvideo gets the time at the end of the read. Completing a
+            // blocked frame after Stop can include seconds of new microphone
+            // audio via -shortest. Let FFmpeg drain only the earlier packets.
+            if interrupted.is_none()
+                && begin.elapsed() >= Duration::from_millis(100)
+                && self.input.writing_raw.load(Ordering::Acquire)
+            {
+                // SAFETY: wait_for_child just checked this owned child is
+                // unreaped. Its PID cannot be reused until we reap it.
+                unsafe { libc::kill(pid as libc::pid_t, libc::SIGINT) };
+                interrupted = Some(Instant::now());
+            }
+            // The pump can detect a stalled socket while Stop owns the
+            // child. Keep the full drain budget when input closed normally.
+            begin.elapsed() >= timeout
+                || interrupted.is_some_and(|t| t.elapsed() >= Duration::from_secs(2))
+                || self
+                    .input
+                    .stalled_at
+                    .get()
+                    .is_some_and(|t| t.elapsed() >= Duration::from_millis(250))
+        };
+        let status = wait_for_child(&mut self.child, expired, english)
             .map_err(|e| wait_ffmpeg_error(&e, english))?;
+        // Wait for the last mirrored bytes before inspecting either file.
+        if let Some(opening) = self.opening.take() {
+            opening
+                .recv_timeout(timeout.saturating_sub(begin.elapsed()))
+                .map_err(|e| wait_ffmpeg_error(&e, english))?
+                .map_err(|e| wait_ffmpeg_error(&e, english))?;
+        }
         // The sink drains the pipe until EOF. Surface a disk error before
         // any secondary broken-pipe diagnostic reported by FFmpeg.
         if let Some(mixed) = &self.mixed {
@@ -826,18 +866,19 @@ impl Drop for Encoder {
     }
 }
 
-pub struct ActiveRecording {
+struct Encoders {
     video: Encoder,
     mux: Option<Encoder>,
-    portal: Option<PortalRecorder>,
-    stop_flag: Arc<AtomicBool>,
-    pump: Option<thread::JoinHandle<Result<(), String>>>,
+    hardware: bool,
 }
 
-impl ActiveRecording {
-    pub fn exit_reason(&mut self) -> Option<String> {
-        // The actual capture error is returned by stop() after joining the pump.
-        // Keep blocking X11 calls off the watchdog's recorder lock.
+impl Encoders {
+    fn exit_reason(&mut self) -> Option<String> {
+        // The pump still owns the capture source and the rejected frame. Let
+        // it drain the old muxer and replace a failed GPU before stopping.
+        if self.hardware && matches!(self.video.child.try_wait(), Ok(Some(_))) {
+            return None;
+        }
         for process in self.mux.iter_mut().chain([&mut self.video]) {
             // A full disk can close the sink before FFmpeg tries to flush
             // the next fragment. Stop now and let finish() report the I/O error.
@@ -857,6 +898,64 @@ impl ActiveRecording {
                 Ok(None) => {}
             }
         }
+        None
+    }
+
+    fn finish(mut self, switching: bool, english: bool) -> Result<(), String> {
+        let timeout = Duration::from_secs(if switching { 5 } else { 45 });
+        let start = Instant::now();
+        let video = self.video.finish(
+            if switching {
+                Duration::from_millis(250)
+            } else if self.hardware {
+                // The user may have stopped while a device was already hung.
+                // Keep the full drain budget for any independent audio muxer.
+                Duration::from_secs(8)
+            } else {
+                timeout
+            },
+            english,
+        );
+        // Even after a driver crash, drain already encoded packets. A muxer
+        // which never saw a NUT header has no packets to finalize.
+        if let Some(mut writer) = self.mux {
+            if let Err(error) = writer.finish(timeout.saturating_sub(start.elapsed()), english) {
+                if !switching || video.is_ok() || !codec::missing_video_header(&error) {
+                    return Err(error);
+                }
+            }
+        }
+        if switching {
+            if let Err(detail) = &video {
+                if codec::storage_or_input_error(detail) {
+                    return video;
+                }
+                eprintln!("snapshot: video encoder failed: {detail}");
+            }
+            return Ok(());
+        }
+        video
+    }
+}
+
+type SharedEncoders = Arc<Mutex<Option<Encoders>>>;
+
+pub struct ActiveRecording {
+    encoders: SharedEncoders,
+    started: mpsc::Receiver<()>,
+    portal: Option<PortalRecorder>,
+    stopped_at: Arc<OnceLock<Instant>>,
+    pump: Option<thread::JoinHandle<Result<(), String>>>,
+}
+
+impl ActiveRecording {
+    pub fn exit_reason(&mut self) -> Option<String> {
+        // Never wait for a driver or the muxer under the recorder lock.
+        if let Some(mut guard) = self.encoders.try_lock() {
+            if let Some(reason) = guard.as_mut().and_then(Encoders::exit_reason) {
+                return Some(reason);
+            }
+        }
         self.pump
             .as_ref()
             .filter(|p| p.is_finished())
@@ -868,7 +967,7 @@ impl ActiveRecording {
 
     pub fn stop(mut self) -> Result<(), String> {
         let english = crate::interface_is_english();
-        self.stop_flag.store(true, Ordering::SeqCst);
+        self.stopped_at.get_or_init(Instant::now);
         let mut stop_error = None;
         let mut session_closed = false;
         if let Some(recorder) = self.portal.take() {
@@ -879,15 +978,8 @@ impl ActiveRecording {
         }
         // Wait for ffmpeg before joining: a blocked pipe write needs the child
         // to exit (or time out) before it can return.
-        let timeout = Duration::from_secs(45);
-        let start = Instant::now();
-        let video = self.video.finish(timeout, english);
-        // Always let the writer drain any complete packets, even on encoder
-        // failure. Its disk error is more useful than an upstream broken pipe.
-        if let Some(writer) = &mut self.mux {
-            writer.finish(timeout.saturating_sub(start.elapsed()), english)?;
-        }
-        video?;
+        let encoders = self.encoders.lock().take();
+        let saved = encoders.map_or(Ok(()), |set| set.finish(false, english));
         if let Some(pump) = self.pump.take() {
             if let Err(error) = pump.join().unwrap_or_else(|_| {
                 Err(if english {
@@ -905,27 +997,27 @@ impl ActiveRecording {
                 });
             }
         }
+        saved?;
         stop_error.map_or(Ok(()), Err)
     }
 }
 
 impl Drop for ActiveRecording {
     fn drop(&mut self) {
-        self.stop_flag.store(true, Ordering::SeqCst);
+        self.stopped_at.get_or_init(Instant::now);
     }
 }
 
 fn wait_for_child(
     child: &mut Child,
-    timeout: Duration,
+    mut expired: impl FnMut() -> bool,
     english: bool,
 ) -> Result<std::process::ExitStatus, String> {
-    let deadline = Instant::now() + timeout;
     loop {
         if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
             return Ok(status);
         }
-        if Instant::now() >= deadline {
+        if expired() {
             let _ = child.kill();
             let _ = child.wait();
             return Err(if english {
@@ -978,11 +1070,7 @@ pub fn start_recording(
         // Keep pumping the window and the first available input while the
         // other device wakes up. The UI stays in Starting until the actual
         // output advances, including when both inputs deliver digital silence.
-        let writer = active.mux.as_mut().unwrap_or(&mut active.video);
-        let started = writer
-            .mixed
-            .as_ref()
-            .is_some_and(|output| output.started.recv_timeout(Duration::from_secs(4)).is_ok());
+        let started = active.started.recv_timeout(Duration::from_secs(4)).is_ok();
         if !started {
             if let Some(reason) = active.exit_reason() {
                 return Err(active.stop().err().unwrap_or(reason));
@@ -996,17 +1084,47 @@ pub fn start_recording(
     Ok((active, devices.warning))
 }
 
+// When FFmpeg cannot limit packets, consume eight 250 ms fragments from
+// the tee's optional output, then disconnect that output. Stream bytes as
+// they arrive so a crash still leaves the last complete frames on disk.
+fn write_opening(mut input: impl std::io::Read, mut file: impl Write) -> std::io::Result<()> {
+    use std::io::{self, Read};
+    let mut fragments = 0;
+    while fragments < 8 {
+        let mut header = [0u8; 8];
+        match input.read_exact(&mut header) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
+            Err(e) => return Err(e),
+        }
+        let len = u32::from_be_bytes(header[..4].try_into().unwrap());
+        if len < 8 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        file.write_all(&header)?;
+        let bytes = u64::from(len - 8);
+        if io::copy(&mut input.by_ref().take(bytes), &mut file)? != bytes {
+            break;
+        }
+        if &header[4..] == b"mdat" {
+            fragments += 1;
+        }
+    }
+    Ok(())
+}
+
 fn configure_output(
     cmd: &mut Command,
     output: &Path,
     pipe: Option<PacketPipe>,
-) -> Result<(), String> {
+) -> Result<Option<mpsc::Receiver<std::io::Result<()>>>, String> {
+    let mut opening = None;
     // Both NUT paths keep negative DTS and omit the growing seek index.
     match pipe {
-        Some(PacketPipe::NutWithOpening) => {
+        Some(PacketPipe::NutWithOpening { packet_filter }) => {
             // Pulse can stall the muxer before it writes a single byte. Mirror
-            // up to two seconds of the same encoded packets in short fragments.
-            // The noise filter only drops later packets on the secondary output.
+            // about two seconds of the same packets in short fragments.
+            // Prefer a direct file so FFmpeg can drain even if the app exits.
             // Pass an fd so even a path containing tee delimiters is safe.
             let file = std::fs::File::options()
                 .create_new(true)
@@ -1014,11 +1132,29 @@ fn configure_output(
                 .mode(0o600)
                 .open(opening_path(output))
                 .map_err(|e| format!("{e}\n{}", output.display()))?;
-            let fd = inherit_file(cmd, file);
-            let packets = VIDEO_FPS * 2;
+            let (fd, filter) = if packet_filter {
+                let packets = VIDEO_FPS * 2;
+                (
+                    inherit_file(cmd, file),
+                    format!("bsfs/v=noise=drop=floor(n/{packets})+floor(pts*tb/2):"),
+                )
+            } else {
+                let (read, write) = std::io::pipe().map_err(|e| e.to_string())?;
+                let (done, finished) = mpsc::sync_channel(1);
+                thread::Builder::new()
+                    .spawn(move || {
+                        let _ = done.send(write_opening(read, file));
+                    })
+                    .map_err(|e| e.to_string())?;
+                opening = Some(finished);
+                (
+                    inherit_file(cmd, OwnedFd::from(write).into()),
+                    String::new(),
+                )
+            };
             cmd.args(["-flags:v", "+global_header", "-f", "tee"])
                 .arg(format!(
-                    "[f=mp4:bsfs/v=noise=drop=floor(n/{packets})+floor(pts*tb/2):movflags={MP4_FLAGS}:frag_duration=250000:flush_packets=1:onfail=ignore]pipe:{fd}|\
+                    "[f=mp4:{filter}movflags={MP4_FLAGS}:frag_duration=250000:flush_packets=1:onfail=ignore]pipe:{fd}|\
                      [f=nut:write_index=0:avoid_negative_ts=disabled:flush_packets=1]pipe:1"
                 ))
                 .stdout(Stdio::piped());
@@ -1044,38 +1180,40 @@ fn configure_output(
     if !matches!(pipe, Some(PacketPipe::Nut)) {
         protect_output(cmd, output);
     }
-    Ok(())
+    Ok(opening)
 }
 
 fn spawn_encoder(
     mut cmd: Command,
     output: &Path,
     pipe: Option<PacketPipe>,
-    mixing: bool,
+    mix_ready: Option<mpsc::SyncSender<()>>,
     large_window_video: bool,
 ) -> Result<Encoder, String> {
-    if mixing {
+    if mix_ready.is_some() {
         // Older Pulse inputs don't request low device latency when given
         // an explicit fragment size. Limit the request to this child.
         cmd.env("PULSE_LATENCY_MSEC", "20");
     }
     cmd.args(["-loglevel", "error", "-nostats", "-flush_packets", "1"])
         .stderr(Stdio::piped());
-    let sink = if mixing {
+    let mut opening = None;
+    let sink = if let Some(ready) = mix_ready {
         debug_assert!(pipe.is_none());
         cmd.args(["-movflags", MP4_FLAGS, "-f", "mp4", "pipe:1"])
             .stdout(Stdio::piped());
         protect_output(&mut cmd, output);
-        Some(
+        Some((
+            ready,
             std::fs::File::options()
                 .create_new(true)
                 .write(true)
                 .mode(0o600)
                 .open(output)
                 .map_err(|e| format!("{e}\n{}", output.display()))?,
-        )
+        ))
     } else {
-        configure_output(&mut cmd, output, pipe)?;
+        opening = configure_output(&mut cmd, output, pipe)?;
         None
     };
     // Ask ffmpeg to close the file if the parent dies, including the race before prctl.
@@ -1106,6 +1244,7 @@ fn spawn_encoder(
         }
         match cmd.spawn() {
             Ok(mut child) => {
+                drop(cmd); // Do not keep a second copy of the opening pipe open.
                 let stderr = child.stderr.take();
                 let _ = ready.send(Ok(child));
                 if let Some(stderr) = stderr {
@@ -1120,23 +1259,20 @@ fn spawn_encoder(
     let mut child = receiver.recv().map_err(|_| {
         crate::ui_text("ffmpeg 启动线程意外退出", "ffmpeg stopped during startup.").to_string()
     })??;
-    let mixed = if let Some(file) = sink {
+    let mixed = if let Some((tx, file)) = sink {
         let packets = child.stdout.take().expect("piped MP4 output");
-        let (tx, started) = mpsc::sync_channel(1);
         let (done, finished) = mpsc::sync_channel(1);
         let writer = thread::spawn(move || {
             let _ = done.send(mixed_mp4::write(packets, file, tx));
         });
-        Some(MixedOutput {
-            started,
-            finished,
-            writer,
-        })
+        Some(MixedOutput { finished, writer })
     } else {
         None
     };
     Ok(Encoder {
         child,
+        input: Arc::default(),
+        opening,
         diagnostic,
         mixed,
     })
@@ -1221,6 +1357,189 @@ fn video_pacer(command: &mut Command) -> Option<impl FnMut(Duration)> {
     })
 }
 
+type Pacer = Box<dyn FnMut(Duration) + Send>;
+
+const HARDWARE_WRITE_TIMEOUT: Duration = Duration::from_millis(750);
+
+struct FramePipe {
+    stdin: std::fs::File,
+    progress: Arc<InputProgress>,
+    write_deadline: Option<Instant>,
+    start: Instant,
+    pace: Option<Pacer>,
+}
+
+impl Write for FramePipe {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        // Linux may return a partial count on SO_SNDTIMEO. Don't let
+        // write_all start a second full timeout for the same stalled frame.
+        let result = if self.write_deadline.is_some_and(|t| Instant::now() >= t) {
+            Err(std::io::ErrorKind::TimedOut.into())
+        } else {
+            self.stdin.write(bytes)
+        };
+        result.inspect_err(|error| {
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) {
+                self.progress.stalled_at.get_or_init(Instant::now);
+            }
+        })
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stdin.flush()
+    }
+}
+
+struct StreamConfig {
+    input: VideoInput,
+    width: u32,
+    height: u32,
+    devices: AudioDevices,
+    variable_rate: Option<&'static str>,
+    progress: bool,
+    ready: mpsc::SyncSender<()>,
+}
+
+impl StreamConfig {
+    fn launch(&self, codec: &Codec, output: &Path) -> Result<(Encoders, FramePipe), String> {
+        let input = self.input;
+        let devices = &self.devices;
+        let hardware = *codec != Codec::X264;
+        let start = Instant::now();
+        let (args, writer_args) = encoder_args(
+            codec,
+            input,
+            self.width,
+            self.height,
+            devices,
+            wallclock_origin_offset().as_deref(),
+            self.variable_rate,
+        );
+        let mut command = Command::new("ffmpeg");
+        command.args(args).stdin(Stdio::piped());
+        // In this path the video process has no audio streams, so the
+        // reported output timestamp always belongs to the video.
+        let pace = if self.progress && matches!(input, VideoInput::TimedWindow) {
+            video_pacer(&mut command).map(|pace| Box::new(pace) as Pacer)
+        } else {
+            None
+        };
+        // Bound writes to a stalled driver. Large window frames also
+        // benefit from the socket buffer on rawvideo-only FFmpeg builds,
+        // where finishing a read late pushes video behind live audio.
+        let pair = if hardware {
+            Some(UnixStream::pair().map_err(|e| e.to_string())?)
+        } else if self.variable_rate.is_some() {
+            UnixStream::pair().ok()
+        } else {
+            None
+        };
+        let stream = if let Some((read, write)) = pair {
+            if hardware {
+                write
+                    .set_write_timeout(Some(HARDWARE_WRITE_TIMEOUT))
+                    .map_err(|e| e.to_string())?;
+                if writer_args.is_none() {
+                    command.args(["-frag_duration", "500000"]);
+                }
+            } else if writer_args.is_some() {
+                // This process only encodes video. Allow slow x264 frames
+                // to make progress, but don't block forever if the consumer
+                // stops reading. SO_SNDTIMEO returns a partial count on
+                // progress, and WouldBlock only when no byte was accepted.
+                write
+                    .set_write_timeout(Some(Duration::from_secs(2)))
+                    .map_err(|e| e.to_string())?;
+            }
+            command.stdin(Stdio::from(OwnedFd::from(read)));
+            Some(OwnedFd::from(write))
+        } else {
+            None
+        };
+        let ready = devices.dual().then(|| self.ready.clone());
+        let mut video = spawn_encoder(
+            command,
+            output,
+            writer_args.as_ref().and(devices.packet_pipe),
+            ready.clone().filter(|_| writer_args.is_none()),
+            pace.is_some(),
+        )?;
+        let mux = if let Some(args) = writer_args {
+            let packets = video.child.stdout.take().ok_or_else(|| {
+                crate::ui_text("无法读取编码画面", "Couldn’t read the encoded video.").to_string()
+            })?;
+            let mut writer = Command::new("ffmpeg");
+            writer.args(args).stdin(packets);
+            Some(spawn_encoder(writer, output, None, ready, false)?)
+        } else {
+            None
+        };
+        let stdin = std::fs::File::from(
+            stream
+                .or_else(|| video.child.stdin.take().map(OwnedFd::from))
+                .ok_or_else(|| {
+                    crate::ui_text("ffmpeg stdin 不可用", "Couldn’t send frames to ffmpeg.")
+                        .to_string()
+                })?,
+        );
+        let progress = Arc::clone(&video.input);
+        Ok((
+            Encoders {
+                video,
+                mux,
+                hardware,
+            },
+            FramePipe {
+                stdin,
+                progress,
+                write_deadline: hardware.then_some(start),
+                start,
+                pace,
+            },
+        ))
+    }
+
+    fn write(
+        &self,
+        pipe: &mut FramePipe,
+        frame: &[u8],
+        timestamp: Option<Instant>,
+    ) -> Result<(), String> {
+        if let Some(deadline) = &mut pipe.write_deadline {
+            *deadline = Instant::now() + HARDWARE_WRITE_TIMEOUT;
+        }
+        let time = timestamp.map_or(Duration::ZERO, |t| t.saturating_duration_since(pipe.start));
+        let result = if timestamp.is_none() && matches!(self.input, VideoInput::TimedWindow) {
+            pipe.write_all(&capture_time::header(self.width, self.height))
+        } else {
+            Ok(())
+        };
+        let raw_audio = matches!(self.input, VideoInput::Raw(_))
+            && (self.devices.system.is_some() || self.devices.microphone.is_some());
+        if raw_audio {
+            pipe.progress.writing_raw.store(true, Ordering::Release);
+        }
+        let result = result.and_then(|()| self.input.write(pipe, frame, time));
+        if raw_audio {
+            pipe.progress.writing_raw.store(false, Ordering::Release);
+        }
+        result.map_err(|error| {
+            if timestamp.is_none() {
+                write_first_frame_error(&error, crate::interface_is_english())
+            } else {
+                write_screen_frame_error(&error, crate::interface_is_english())
+            }
+        })?;
+        if let Some(pace) = pipe.pace.as_mut().filter(|_| timestamp.is_some()) {
+            pace(time);
+        }
+        Ok(())
+    }
+}
+
 fn start_stream(
     mut source: FrameSource,
     portal: Option<PortalRecorder>,
@@ -1239,90 +1558,81 @@ fn start_stream(
         FrameSource::Window(_) => (VideoInput::Raw("bgr0"), None, false),
         FrameSource::Portal { .. } => (VideoInput::Raw("rgba"), None, false),
     };
-    let start = Instant::now();
-    let (args, writer_args) = encoder_args(
+    let pixel_format = match input {
+        VideoInput::TimedWindow => "bgr0",
+        VideoInput::Raw(format) => format,
+    };
+    let codec = Codec::preferred(latest.width, latest.height, pixel_format);
+    let (ready, started) = mpsc::sync_channel(1);
+    let config = StreamConfig {
         input,
-        latest.width,
-        latest.height,
-        devices,
-        wallclock_origin_offset().as_deref(),
+        width: latest.width,
+        height: latest.height,
         variable_rate,
-    );
-    let mut command = Command::new("ffmpeg");
-    command.args(args).stdin(Stdio::piped());
-    // In this path the video process has no audio streams, so the
-    // reported output timestamp always belongs to the video.
-    let mut pace = if progress && matches!(input, VideoInput::TimedWindow) {
-        video_pacer(&mut command)
-    } else {
-        None
+        progress,
+        devices: devices.clone(),
+        ready,
     };
-    // A stream socket takes fewer wakeups per 4K frame. Only use it
-    // where encoder progress bounds the number of frames in flight.
-    let stream = if pace.is_some() {
-        UnixStream::pair().ok().map(|(read, write)| {
-            command.stdin(Stdio::from(OwnedFd::from(read)));
-            OwnedFd::from(write)
-        })
-    } else {
-        None
-    };
-    let mut video = spawn_encoder(
-        command,
-        output,
-        writer_args.as_ref().and(devices.packet_pipe),
-        devices.dual() && writer_args.is_none(),
-        pace.is_some(),
-    )?;
-    let mux = if let Some(args) = writer_args {
-        let packets = video.child.stdout.take().ok_or_else(|| {
-            crate::ui_text("无法读取编码画面", "Couldn’t read the encoded video.").to_string()
-        })?;
-        let mut writer = Command::new("ffmpeg");
-        writer.args(args).stdin(packets);
-        Some(spawn_encoder(writer, output, None, devices.dual(), false)?)
-    } else {
-        None
-    };
-    let mut stdin = std::fs::File::from(
-        stream
-            .or_else(|| video.child.stdin.take().map(OwnedFd::from))
-            .ok_or_else(|| {
-                crate::ui_text("ffmpeg stdin 不可用", "Couldn’t send frames to ffmpeg.").to_string()
-            })?,
-    );
-    let header = match input {
-        VideoInput::Raw(_) => Ok(()),
-        VideoInput::TimedWindow => {
-            stdin.write_all(&capture_time::header(latest.width, latest.height))
+    let (processes, pipe) = config.launch(&codec, output)?;
+    let hardware = processes.hardware;
+    let mut retry = Some(crate::recording::software_output(output));
+    let encoders = Arc::new(Mutex::new(Some(processes)));
+    let stopped_at = Arc::new(OnceLock::new());
+    let closed = portal.as_ref().map(PortalRecorder::session_closed_flag);
+    let writers = Arc::clone(&encoders);
+    let stopping = Arc::clone(&stopped_at);
+    let mut feed = Some(pipe);
+    let mut write = move |frame: &[u8], time: Option<Instant>, live: bool| {
+        let pipe = feed.as_mut().unwrap();
+        let Err(error) = config.write(pipe, frame, time) else {
+            return Ok(());
+        };
+        if !hardware && pipe.progress.stalled_at.get().is_none() {
+            return Err(error);
         }
+        let cancelled = || {
+            stopping.get().is_some()
+                || closed
+                    .as_ref()
+                    .is_some_and(|flag| flag.load(Ordering::SeqCst))
+        };
+        let Some(next) = retry.take().filter(|_| live && !cancelled()) else {
+            return Err(error);
+        };
+        // Release stdin before competing with stop(), which can be waiting
+        // for EOF. Do not let the watchdog finalize files during this swap.
+        drop(feed.take());
+        let mut guard = writers.lock();
+        let Some(previous) = guard.take() else {
+            return Err(error);
+        };
+        previous.finish(true, crate::interface_is_english())?;
+        if cancelled() {
+            return Err(error);
+        }
+        // Keep the original XComposite/PipeWire source, device selection,
+        // dimensions and frame. Both A/V clocks restart together in part 2.
+        let (software, mut pipe) = config.launch(&Codec::X264, &next)?;
+        *guard = Some(software);
+        drop(guard);
+        config.write(&mut pipe, frame, None)?;
+        feed = Some(pipe);
+        Ok(())
     };
-    if let Err(error) = header.and_then(|()| input.write(&mut stdin, &latest.bytes, Duration::ZERO))
-    {
-        return Err(write_first_frame_error(
-            &error,
-            crate::interface_is_english(),
-        ));
-    }
-    let stop_flag = Arc::new(AtomicBool::new(false));
-    let flag = Arc::clone(&stop_flag);
+    write(&latest.bytes, None, true)?;
+    let stop = Arc::clone(&stopped_at);
     let pump = thread::spawn(move || {
         let mut written = Instant::now();
         let mut next = written;
         let mut outcome = Ok(());
-        let mut write = |frame: &[u8], time: Instant| {
-            input
-                .write(&mut stdin, frame, time.duration_since(start))
-                .map_err(|e| write_screen_frame_error(&e, crate::interface_is_english()))
-        };
-        while !flag.load(Ordering::SeqCst) {
+        while stop.get().is_none() {
             let frame = source.next_frame(&mut next, &mut latest.bytes);
             let captured = match frame {
                 Ok(Some((frame, captured))) => {
                     latest.set(frame)?;
                     captured
                 }
-                _ if flag.load(Ordering::SeqCst) => break,
+                _ if stop.get().is_some() => break,
                 // Keep timestamps and MP4 fragments advancing without sampling
                 // elsewhere when the source is static, hidden or being remapped.
                 Ok(None) if written.elapsed() < Duration::from_millis(500) => continue,
@@ -1332,30 +1642,31 @@ fn start_stream(
                     break;
                 }
             };
-            if flag.load(Ordering::SeqCst) {
+            if stop.get().is_some() {
                 break;
             }
-            write(&latest.bytes, captured)?;
-            if let Some(pace) = pace.as_mut() {
-                pace(captured.duration_since(start));
-            }
+            write(&latest.bytes, Some(captured), true)?;
             written = match input {
                 VideoInput::TimedWindow => captured,
                 VideoInput::Raw(_) => Instant::now(),
             };
         }
-        // A failed shared-memory read may have taken the old pixel buffer.
-        // Don't append an empty block while flushing the good frames.
-        if !latest.bytes.is_empty() && written.elapsed() > FRAME_PERIOD {
-            write(&latest.bytes, Instant::now())?;
+        // A blocked write can finish long after Stop. Don't include that
+        // wait in the last frame, or append an empty block after a failed read.
+        let end = stop.get().copied().unwrap_or_else(Instant::now);
+        if !latest.bytes.is_empty()
+            && end.saturating_duration_since(written) > FRAME_PERIOD
+            && (matches!(input, VideoInput::TimedWindow) || end.elapsed() < FRAME_PERIOD)
+        {
+            write(&latest.bytes, Some(end), false)?;
         }
         outcome // dropping stdin flushes the encoder, including on source loss
     });
     Ok(ActiveRecording {
-        video,
-        mux,
+        encoders,
+        started,
         portal,
-        stop_flag,
+        stopped_at,
         pump: Some(pump),
     })
 }
@@ -1435,7 +1746,99 @@ impl FrameBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
+
+    #[test]
+    fn hardware_timeout_covers_all_writes_of_a_frame() {
+        let (_read, write) = UnixStream::pair().unwrap();
+        let now = Instant::now();
+        let mut pipe = FramePipe {
+            stdin: std::fs::File::from(OwnedFd::from(write)),
+            progress: Arc::default(),
+            write_deadline: Some(now),
+            start: now,
+            pace: None,
+        };
+        let error = pipe.write_all(b"delayed").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(pipe.progress.stalled_at.get().is_some());
+        pipe.write_deadline = None;
+        pipe.write_all(b"software").unwrap();
+    }
+
+    #[test]
+    fn stalled_input_unblocks_stop_but_a_closed_pipe_is_not_a_stall() {
+        let (read, write) = UnixStream::pair().unwrap();
+        write
+            .set_write_timeout(Some(Duration::from_millis(30)))
+            .unwrap();
+        let mut pipe = FramePipe {
+            stdin: std::fs::File::from(OwnedFd::from(write)),
+            progress: Arc::default(),
+            write_deadline: None,
+            start: Instant::now(),
+            pace: None,
+        };
+        pipe.write_all(b"first frame").unwrap();
+        assert!(pipe.progress.stalled_at.get().is_none());
+        let mut encoder = Encoder {
+            child: Command::new("sleep").arg("5").spawn().unwrap(),
+            input: Arc::clone(&pipe.progress),
+            opening: None,
+            diagnostic: mpsc::channel().1,
+            mixed: None,
+        };
+        let pump = thread::spawn(move || {
+            let data = vec![0; 1024 * 1024];
+            while pipe.write_all(&data).is_ok() {}
+            pipe
+        });
+        let start = Instant::now();
+        let error = encoder.finish(Duration::from_secs(4), true).unwrap_err();
+        assert_eq!(
+            error,
+            wait_ffmpeg_error(&"ffmpeg took too long to finish.", true)
+        );
+        assert!(encoder.child.try_wait().unwrap().is_some());
+        assert!(start.elapsed() < Duration::from_secs(3));
+        let mut pipe = pump.join().unwrap();
+        assert!(pipe.progress.stalled_at.get().is_some());
+        drop(read);
+        pipe.progress = Arc::default();
+        assert!(pipe.write_all(b"closed").is_err());
+        assert!(pipe.progress.stalled_at.get().is_none());
+    }
+
+    #[test]
+    fn stopping_interrupts_a_blocked_raw_reader_but_allows_the_muxer_to_drain() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let fixture = |delay: &str| {
+            let mut child = Command::new("sleep");
+            child.arg(delay);
+            // Test runners can inherit an ignored SIGINT from a background
+            // shell. FFmpeg normally installs a handler for this signal.
+            unsafe {
+                child.pre_exec(|| {
+                    libc::signal(libc::SIGINT, libc::SIG_DFL);
+                    Ok(())
+                });
+            }
+            Encoder {
+                child: child.spawn().unwrap(),
+                input: Arc::default(),
+                opening: None,
+                diagnostic: mpsc::channel().1,
+                mixed: None,
+            }
+        };
+        let mut encoder = fixture("5");
+        encoder.input.writing_raw.store(true, Ordering::Release);
+        assert!(encoder.finish(Duration::from_secs(4), true).is_err());
+        assert_eq!(encoder.child.wait().unwrap().signal(), Some(libc::SIGINT));
+
+        let mut mux = fixture("0.25");
+        mux.finish(Duration::from_secs(4), true).unwrap();
+    }
 
     #[test]
     fn odd_and_resized_frames_keep_the_original_pipe_dimensions() {
@@ -1592,9 +1995,38 @@ mod tests {
     }
 
     #[test]
+    fn opening_copy_is_bounded_and_keeps_the_incomplete_media_tail() {
+        let header = b"\x00\x00\x00\x08ftyp\x00\x00\x00\x08moov";
+        let fragment = b"\x00\x00\x00\x08moof\x00\x00\x00\x0cmdatdata";
+        let mut source = header.to_vec();
+        source.extend(fragment.repeat(9));
+        let mut result = Vec::new();
+        write_opening(source.as_slice(), &mut result).unwrap();
+        assert_eq!(result, source[..header.len() + fragment.len() * 8]);
+
+        source.truncate(header.len() + fragment.len() * 2 - 1);
+        result.clear();
+        write_opening(source.as_slice(), &mut result).unwrap();
+        assert_eq!(result, source);
+    }
+
+    #[test]
     #[ignore = "requires FFmpeg with libx264, tee, nut and the noise bitstream filter"]
     fn bounded_opening_matches_the_full_video_frame_for_frame() {
-        let dir = std::env::temp_dir().join(format!("snapshot-tee-|:{}", std::process::id()));
+        check_opening(true);
+    }
+
+    #[test]
+    #[ignore = "requires FFmpeg with libx264, tee and nut"]
+    fn opening_without_a_packet_filter_preserves_the_same_frames() {
+        check_opening(false);
+    }
+
+    fn check_opening(packet_filter: bool) {
+        let dir = std::env::temp_dir().join(format!(
+            "snapshot-tee-{packet_filter}-|:{}",
+            std::process::id()
+        ));
         std::fs::create_dir(&dir).unwrap();
         let output = dir.join("recording.mp4");
         let opening = opening_path(&output);
@@ -1617,8 +2049,17 @@ mod tests {
             "-force_key_frames",
             "0.5,2",
         ]);
-        configure_output(&mut cmd, &output, Some(PacketPipe::NutWithOpening)).unwrap();
+        let copy = configure_output(
+            &mut cmd,
+            &output,
+            Some(PacketPipe::NutWithOpening { packet_filter }),
+        )
+        .unwrap();
         let packets = cmd.output().unwrap();
+        drop(cmd);
+        if let Some(copy) = copy {
+            copy.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        }
         assert!(
             packets.status.success(),
             "{}",
@@ -1653,7 +2094,7 @@ mod tests {
     }
 
     // env mutations must be serialized across tests
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn restore_env(
         old_w: Option<std::ffi::OsString>,
@@ -1817,6 +2258,7 @@ mod tests {
                     ..Default::default()
                 };
                 let (args, mux) = encoder_args(
+                    &Codec::X264,
                     VideoInput::Raw(pixel_format),
                     1920,
                     1080,
@@ -1826,6 +2268,7 @@ mod tests {
                 );
                 assert_eq!(mux.is_some(), offset.is_some());
                 let (large, _) = encoder_args(
+                    &Codec::X264,
                     VideoInput::Raw(pixel_format),
                     3840,
                     2160,
@@ -1873,6 +2316,7 @@ mod tests {
         let input = features.window_input(&silent);
         assert!(matches!(input, VideoInput::TimedWindow));
         let (video, audio) = encoder_args(
+            &Codec::X264,
             input,
             3840,
             2160,
@@ -1910,6 +2354,7 @@ mod tests {
             ..Default::default()
         };
         let (video, audio) = encoder_args(
+            &Codec::X264,
             VideoInput::TimedWindow,
             3840,
             2160,
@@ -1927,6 +2372,53 @@ mod tests {
             audio.unwrap().iter().filter(|s| *s == "-itsoffset").count(),
             2
         );
+    }
+
+    #[test]
+    #[ignore = "requires FFmpeg with lavfi"]
+    fn delayed_video_header_does_not_move_or_trim_the_first_words() {
+        // Replay two device clocks without a real microphone or sleeps.
+        // The first has 440 ms of queued audio. The second wakes late and
+        // its initial latency estimate takes one second to settle.
+        for (first, settled, arrival) in [(0.30, 0.30, 0.76), (0.86, 1.19, 1.21)] {
+            let tone = format!(
+                "sine=r=48000:f=431:d=4,asetnsamples=n=960:p=0,\
+                 asetpts='PTS+({first}+({settled}-{first})*min(N/48000,1))/TB'"
+            );
+            let mut args = Vec::new();
+            add_audio_output(&mut args, 2, Some("-0.0"));
+            args.truncate(args.iter().position(|s| s == "-c:a").unwrap());
+            let graph = args.iter_mut().find(|a| a.contains("amix=")).unwrap();
+            *graph = graph.replace("time(0)", &arrival.to_string());
+            let pcm = Command::new("ffmpeg")
+                .args(["-v", "error", "-copyts", "-f", "lavfi", "-i", &tone])
+                .args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=3"])
+                .args(&args)
+                .args(["-ar", "8000", "-ac", "1", "-f", "s16le", "-"])
+                .output()
+                .unwrap();
+            assert!(
+                pcm.status.success(),
+                "{}",
+                String::from_utf8_lossy(&pcm.stderr)
+            );
+            let samples = pcm.stdout.as_chunks::<2>().0;
+            let first_tone = samples
+                .iter()
+                .position(|s| i16::from_le_bytes(*s).unsigned_abs() > 100)
+                .unwrap();
+            assert!((first_tone as f64 / 8000.0 - settled).abs() < 0.01);
+            assert!(((samples.len() - first_tone) as f64 / 8000.0 - 4.0).abs() < 0.01);
+            assert!(samples[first_tone..]
+                .as_chunks::<160>()
+                .0
+                .iter()
+                .all(|block| {
+                    block
+                        .iter()
+                        .any(|s| i16::from_le_bytes(*s).unsigned_abs() > 100)
+                }));
+        }
     }
 
     #[test]
@@ -1992,6 +2484,7 @@ mod tests {
             ..Default::default()
         };
         let (_, mux) = encoder_args(
+            &Codec::X264,
             VideoInput::Raw("bgr0"),
             3840,
             2160,
@@ -2047,6 +2540,7 @@ mod tests {
     fn large_windows_keep_capture_time_quality_and_fragment_boundaries() {
         for option in ["-vsync", "-fps_mode:v"] {
             let (args, mux) = encoder_args(
+                &Codec::X264,
                 VideoInput::Raw("bgr0"),
                 3840,
                 2160,
@@ -2087,6 +2581,7 @@ mod tests {
                 ..Default::default()
             };
             let (_, mux) = encoder_args(
+                &Codec::X264,
                 VideoInput::Raw("bgr0"),
                 1920,
                 1080,
@@ -2095,6 +2590,7 @@ mod tests {
                 None,
             );
             let (small, helper) = encoder_args(
+                &Codec::X264,
                 VideoInput::Raw("bgr0"),
                 360,
                 240,
@@ -2107,6 +2603,7 @@ mod tests {
             let args = mux.unwrap();
             devices.packet_pipe = None;
             let (raw, mux) = encoder_args(
+                &Codec::X264,
                 VideoInput::Raw("rgba"),
                 1920,
                 1080,
@@ -2122,6 +2619,7 @@ mod tests {
             assert!(raw.windows(2).any(|w| w == ["-thread_queue_size", "60"]));
             assert_eq!(raw.last().map(String::as_str), Some("-shortest"));
             let (large, _) = encoder_args(
+                &Codec::X264,
                 VideoInput::Raw("bgr0"),
                 3840,
                 2160,
@@ -2267,13 +2765,19 @@ mod tests {
         let (diag_tx, diag_rx) = std::sync::mpsc::sync_channel(1);
         drop(diag_tx);
         let mut active = ActiveRecording {
-            video: Encoder {
-                child: killed_child,
-                diagnostic: diag_rx,
-                mixed: None,
-            },
-            mux: None,
-            stop_flag: Arc::new(AtomicBool::new(false)),
+            encoders: Arc::new(Mutex::new(Some(Encoders {
+                video: Encoder {
+                    child: killed_child,
+                    input: Arc::default(),
+                    opening: None,
+                    diagnostic: diag_rx,
+                    mixed: None,
+                },
+                mux: None,
+                hardware: false,
+            }))),
+            started: mpsc::sync_channel(1).1,
+            stopped_at: Arc::new(OnceLock::new()),
             portal: None,
             pump: None,
         };
@@ -2299,7 +2803,9 @@ mod tests {
             .args(["-c", "sleep 30"])
             .spawn()
             .unwrap();
-        let timeout_err = wait_for_child(&mut hung, Duration::from_millis(25), true).unwrap_err();
+        let deadline = Instant::now() + Duration::from_millis(25);
+        let timeout_err =
+            wait_for_child(&mut hung, || Instant::now() >= deadline, true).unwrap_err();
         assert_eq!(timeout_err, "ffmpeg took too long to finish.");
         assert!(!has_han(&timeout_err));
     }

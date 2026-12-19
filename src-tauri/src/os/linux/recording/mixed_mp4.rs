@@ -105,7 +105,7 @@ pub(super) fn write(
         into.write_all(&buf)?;
     }
     if header_written {
-        let _ = started.send(());
+        let _ = started.try_send(());
     }
     drop(started);
     io::copy(&mut from, &mut into)?;

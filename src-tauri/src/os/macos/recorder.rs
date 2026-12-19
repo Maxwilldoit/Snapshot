@@ -7,6 +7,8 @@ use crate::recording::{
     child::{exit_diagnostic, protect_output, read_diagnostic_tail},
     RecordOptions,
 };
+use objc2::rc::autoreleasepool;
+use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
 use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -160,23 +162,35 @@ pub(crate) fn start_recording(
     let (sender, receiver) = mpsc::sync_channel(1);
     let (phase_tx, phase) = mpsc::sync_channel(2);
     thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
-        let mut first = String::new();
-        let result = reader
-            .read_line(&mut first)
-            .map(|_| first.trim().to_string())
-            .map_err(|error| error.to_string());
-        let _ = sender.send(result);
+        // A hidden app can be suspended while its recorder keeps capturing.
+        // Tie the activity to this child's status pipe, including startup and
+        // finalization. Idle system sleep stays under the user's control.
+        autoreleasepool(|_| {
+            let process = NSProcessInfo::processInfo();
+            let activity = process.beginActivityWithOptions_reason(
+                NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+                &NSString::from_str("Screen recording"),
+            );
+            let mut reader = BufReader::new(stdout);
+            let mut first = String::new();
+            let result = reader
+                .read_line(&mut first)
+                .map(|_| first.trim().to_string())
+                .map_err(|error| error.to_string());
+            let _ = sender.send(result);
 
-        // 保持 stdout 管道打开并排空 FINISHED，避免 sidecar 收尾时遭遇 SIGPIPE。
-        for line in reader.lines().map_while(Result::ok) {
-            let state = match line.as_str() {
-                "INTERRUPTED" => Phase::Interrupted,
-                "FINALIZING" => Phase::Finalizing,
-                _ => continue,
-            };
-            let _ = phase_tx.try_send(state);
-        }
+            // 保持 stdout 管道打开并排空 FINISHED，避免 sidecar 收尾时遭遇 SIGPIPE。
+            for line in reader.lines().map_while(Result::ok) {
+                let state = match line.as_str() {
+                    "INTERRUPTED" => Phase::Interrupted,
+                    "FINALIZING" => Phase::Finalizing,
+                    _ => continue,
+                };
+                let _ = phase_tx.try_send(state);
+            }
+            // SAFETY: this is the token returned by the matching begin call.
+            unsafe { process.endActivity(&activity) };
+        });
     });
 
     let line = match receiver.recv_timeout(Duration::from_secs(20)) {

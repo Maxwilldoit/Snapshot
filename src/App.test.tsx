@@ -58,6 +58,7 @@ describe("Snapshot Lite", () => {
       calls.push([command, payload]);
       if (command === "load_settings") return { ...settings, petAssets: undefined, templates: undefined };
       if (command === "platform_capabilities") return { ...capabilities, clipboardHistory: { available: true } };
+      if (command === "stop_recording") return { phase: "idle", message: "两段均已保存到历史" };
       if (command === "list_snapshots" || command === "list_recordings" || command === "list_trash") return [];
     });
     const nav = within(await screen.findByRole("navigation", { name: "主导航" }));
@@ -72,6 +73,7 @@ describe("Snapshot Lite", () => {
     });
     await user.click(nav.getByRole("button", { name: "停止录制 · Notes" }));
     expect(calls).toContainEqual(["stop_recording", { startedAt: 123 }]);
+    expect(await screen.findByText("两段均已保存到历史")).toBeTruthy();
     expect(calls.map(([name]) => name)).not.toContain("list_trash");
     await user.click(nav.getByRole("button", { name: "回收站" }));
     expect(calls.map(([name]) => name)).toContain("list_trash");

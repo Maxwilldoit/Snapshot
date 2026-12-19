@@ -186,7 +186,13 @@ fn publish(output: &Path, stem: &str) -> Result<PathBuf, String> {
     Err("录像路径无效".into())
 }
 
-fn finish_recording(state: &AppState, mut active: Active) -> Result<(), String> {
+// The software encoder can have different H.264 parameter sets. Never append
+// its packets to the hardware MP4 or open that file a second time for writing.
+pub(crate) fn software_output(output: &Path) -> PathBuf {
+    output.with_extension("software.mp4")
+}
+
+fn finish_recording(state: &AppState, mut active: Active) -> Result<Option<String>, String> {
     // Even if capture has already failed, stop the remaining producers and
     // give the muxer a chance to finish before inspecting the result.
     let failure = active.session.exit_reason();
@@ -209,7 +215,7 @@ pub(crate) struct RecordingStatus {
     pub(crate) phase: RecordingPhase,
     pub(crate) target: Option<String>,
     pub(crate) started_at: Option<u64>,
-    /// 启动时的 UI 提示（如 Linux portal 需重新选窗）；停止时为 None。
+    /// 启动时提示采集限制，停止时提示分段保存或恢复结果。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) message: Option<String>,
 }
@@ -263,13 +269,13 @@ fn watch(app: &AppHandle, state: &AppState, started_at: u64) -> bool {
 fn complete(
     app: &AppHandle,
     state: &AppState,
-    outcome: Result<(), String>,
+    outcome: Result<Option<String>, String>,
 ) -> Result<RecordingStatus, String> {
     let status = {
         let mut recorder = state.recorder.lock();
         recorder.session = Session::Idle;
         recorder.last_message = outcome.as_ref().err().cloned();
-        recorder.status(None)
+        recorder.status(outcome.as_ref().ok().cloned().flatten())
     };
     let _ = app.emit("recording-changed", &status);
     // A failure can still produce a recovered clip.
@@ -282,7 +288,7 @@ fn complete(
             "recording.failure"
         },
     );
-    outcome.map(|()| status)
+    outcome.map(|_| status)
 }
 
 /// 按窗口 id 取一份录制目标。窗口在点选之后、开录之前被关掉是常事，

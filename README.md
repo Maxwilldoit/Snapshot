@@ -217,6 +217,8 @@ Adapted from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) —
 
 Unsupported items for the current session stay hidden automatically. macOS uses built-in Apple Vision; on Windows and Linux, install `tesseract` on `PATH` (with `eng`, `chi_sim`, or `chi_tra`) and restart Snapshot.
 
+Both editions try hardware H.264 at the recording size and use software encoding when necessary. If the encoder fails mid-recording and capture is still available, Snapshot tries to continue in a separate MP4. Check History for both parts. There may be a short gap at the switch. If the source closes or storage fails, Snapshot stops and tries to save the footage already written.
+
 ---
 
 ## Install
@@ -261,6 +263,8 @@ Open **System Settings → Privacy & Security → Screen Recording**, select Sna
 | `xdotool` | Restoring minimized windows and X11 scrolling capture |
 | `tesseract` | Offline image OCR (`eng`, `chi_sim`, or `chi_tra`) |
 | `StatusNotifierHost` | System tray icon (GNOME needs the AppIndicator extension) |
+
+On Linux, install FFmpeg with `libx264` for software fallback. Depending on your drivers and FFmpeg build, Snapshot probes NVENC, Intel Quick Sync and VA-API before recording.
 
 X11 window recording requires Composite, DAMAGE and XFixes. While the window is minimized, the video holds its last frame and enabled audio continues. Snapshot waits for a complete window image on restore. If it cannot isolate the window, it stops and attempts to save the clip.
 

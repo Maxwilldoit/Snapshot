@@ -3,7 +3,7 @@
 use super::*;
 use std::io::{self, Read};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Clip {
     pub target: String,
     pub app_id: Option<String>,
@@ -39,22 +39,110 @@ impl Clip {
 
     // Success means a normal recording. A recovered clip still reports the
     // original problem and the path; the UI must never promise a complete take.
-    pub fn finish(&self, index: &Path, problem: Option<String>) -> Result<(), String> {
+    pub fn finish(&self, index: &Path, problem: Option<String>) -> Result<Option<String>, String> {
         self.finish_with_locale(index, problem, interface_is_english())
     }
 
+    // The receipt predates both files. Resolve it only when *both* writers'
+    // results have been handled, even across a crash between index updates.
     fn finish_with_locale(
         &self,
         index: &Path,
         problem: Option<String>,
         english: bool,
-    ) -> Result<(), String> {
-        let mut problem = problem.map(|p| translate_core_recording_error(&p, english));
-        // Keep the receipt on transient failures (full disk, offline drive, read
-        // error). Restart can retry without the user locating the source file.
-        let resolved = || {
-            let _ = fs::remove_file(self.receipt(index));
+    ) -> Result<Option<String>, String> {
+        let id = self.id();
+        let next_id = format!("{id}-software");
+        let next = software_output(&self.output);
+        let saved = read_recording_meta(index);
+        let continued = saved.contains_key(&next_id) || part_exists(&next);
+        let split = continued && (saved.contains_key(&id) || part_exists(&self.output));
+        let mut pending = false;
+        let mut errors = Vec::new();
+        let mut notices = Vec::new();
+        let mut playable = None;
+        let mut save = |part: &Self, key: String| {
+            if saved.contains_key(&key) {
+                return;
+            }
+            let mut resolved = false;
+            match part.finish_part(index, key, problem.clone(), english, &mut resolved) {
+                Ok(notice) => {
+                    playable = Some(part.target.clone());
+                    notices.extend(notice);
+                }
+                Err(error) => errors.push(error),
+            }
+            pending |= !resolved;
         };
+        if !continued {
+            remove_empty_part(&next);
+            save(self, id);
+        } else {
+            let mut part = self.clone();
+            if split {
+                part.target = format!(
+                    "{} · {}",
+                    self.target,
+                    if english { "Part 1" } else { "第 1 段" }
+                );
+                save(&part, id);
+                part.target = format!(
+                    "{} · {}",
+                    self.target,
+                    if english { "Part 2" } else { "第 2 段" }
+                );
+                part.started_at = fs::symlink_metadata(&next)
+                    .ok()
+                    .and_then(|m| m.created().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_millis() as u64)
+                    .max(self.started_at.saturating_add(1));
+            } else {
+                // A rejected first frame may leave two empty files, including
+                // the opening copy from the Linux dual-audio capture.
+                remove_empty_part(&self.output);
+            }
+            part.output = next;
+            save(&part, next_id);
+        }
+        if !pending {
+            let _ = fs::remove_file(self.receipt(index));
+            if let Some(stage) = self.output.parent() {
+                let _ = fs::remove_dir(stage);
+            }
+        }
+        if !errors.is_empty() {
+            if let Some(name) = playable {
+                errors.push(if english {
+                    format!("Saved to History: {name}")
+                } else {
+                    format!("已保存到历史：{name}")
+                });
+            }
+            errors.extend(notices);
+            return Err(errors.join("\n"));
+        }
+        if split {
+            let message = if english {
+                "Recording resumed with software encoding. Both parts are in History. Check the transition for gaps."
+            } else {
+                "录制中断后已用软件编码续录。两段均已保存到历史，请检查衔接处。"
+            };
+            notices.insert(0, message.into());
+        }
+        Ok((!notices.is_empty()).then(|| notices.join("\n")))
+    }
+
+    fn finish_part(
+        &self,
+        index: &Path,
+        id: String,
+        problem: Option<String>,
+        english: bool,
+        resolved: &mut bool,
+    ) -> Result<Option<String>, String> {
+        let mut problem = problem.map(|p| translate_core_recording_error(&p, english));
         let pick = |zh: &'static str, en: &'static str| if english { en } else { zh };
         let stage = self
             .output
@@ -79,9 +167,8 @@ impl Clip {
         let Video { meta, prefix } = match selected {
             Ok(Some(video)) => video,
             Ok(None) => {
-                resolved();
+                *resolved = true;
                 let _ = fs::remove_file(output);
-                let _ = fs::remove_dir(stage);
                 return Err(problem.unwrap_or_else(|| {
                     pick("没有收到可保存的视频帧", "No video frames were saved").into()
                 }));
@@ -91,15 +178,14 @@ impl Clip {
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 if stage.is_dir() {
-                    resolved();
-                    let _ = fs::remove_dir(stage);
+                    *resolved = true;
                 }
                 return Err(problem
                     .unwrap_or_else(|| unavailable_recording_file_error(output, &e, english)));
             }
             Err(e) => {
                 if e.kind() == io::ErrorKind::InvalidData {
-                    resolved();
+                    *resolved = true;
                 }
                 return Err(format!(
                     "{} ({e})\n{}",
@@ -149,7 +235,7 @@ impl Clip {
             }
         })?;
         let record = RecordingRecord {
-            id: self.id(),
+            id,
             file_name: path.file_name().unwrap().to_string_lossy().into_owned(),
             app_name: if problem.is_some() {
                 format!("{} · {}", self.target, pick("已恢复", "Recovered"))
@@ -166,7 +252,7 @@ impl Clip {
         let indexed = register(index, &path, record);
         // The file now exists in the user's recording directory even if the
         // history index could not be updated. Don't duplicate it next launch.
-        resolved();
+        *resolved = true;
         indexed.map_err(|e| {
             format!(
                 "{}\n{}\n{}",
@@ -179,33 +265,29 @@ impl Clip {
             )
         })?;
         let _ = fs::remove_file(source);
+        let mut notice = None;
         if output != self.output {
-            if fs::symlink_metadata(&self.output).is_ok_and(|m| m.is_file() && m.len() == 0) {
-                let _ = fs::remove_file(&self.output);
-            }
+            remove_empty_part(&self.output);
         } else if let Some(path) = &opening {
-            if let Some(message) = &mut problem {
-                match extra_opening(path, main_samples) {
-                    Ok(Some(extra)) => message.push_str(&format!(
-                        "\n{}\n{}",
-                        pick(
-                            "另有无声开头片段保留在",
-                            "Additional silent opening footage retained at"
-                        ),
-                        extra.display()
-                    )),
-                    Ok(None) => {}
-                    Err(err) => message.push_str(&format!(
-                        "\n{} ({err})\n{}",
-                        pick("开头片段未能修复", "Couldn’t repair the opening footage."),
-                        retained_source_note(path, english)
-                    )),
-                }
-            } else {
-                let _ = fs::remove_file(path);
-            }
+            // A GPU can stop between the two tee outputs. Even when the
+            // audio muxer finalized cleanly, its file may end earlier.
+            notice = match extra_opening(path, main_samples) {
+                Ok(Some(extra)) => Some(format!(
+                    "{}\n{}",
+                    pick(
+                        "另有无声开头片段保留在",
+                        "Additional silent opening footage retained at"
+                    ),
+                    extra.display()
+                )),
+                Ok(None) => None,
+                Err(err) => Some(format!(
+                    "{} ({err})\n{}",
+                    pick("开头片段未能修复", "Couldn’t repair the opening footage."),
+                    retained_source_note(path, english)
+                )),
+            };
         }
-        let _ = fs::remove_dir(stage);
         if let Some(reason) = problem {
             let mut message = format!(
                 "{}\n{}\n{}",
@@ -216,13 +298,44 @@ impl Clip {
                 ),
                 path.display()
             );
+            if let Some(note) = notice {
+                message.push('\n');
+                message.push_str(&note);
+            }
             if trimmed {
                 message.push_str(&format!("\n{}", raw()));
             }
             return Err(message);
         }
-        Ok(())
+        Ok(notice)
     }
+}
+
+fn remove_empty_part(output: &Path) {
+    let empty = |path: &Path| {
+        if fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == 0) {
+            let _ = fs::remove_file(path);
+        }
+    };
+    empty(output);
+    #[cfg(any(target_os = "linux", all(test, unix)))]
+    empty(&child::opening_path(output));
+}
+
+// Treat an I/O error as pending work. Only a missing or empty regular file
+// can be skipped. In particular a replaced symlink must reach inspect_video.
+fn part_exists(output: &Path) -> bool {
+    fn present(path: &Path) -> bool {
+        match fs::symlink_metadata(path) {
+            Ok(meta) => !meta.is_file() || meta.len() > 0,
+            Err(e) => e.kind() != io::ErrorKind::NotFound,
+        }
+    }
+    #[cfg(any(target_os = "linux", all(test, unix)))]
+    if present(&child::opening_path(output)) {
+        return true;
+    }
+    present(output)
 }
 
 struct Video {
@@ -264,14 +377,22 @@ fn select_video<'a>(
 ) -> (&'a Path, io::Result<Option<Video>>) {
     use io::ErrorKind::{InvalidData, InvalidInput, NotFound};
     let main = inspect_video(output);
-    let needs_opening = match &main {
-        Ok(Some(video)) => video.prefix.complete == 0,
-        Ok(None) => true,
-        Err(e) => matches!(e.kind(), NotFound | InvalidData),
+    let primary_samples = match &main {
+        Ok(Some(video)) if video.prefix.complete > 0 => return (output, main),
+        Ok(Some(video)) => Some(video.prefix.video_samples),
+        Ok(None) => None,
+        Err(e) if matches!(e.kind(), NotFound | InvalidData) => None,
+        Err(_) => return (output, main),
     };
-    if let Some(path) = opening.filter(|_| needs_opening) {
+    if let Some(path) = opening {
         match inspect_video(path) {
-            Ok(Some(video)) if video.prefix.complete > 0 || !matches!(main, Ok(Some(_))) => {
+            // The main file may already contain more complete frames inside
+            // its unfinished first fragment than the entire silent backup.
+            Ok(Some(video))
+                if primary_samples.is_none_or(|count| {
+                    video.prefix.complete > 0 && video.prefix.video_samples >= count
+                }) =>
+            {
                 return (path, Ok(Some(video)));
             }
             Ok(None) => {
@@ -574,10 +695,6 @@ fn recover_with_locale(index: &Path, receipt: &Path, english: bool) -> Result<()
     {
         return Err(unavailable_recording_dir_error(stage, english));
     }
-    if read_recording_meta(index).contains_key(&clip.id()) {
-        let _ = fs::remove_file(receipt);
-        return Ok(());
-    }
     match fs::symlink_metadata(stage) {
         Ok(meta) if meta.is_dir() => {}
         Err(error)
@@ -607,6 +724,7 @@ fn recover_with_locale(index: &Path, receipt: &Path, english: bool) -> Result<()
         "上次录制意外中断"
     };
     clip.finish_with_locale(index, Some(reason.into()), english)
+        .map(|_| ())
 }
 
 pub(crate) fn recover_interrupted(app: &AppHandle, index: &Path) {

@@ -101,6 +101,106 @@ fn complete_recordings_publish_once_and_clean_up() {
 }
 
 #[test]
+fn encoder_switch_publishes_both_parts_without_reencoding() {
+    let first = [header(0), fragment(1), atom(b"mdat", b"gpu")].concat();
+    let next = [header(1), atom(b"mdat", b"cpu")].concat();
+    let f = SessionFiles::new(&first);
+    fs::write(software_output(&f.clip.output), &next).unwrap();
+    let notice = f
+        .clip
+        .finish_with_locale(&f.index, None, true)
+        .unwrap()
+        .unwrap();
+    assert!(notice.contains("Both parts"));
+    let entries = read_recording_meta(&f.index);
+    let id = f.clip.id();
+    assert_eq!(entries.len(), 2);
+    for (key, label, expected) in [
+        (id.clone(), "Editor · Part 1", &first),
+        (format!("{id}-software"), "Editor · Part 2", &next),
+    ] {
+        let StoredRecordingMeta::Managed { path, record, .. } = &entries[&key] else {
+            panic!()
+        };
+        assert_eq!(record.app_name, label);
+        assert_eq!(&fs::read(path).unwrap(), expected);
+    }
+    assert!(!f.receipt.exists());
+    assert!(!f.clip.output.parent().unwrap().exists());
+}
+
+#[test]
+fn first_frame_rejection_only_publishes_the_software_recording() {
+    let next = [header(1), atom(b"mdat", b"cpu")].concat();
+    let f = SessionFiles::new(b"");
+    #[cfg(unix)]
+    fs::write(child::opening_path(&f.clip.output), b"").unwrap();
+    fs::write(software_output(&f.clip.output), &next).unwrap();
+    assert!(f.clip.finish(&f.index, None).unwrap().is_none());
+    let entries = read_recording_meta(&f.index);
+    assert_eq!(entries.len(), 1);
+    let StoredRecordingMeta::Managed { path, record, .. } =
+        &entries[&format!("{}-software", f.clip.id())]
+    else {
+        panic!()
+    };
+    assert_eq!(record.app_name, "Editor");
+    assert_eq!(fs::read(path).unwrap(), next);
+    assert!(!f.clip.output.parent().unwrap().exists());
+}
+
+#[test]
+fn restart_after_indexing_only_the_first_part_recovers_the_continuation_once() {
+    let first = [header(1), atom(b"mdat", b"hardware")].concat();
+    let next = [header(0), fragment(1), atom(b"mdat", b"software")].concat();
+    let f = SessionFiles::new(&first);
+    let output = software_output(&f.clip.output);
+    fs::write(&output, [&next[..], b"short"].concat()).unwrap();
+    let mut resolved = false;
+    f.clip
+        .finish_part(&f.index, f.clip.id(), None, true, &mut resolved)
+        .unwrap();
+    assert!(resolved && f.receipt.exists());
+    let published = f.saved().0;
+    let message = recover_with_locale(&f.index, &f.receipt, true).unwrap_err();
+    assert!(message.contains("Recovered to History"));
+    let entries = read_recording_meta(&f.index);
+    assert_eq!(entries.len(), 2);
+    let StoredRecordingMeta::Managed { path, .. } = &entries[&format!("{}-software", f.clip.id())]
+    else {
+        panic!()
+    };
+    assert_eq!(fs::read(path).unwrap(), next);
+    assert_eq!(fs::read(published).unwrap(), first);
+    assert!(fs::read(output).unwrap().ends_with(b"short"));
+    assert!(!f.receipt.exists());
+}
+
+#[test]
+fn failed_hardware_finalization_still_reports_the_saved_part() {
+    let f = SessionFiles::new(b"broken");
+    let next = [header(1), atom(b"mdat", b"cpu")].concat();
+    fs::write(software_output(&f.clip.output), &next).unwrap();
+    let error = f.clip.finish_with_locale(&f.index, None, true).unwrap_err();
+    assert!(error.contains("Saved to History: Editor · Part 2"));
+    assert!(error.contains("source retained"));
+    assert_eq!(fs::read(&f.clip.output).unwrap(), b"broken");
+    assert_eq!(read_recording_meta(&f.index).len(), 1);
+}
+
+#[test]
+fn unusable_hardware_output_does_not_hide_a_playable_continuation() {
+    let f = SessionFiles::new(b"broken");
+    let next = [header(1), atom(b"mdat", b"cpu")].concat();
+    fs::write(software_output(&f.clip.output), &next).unwrap();
+    let error = recover_with_locale(&f.index, &f.receipt, true).unwrap_err();
+    assert!(error.contains("source retained") && error.contains("Recovered to History"));
+    assert_eq!(fs::read(&f.clip.output).unwrap(), b"broken");
+    assert_eq!(read_recording_meta(&f.index).len(), 1);
+    assert!(!f.receipt.exists());
+}
+
+#[test]
 fn restart_recovers_only_completed_fragments_without_modifying_the_source() {
     let complete = [header(0), fragment(1), atom(b"mdat", b"frame")].concat();
     for tail in [
@@ -164,6 +264,54 @@ fn complete_main_fragment_wins_and_discards_the_opening() {
         assert_eq!(fs::read(f.saved().0).unwrap(), video);
         assert!(!f.clip.output.parent().unwrap().exists());
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_short_silent_backup_cannot_hide_a_longer_repairable_first_fragment() {
+    let (moof, _) = video_run(&[0x205, 4, 0, 0x02000000, 4, 4, 4, 4]);
+    let data = atom(b"mdat", b"key!pic1pic2pic3");
+    let input = [&header(0)[..], &moof, &data[..8 + 13]].concat();
+    let f = SessionFiles::new(&input);
+    let opening = child::opening_path(&f.clip.output);
+    fs::write(&opening, [header(1), atom(b"mdat", b"key!")].concat()).unwrap();
+    recover(&f.index, &f.receipt).unwrap_err();
+    let (saved, _) = f.saved();
+    assert_eq!(mp4::valid_prefix(&saved).unwrap().video_samples, 3);
+    assert!(fs::read(saved).unwrap().ends_with(b"key!pic1pic2"));
+    assert_eq!(fs::read(&f.clip.output).unwrap(), input);
+}
+
+#[cfg(unix)]
+#[test]
+fn handoff_keeps_silent_frames_beyond_a_cleanly_closed_audio_segment() {
+    let video = [header(0), fragment(1), atom(b"mdat", b"first")].concat();
+    let f = SessionFiles::new(&video);
+    let opening = child::opening_path(&f.clip.output);
+    let longer = [video.clone(), fragment(1), atom(b"mdat", b"extra")].concat();
+    let next = [header(1), atom(b"mdat", b"software")].concat();
+    fs::write(&opening, &longer).unwrap();
+    fs::write(software_output(&f.clip.output), &next).unwrap();
+
+    let notice = f
+        .clip
+        .finish_with_locale(&f.index, None, true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read(&opening).unwrap(), longer);
+    assert!(notice.contains("Both parts") && notice.contains(&opening.display().to_string()));
+    let entries = read_recording_meta(&f.index);
+    assert_eq!(entries.len(), 2);
+    for (key, expected) in [
+        (f.clip.id(), video),
+        (format!("{}-software", f.clip.id()), next),
+    ] {
+        let StoredRecordingMeta::Managed { path, .. } = &entries[&key] else {
+            panic!()
+        };
+        assert_eq!(fs::read(path).unwrap(), expected);
+    }
+    assert!(!f.receipt.exists());
 }
 
 #[cfg(unix)]

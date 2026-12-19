@@ -217,6 +217,8 @@
 
 当前会话不支持的项会自动隐藏。macOS 直接使用系统内置 Vision；Windows 与 Linux 在 `PATH` 中安装 `tesseract`（含 `chi_sim`、`chi_tra` 或 `eng` 语言包）后重启即可启用离线识字。
 
+标准版和 Lite 都会优先尝试按录制尺寸使用 H.264 硬件编码，不支持时自动使用软件编码。如果编码中断且仍能采集画面，应用会尝试用软件编码续录到另一个 MP4。请到「历史」查看前后两段，切换时可能有短暂间隔。窗口关闭或存储出错时，应用会停录并尽量保住已写入的内容。
+
 ---
 
 ## 下载安装
@@ -261,6 +263,8 @@ Lite 保留标注、贴图、历史、回收站、快捷键和按需文字识别
 | `xdotool` | 还原最小化窗口与 X11 滚动长截图 |
 | `tesseract` | 离线图片 OCR（建议安装 `chi_sim`、`chi_tra`、`eng`） |
 | `StatusNotifierHost` | 系统托盘图标（GNOME 需启用 AppIndicator 扩展） |
+
+Linux 上请安装支持 `libx264` 的 FFmpeg 以便回退到软件编码。应用会根据显卡驱动和 FFmpeg 的编译选项，在录制前检测 NVENC、Intel Quick Sync 和 VA-API。
 
 X11 窗口录屏需要 Composite、DAMAGE 和 XFixes 扩展。窗口最小化时，视频停留在最后一帧，已开启的音频继续录制。还原后，收到完整窗口画面才会恢复更新。若无法继续单独采集目标窗口，应用会停止录制并尝试保存已有录像。
 

@@ -98,6 +98,15 @@ describe("快捷菜单：截取自身主窗口", () => {
     expect(calls.some((call) => call.command === "start_recording")).toBe(false);
   });
 
+  it("中途回退后停止录制会提示两段的保存位置", async () => {
+    const { user } = await renderPalette((command) => {
+      if (command === "get_recording_status") return { phase: "recording", target: "Code", startedAt: 123 };
+      if (command === "stop_recording") return { phase: "idle", target: null, startedAt: null, message: "两段均已保存到历史" };
+    });
+    await user.click(await screen.findByRole("option", { name: /停止录制.*Code/ }));
+    expect((await screen.findByRole("status")).textContent).toBe("两段均已保存到历史");
+  });
+
   it.each([
     ["starting", "正在启动窗口录屏…", "recording"],
     ["starting", "正在启动窗口录屏…", "idle"],

@@ -5,8 +5,7 @@
 //! 窗口被挡住就录到遮挡物；而且 ffmpeg 只认窗口标题，同名窗口会选错。
 //!
 //! WGC 直接从 DWM 拿合成后的帧，按 HWND 定位，这三件事都不存在。编码交给
-//! Media Foundation 的 SinkWriter，有硬件编码器时自动走硬件，顺带把 ffmpeg
-//! 这个外部依赖从录制链路上摘掉。
+//! Media Foundation。优先使用硬件 H.264，驱动失效时保留已录分片，沿用原采集会话续录。
 
 use std::{
     path::{Path, PathBuf},
@@ -19,7 +18,7 @@ use std::{
 
 use parking_lot::Mutex;
 use windows::{
-    core::{Interface, GUID, HSTRING},
+    core::{Interface, GUID, HRESULT, HSTRING, PCWSTR},
     Foundation::TypedEventHandler,
     Graphics::{
         Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession},
@@ -27,13 +26,14 @@ use windows::{
         SizeInt32,
     },
     Win32::{
-        Foundation::{HMODULE, HWND},
+        Foundation::{E_INVALIDARG, HMODULE, HWND},
         Graphics::{
             Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP},
             Direct3D11::{
-                D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
-                D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE,
-                D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+                D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread,
+                ID3D11Texture2D, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
+                D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
             },
             Dxgi::{Common::DXGI_FORMAT, IDXGIDevice},
         },
@@ -44,18 +44,22 @@ use windows::{
             AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX, WAVE_FORMAT_PCM,
         },
         Media::MediaFoundation::{
-            IMFAttributes, IMFSinkWriter, MFAudioFormat_AAC, MFAudioFormat_PCM, MFCreateAttributes,
-            MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFCreateSinkWriterFromURL,
-            MFMediaType_Audio, MFMediaType_Video, MFStartup, MFTranscodeContainerType_FMPEG4,
+            IMFAttributes, IMFByteStream, IMFMediaType, IMFSinkWriter, IMFSinkWriterEx,
+            MFAudioFormat_AAC, MFAudioFormat_PCM, MFCreateAttributes, MFCreateDXGIDeviceManager,
+            MFCreateFile, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
+            MFCreateSinkWriterFromURL, MFMediaType_Audio, MFMediaType_Video, MFStartup,
+            MFT_ENUM_HARDWARE_URL_Attribute, MFTranscodeContainerType_FMPEG4,
             MFTranscodeContainerType_MPEG4, MFVideoFormat_H264, MFVideoFormat_RGB32,
-            MFVideoInterlace_Progressive, MFSTARTUP_NOSOCKET,
+            MFVideoInterlace_Progressive, MFSTARTUP_NOSOCKET, MFT_CATEGORY_VIDEO_ENCODER,
+            MF_ACCESSMODE_WRITE, MF_E_ATTRIBUTENOTFOUND, MF_E_DXGI_DEVICE_NOT_INITIALIZED,
+            MF_E_DXGI_NEW_VIDEO_DEVICE, MF_E_HW_MFT_FAILED_START_STREAMING, MF_FILEFLAGS_NONE,
             MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, MF_MT_AAC_PAYLOAD_TYPE,
             MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
             MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
             MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
-            MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
-            MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_DISABLE_THROTTLING,
-            MF_TRANSCODE_CONTAINERTYPE, MF_VERSION,
+            MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_OPENMODE_FAIL_IF_EXIST,
+            MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_D3D_MANAGER,
+            MF_SINK_WRITER_DISABLE_THROTTLING, MF_TRANSCODE_CONTAINERTYPE, MF_VERSION,
         },
         System::Com::{
             CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
@@ -66,6 +70,9 @@ use windows::{
         },
     },
 };
+
+mod writer;
+use writer::{Failure, Sample, Writer};
 
 const FPS: u32 = 30;
 /// MF 用一个 UINT64 表示「宽高」或「分子分母」：高 32 位在前，低 32 位在后。
@@ -89,9 +96,129 @@ fn bitrate_for(width: u32, height: u32) -> u32 {
     scaled.clamp(2_000_000, 40_000_000) as u32
 }
 
+// Each encoder, audio and finalization worker must enter the MTA before
+// using Media Foundation, including the first call after a device failure.
+struct MediaThread;
+
+impl MediaThread {
+    fn enter() -> Result<Self, String> {
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
+            .ok()
+            .map_err(|e| err("初始化媒体接口失败", e))?;
+        Ok(Self)
+    }
+}
+
+impl Drop for MediaThread {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() };
+    }
+}
+
+// mfreadwrite.h. This SDK attribute is not yet exposed by windows-rs.
+const MF_READWRITE_USE_ONLY_HARDWARE_TRANSFORMS: GUID =
+    GUID::from_u128(0xf9074427_bf8b_4f69_bbaf_524969056fb6);
+
+#[derive(Clone, Copy)]
+enum Acceleration<'a> {
+    Hardware(&'a ID3D11Device),
+    Automatic,
+    Software,
+}
+
+impl Acceleration<'_> {
+    fn configure(self, attributes: &IMFAttributes) -> windows::core::Result<()> {
+        unsafe {
+            attributes.SetUINT32(
+                &MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,
+                u32::from(!matches!(self, Self::Software)),
+            )?;
+            if let Self::Hardware(device) = self {
+                // Hardware-only has no effect without a matching DXGI manager.
+                // The encoder and WGC can now access this device concurrently.
+                let protected: ID3D11Multithread = device.GetImmediateContext()?.cast()?;
+                let _ = protected.SetMultithreadProtected(true);
+                let mut token = 0;
+                let mut manager = None;
+                MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
+                let manager = manager.ok_or_else(windows::core::Error::empty)?;
+                manager.ResetDevice(device, token)?;
+                attributes.SetUnknown(&MF_SINK_WRITER_D3D_MANAGER, &manager)?;
+                attributes.SetUINT32(&MF_READWRITE_USE_ONLY_HARDWARE_TRANSFORMS, 1)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+// Check the H.264 transform, not a hardware color converter or the WGC
+// adapter. Some machines expose an encoder only on their second GPU.
+fn hardware_video(writer: &IMFSinkWriter, stream: u32) -> Option<bool> {
+    let writer: IMFSinkWriterEx = writer.cast().ok()?;
+    for index in 0.. {
+        let mut kind = GUID::zeroed();
+        let mut transform = None;
+        unsafe {
+            writer
+                .GetTransformForStream(stream, index, Some(&mut kind), &mut transform)
+                .ok()?;
+            if kind == MFT_CATEGORY_VIDEO_ENCODER {
+                let attributes = transform?.GetAttributes().ok()?;
+                return match attributes.GetStringLength(&MFT_ENUM_HARDWARE_URL_Attribute) {
+                    Ok(_) => Some(true),
+                    Err(e) if e.code() == MF_E_ATTRIBUTENOTFOUND => Some(false),
+                    Err(_) => None,
+                };
+            }
+        }
+    }
+    None
+}
+
+fn encoder_fault(code: HRESULT, video: bool) -> bool {
+    // Storage and Win32 I/O failures cannot be fixed by a different encoder.
+    // Audio WriteSample can also report an asynchronous error from video.
+    // Some drivers negotiate the media type successfully but reject the
+    // first actual input buffer with E_INVALIDARG.
+    if code == E_INVALIDARG {
+        return video;
+    }
+    let facility = ((code.0 as u32) >> 16) & 0x1fff;
+    if facility == 3 || facility == 7 {
+        return false;
+    }
+    video
+        || facility == 0x87a
+        || matches!(
+            code,
+            MF_E_HW_MFT_FAILED_START_STREAMING
+                | MF_E_DXGI_NEW_VIDEO_DEVICE
+                | MF_E_DXGI_DEVICE_NOT_INITIALIZED
+        )
+}
+
+fn video_type(width: u32, height: u32, subtype: GUID) -> windows::core::Result<IMFMediaType> {
+    unsafe {
+        let media = MFCreateMediaType()?;
+        media.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        media.SetGUID(&MF_MT_SUBTYPE, &subtype)?;
+        media.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+        media.SetUINT64(&MF_MT_FRAME_SIZE, packed(width, height))?;
+        media.SetUINT64(&MF_MT_FRAME_RATE, packed(FPS, 1))?;
+        media.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, packed(1, 1))?;
+        if subtype == MFVideoFormat_H264 {
+            media.SetUINT32(&MF_MT_AVG_BITRATE, bitrate_for(width, height))?;
+        }
+        Ok(media)
+    }
+}
+
 struct Encoder {
-    writer: IMFSinkWriter,
+    writer: Writer,
     stream: u32,
+    fallback: Option<PathBuf>,
+    previous: Option<writer::Closed>,
+    fragmented: bool,
     system_audio_stream: Option<u32>,
     microphone_stream: Option<u32>,
     width: u32,
@@ -103,27 +230,139 @@ struct Encoder {
 }
 
 impl Encoder {
-    fn new(
+    fn open(
         output: &Path,
         width: u32,
         height: u32,
         record_system_audio: bool,
         record_microphone: bool,
+        device: Option<&ID3D11Device>,
+    ) -> Result<Self, String> {
+        let modes: &[Acceleration] = match device {
+            Some(device) => &[
+                Acceleration::Hardware(device),
+                Acceleration::Automatic,
+                Acceleration::Software,
+            ],
+            None => &[Acceleration::Software],
+        };
+        // Prefer a crash-recoverable container even when the hardware accepts
+        // only ordinary MP4. Retry setup only before submitting any samples.
+        let mut failure = String::new();
+        for container in [
+            MFTranscodeContainerType_FMPEG4,
+            MFTranscodeContainerType_MPEG4,
+        ] {
+            for mode in modes {
+                let file = unsafe {
+                    MFCreateFile(
+                        MF_ACCESSMODE_WRITE,
+                        MF_OPENMODE_FAIL_IF_EXIST,
+                        MF_FILEFLAGS_NONE,
+                        &HSTRING::from(output.as_os_str()),
+                    )
+                    .map_err(|e| err("无法创建录制文件", e))?
+                };
+                match Self::new(
+                    &file,
+                    width,
+                    height,
+                    record_system_audio,
+                    record_microphone,
+                    container,
+                    *mode,
+                ) {
+                    Ok(mut encoder) => {
+                        if matches!(encoder.writer, Writer::Hardware { .. }) {
+                            encoder.fallback = Some(crate::recording::software_output(output));
+                        }
+                        return Ok(encoder);
+                    }
+                    Err(error) => {
+                        failure = error;
+                        drop(file);
+                        if let Err(io) = std::fs::remove_file(output) {
+                            if io.kind() != std::io::ErrorKind::NotFound {
+                                return Err(format!("{failure}\n{io}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Err(failure)
+    }
+
+    // A driver can block in SetInputMediaType or BeginWriting, before the
+    // WriteSample watchdog exists. Hand over ownership before starting WGC.
+    fn start(
+        output: &Path,
+        width: u32,
+        height: u32,
+        system_audio: bool,
+        microphone: bool,
+        device: &ID3D11Device,
+    ) -> Result<Self, String> {
+        let (ready, result) = mpsc::sync_channel(0);
+        let primary = output.to_owned();
+        let device = device.clone();
+        let worker = std::thread::Builder::new().spawn(move || {
+            let Ok(_thread) = MediaThread::enter() else {
+                return;
+            };
+            let opened = Self::open(
+                &primary,
+                width,
+                height,
+                system_audio,
+                microphone,
+                Some(&device),
+            );
+            if let Err(mpsc::SendError(Ok(unused))) = ready.send(opened) {
+                // The rendezvous timed out. This writer never saw a sample
+                // and owns only the primary file, never the software take.
+                let _ = unused.finish();
+                let _ = std::fs::remove_file(primary);
+            }
+        });
+        if worker.is_err() {
+            return Self::open(output, width, height, system_audio, microphone, None);
+        }
+        if let Ok(opened) = result.recv_timeout(Duration::from_secs(2)) {
+            return opened;
+        }
+        drop(result);
+        Self::open(
+            &crate::recording::software_output(output),
+            width,
+            height,
+            system_audio,
+            microphone,
+            None,
+        )
+    }
+
+    fn new(
+        file: &IMFByteStream,
+        width: u32,
+        height: u32,
+        record_system_audio: bool,
+        record_microphone: bool,
         container: GUID,
+        acceleration: Acceleration<'_>,
     ) -> Result<Self, String> {
         let attributes: IMFAttributes = unsafe {
             let mut attributes = None;
-            MFCreateAttributes(&mut attributes, 3).map_err(|e| err("创建编码器属性失败", e))?;
+            MFCreateAttributes(&mut attributes, 5).map_err(|e| err("创建编码器属性失败", e))?;
             attributes.ok_or_else(|| "创建编码器属性失败".to_string())?
         };
         unsafe {
             attributes
                 .SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &container)
                 .map_err(|e| err("设置录制封装格式失败", e))?;
-            // 有硬件编码器就用，没有回落到软件实现
-            attributes
-                .SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)
-                .map_err(|e| err("启用硬件编码失败", e))?;
+            acceleration
+                .configure(&attributes)
+                .map_err(|e| err("配置视频编码器失败", e))?;
             // 采集帧是实时来的，不需要 sink 再限速
             attributes
                 .SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)
@@ -131,51 +370,22 @@ impl Encoder {
         }
 
         let writer = unsafe {
-            MFCreateSinkWriterFromURL(&HSTRING::from(output.as_os_str()), None, &attributes)
+            MFCreateSinkWriterFromURL(PCWSTR::null(), file, &attributes)
                 .map_err(|e| err("无法创建录制文件", e))?
         };
 
-        let out_type =
-            unsafe { MFCreateMediaType().map_err(|e| err("创建输出格式失败", e))? };
-        unsafe {
-            out_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).ok();
-            out_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264).ok();
-            out_type
-                .SetUINT32(&MF_MT_AVG_BITRATE, bitrate_for(width, height))
-                .ok();
-            out_type
-                .SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
-                .ok();
-            out_type
-                .SetUINT64(&MF_MT_FRAME_SIZE, packed(width, height))
-                .ok();
-            out_type.SetUINT64(&MF_MT_FRAME_RATE, packed(FPS, 1)).ok();
-            out_type
-                .SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, packed(1, 1))
-                .ok();
-        }
+        let out_type = video_type(width, height, MFVideoFormat_H264)
+            .map_err(|e| err("配置 H.264 输出格式失败", e))?;
         let stream = unsafe {
             writer
                 .AddStream(&out_type)
                 .map_err(|e| err("添加视频轨失败", e))?
         };
 
-        let in_type =
-            unsafe { MFCreateMediaType().map_err(|e| err("创建输入格式失败", e))? };
+        // WGC gives us BGRA8, which matches Media Foundation RGB32.
+        let in_type = video_type(width, height, MFVideoFormat_RGB32)
+            .map_err(|e| err("配置视频输入格式失败", e))?;
         unsafe {
-            in_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).ok();
-            // WGC 给的是 BGRA8，对应 MF 的 RGB32
-            in_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32).ok();
-            in_type
-                .SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
-                .ok();
-            in_type
-                .SetUINT64(&MF_MT_FRAME_SIZE, packed(width, height))
-                .ok();
-            in_type.SetUINT64(&MF_MT_FRAME_RATE, packed(FPS, 1)).ok();
-            in_type
-                .SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, packed(1, 1))
-                .ok();
             writer
                 .SetInputMediaType(stream, &in_type, None)
                 .map_err(|e| err("设置输入格式失败", e))?;
@@ -195,112 +405,100 @@ impl Encoder {
             writer.BeginWriting().map_err(|e| err("开始录制失败", e))?;
         }
 
+        let hardware = match acceleration {
+            Acceleration::Hardware(_) => true,
+            Acceleration::Automatic => hardware_video(&writer, stream).unwrap_or(true),
+            Acceleration::Software => false,
+        };
         Ok(Self {
-            writer,
+            writer: Writer::start(writer, hardware)?,
             stream,
             system_audio_stream,
             microphone_stream,
             width,
             height,
+            fallback: None,
+            previous: None,
+            fragmented: container == MFTranscodeContainerType_FMPEG4,
             base_time: None,
             frames: 0,
         })
     }
 
     /// `frame` 已按 MF 的行序排好（见 pack_frame），直接整块拷进样本。
-    fn write(&mut self, frame: &[u8], timestamp: i64) -> Result<(), String> {
+    fn write(&mut self, frame: &Arc<Vec<u8>>, timestamp: i64) -> Result<(), String> {
         let total = self.width as usize * 4 * self.height as usize;
-        if frame.len() < total {
+        if frame.len() != total {
             return Err("帧数据不完整".into());
         }
 
-        let buffer = unsafe {
-            MFCreateMemoryBuffer(total as u32).map_err(|e| err("分配帧缓冲失败", e))?
-        };
-        unsafe {
-            let mut target: *mut u8 = std::ptr::null_mut();
-            buffer
-                .Lock(&mut target, None, None)
-                .map_err(|e| err("锁定帧缓冲失败", e))?;
-            std::ptr::copy_nonoverlapping(frame.as_ptr(), target, total);
-            buffer.SetCurrentLength(total as u32).ok();
-            buffer.Unlock().ok();
-        }
-
-        let base = *self.base_time.get_or_insert(timestamp);
-        let sample = unsafe { MFCreateSample().map_err(|e| err("创建帧样本失败", e))? };
-        unsafe {
-            sample
-                .AddBuffer(&buffer)
-                .map_err(|e| err("添加样本失败", e))?;
-            sample
-                .SetSampleTime(timestamp - base)
-                .map_err(|e| err("设置样本时间失败", e))?;
-            sample
-                .SetSampleDuration(HNS_PER_SECOND / i64::from(FPS))
-                .map_err(|e| err("设置视频帧时长失败", e))?;
-            self.writer
-                .WriteSample(self.stream, &sample)
-                .map_err(|e| err("写入帧失败", e))?;
-        }
+        self.submit(None, frame, timestamp, HNS_PER_SECOND / i64::from(FPS))?;
         self.frames += 1;
         Ok(())
     }
 
-    fn write_audio(
+    // WriteSample can surface an asynchronous GPU error on either stream.
+    // Construct the retry sample with the new stream index and time origin.
+    fn submit(
         &mut self,
-        stream: u32,
-        samples: &[u8],
+        audio: Option<AudioSource>,
+        bytes: &Arc<Vec<u8>>,
         timestamp: i64,
         duration: i64,
     ) -> Result<(), String> {
-        if samples.is_empty() || duration <= 0 {
+        if bytes.is_empty() || duration <= 0 {
             return Ok(());
         }
-        let buffer = unsafe {
-            MFCreateMemoryBuffer(samples.len() as u32).map_err(|e| err("分配音频缓冲失败", e))?
-        };
-        unsafe {
-            let mut target: *mut u8 = std::ptr::null_mut();
-            buffer
-                .Lock(&mut target, None, None)
-                .map_err(|e| err("锁定音频缓冲失败", e))?;
-            std::ptr::copy_nonoverlapping(samples.as_ptr(), target, samples.len());
-            buffer.SetCurrentLength(samples.len() as u32).ok();
-            buffer.Unlock().ok();
+        loop {
+            let stream = match audio {
+                Some(AudioSource::System) => self.system_audio_stream,
+                Some(AudioSource::Microphone) => self.microphone_stream,
+                None => Some(self.stream),
+            }
+            .ok_or("录制轨道不可用")?;
+            let base = *self.base_time.get_or_insert(timestamp);
+            let reason = match self.writer.write(Sample {
+                stream,
+                video: audio.is_none(),
+                bytes: Arc::clone(bytes),
+                time: (timestamp - base).max(0),
+                duration,
+            }) {
+                Ok(()) => return Ok(()),
+                Err(Failure::Retry(reason)) if self.fallback.is_some() => reason,
+                Err(Failure::Stop(reason) | Failure::Retry(reason)) => return Err(reason),
+            };
+            self.switch_to_software()
+                .map_err(|e| format!("{reason}\n{e}"))?;
         }
-        let sample = unsafe { MFCreateSample().map_err(|e| err("创建音频样本失败", e))? };
-        let base = *self.base_time.get_or_insert(timestamp);
-        unsafe {
-            sample
-                .AddBuffer(&buffer)
-                .map_err(|e| err("添加样本失败", e))?;
-            sample
-                .SetSampleTime(timestamp - base)
-                .map_err(|e| err("设置样本时间失败", e))?;
-            sample
-                .SetSampleDuration(duration)
-                .map_err(|e| err("设置音频时长失败", e))?;
-            self.writer
-                .WriteSample(stream, &sample)
-                .map_err(|e| err("写入音频失败", e))?;
-        }
+    }
+
+    fn switch_to_software(&mut self) -> Result<(), String> {
+        let output = self.fallback.take().ok_or("软件编码不可用")?;
+        let replacement = Self::open(
+            &output,
+            self.width,
+            self.height,
+            self.system_audio_stream.is_some(),
+            self.microphone_stream.is_some(),
+            None,
+        )?;
+        let prior = std::mem::replace(self, replacement);
+        // Finalize can wait for the driver. Do not hold up WGC or WASAPI
+        // while the old file drains. stop() will wait for both files.
+        self.previous = prior.writer.close()?;
         Ok(())
     }
 
-    fn audio_stream(&self, source: AudioSource) -> Option<u32> {
-        match source {
-            AudioSource::System => self.system_audio_stream,
-            AudioSource::Microphone => self.microphone_stream,
-        }
-    }
-
     fn finish(self) -> Result<(), String> {
-        unsafe {
-            self.writer
-                .Finalize()
-                .map_err(|e| err("收尾录制文件失败", e))
+        let result = self
+            .writer
+            .close()
+            .and_then(|pending| pending.map_or(Ok(()), writer::wait));
+        if let Some(previous) = self.previous {
+            writer::wait(previous)?;
         }
+        result
     }
 }
 
@@ -396,15 +594,14 @@ fn start_audio_worker(
 ) -> Result<std::thread::JoinHandle<Result<(), String>>, String> {
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
     let worker = std::thread::spawn(move || {
-        let com_status = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        if com_status.is_err() {
-            let message = format!("初始化音频设备接口失败：{com_status}");
-            let _ = ready_tx.send(Err(message.clone()));
-            return Err(message);
-        }
-        let result = capture_audio_loop(source, sink, stopped, recording_epoch, ready_tx);
-        unsafe { CoUninitialize() };
-        result
+        let _thread = match MediaThread::enter() {
+            Ok(thread) => thread,
+            Err(message) => {
+                let _ = ready_tx.send(Err(message.clone()));
+                return Err(message);
+            }
+        };
+        capture_audio_loop(source, sink, stopped, recording_epoch, ready_tx)
     });
 
     match ready_rx.recv() {
@@ -521,11 +718,9 @@ fn capture_audio_loop(
             let Some(frame_sink) = guard.as_mut() else {
                 break;
             };
-            if let Some(stream) = frame_sink.encoder.audio_stream(source) {
-                frame_sink
-                    .encoder
-                    .write_audio(stream, &samples, timestamp, duration)?;
-            }
+            frame_sink
+                .encoder
+                .submit(Some(source), &Arc::new(samples), timestamp, duration)?;
         }
         Ok(())
     })();
@@ -533,10 +728,6 @@ fn capture_audio_loop(
     result
 }
 
-/// 帧回调跑在 WGC 的线程池上，而 D3D 设备、上下文、SinkWriter 都是裸 COM 指针，
-/// 编译器认定它们不是 Send。事实上 D3D11 设备本身是线程安全的（没开
-/// SINGLETHREADED），设备上下文与 SinkWriter 不是——所以把三者锁进同一个
-/// Mutex，保证任何时刻只有一个线程在用，这个 Send 才是成立的。
 /// 把映射出来的 BGRA 逐行倒序排成 MF 要的样子。
 ///
 /// MF 对 RGB32 按正 stride 的解释是自底向上，而 D3D 纹理自顶向下，
@@ -682,9 +873,11 @@ struct FrameSink {
     staging: Option<StagingTexture>,
     /// 最近一帧。窗口静止不重绘时 FrameArrived 根本不触发，
     /// 定时器就靠它补帧，保证时间轴连续、文件可播。
-    latest: Option<Vec<u8>>,
+    latest: Option<Arc<Vec<u8>>>,
 }
 
+// WGC and the timer serialize access to the D3D context and the software
+// writer under the same mutex. The hardware writer owns its own MTA thread.
 unsafe impl Send for FrameSink {}
 
 /// 录制中的句柄。停止时交还产物路径。
@@ -717,6 +910,9 @@ impl ActiveRecording {
     /// Stop all producers even on error. The MP4 trailer can still be written.
     pub fn stop(self) -> Result<(PathBuf, u64), String> {
         self.stopped.store(true, Ordering::SeqCst);
+        // Normal stop and the watchdog run on different workers. Quit can
+        // also call us on the WebView's STA, which must keep its apartment.
+        let media_thread = MediaThread::enter();
         let _ = self.session.Close();
         let _ = self.frame_pool.Close();
         let mut failure = self
@@ -734,7 +930,20 @@ impl ActiveRecording {
         }
         let sink = self.sink.lock().take().ok_or("录制编码器不可用")?;
         let frames = sink.encoder.frames;
-        sink.encoder.finish()?;
+        if media_thread.is_ok() {
+            sink.encoder.finish()?;
+        } else {
+            // The capture objects are agile. Finish the MTA-owned encoder
+            // on a fresh worker before returning control to the quit path.
+            std::thread::Builder::new()
+                .spawn(move || {
+                    let _thread = MediaThread::enter()?;
+                    sink.encoder.finish()
+                })
+                .map_err(|error| error.to_string())?
+                .join()
+                .map_err(|_| "视频写入线程异常退出")??;
+        }
         if let Some(error) = failure {
             return Err(error);
         }
@@ -747,7 +956,14 @@ impl ActiveRecording {
 
 fn create_d3d_device() -> Result<(ID3D11Device, ID3D11DeviceContext), String> {
     // WGC 的帧池要求设备支持 BGRA
-    for driver in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
+    for (driver, flags) in [
+        (
+            D3D_DRIVER_TYPE_HARDWARE,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+        ),
+        (D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_BGRA_SUPPORT),
+        (D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT),
+    ] {
         let mut device = None;
         let mut context = None;
         let result = unsafe {
@@ -755,7 +971,7 @@ fn create_d3d_device() -> Result<(ID3D11Device, ID3D11DeviceContext), String> {
                 None,
                 driver,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                flags,
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut device),
@@ -790,6 +1006,18 @@ pub(crate) fn probe() -> Result<(), String> {
     }
 }
 
+fn start_media_foundation() -> Result<(), String> {
+    // A failed initialization must be retryable on the next recording.
+    static STARTED: Mutex<bool> = Mutex::new(false);
+    let mut started = STARTED.lock();
+    if !*started {
+        unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) }
+            .map_err(|e| err("初始化编码器失败", e))?;
+        *started = true;
+    }
+    Ok(())
+}
+
 /// 开始录制 `hwnd` 指向的窗口。
 pub fn start(
     hwnd: isize,
@@ -798,18 +1026,9 @@ pub fn start(
     record_microphone: bool,
     output: &Path,
 ) -> Result<ActiveRecording, String> {
+    let _thread = MediaThread::enter()?;
     probe()?;
-    // Media Foundation 按进程初始化一次即可；MFShutdown 是进程级的，不在停止录制时调用
-    static MF_INIT: std::sync::Once = std::sync::Once::new();
-    let mut init_error = None;
-    MF_INIT.call_once(|| unsafe {
-        if let Err(error) = MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) {
-            init_error = Some(err("初始化编码器失败", error));
-        }
-    });
-    if let Some(error) = init_error {
-        return Err(error);
-    }
+    start_media_foundation()?;
 
     let item: GraphicsCaptureItem = unsafe {
         let interop: IGraphicsCaptureItemInterop =
@@ -858,26 +1077,15 @@ pub fn start(
     }))
     .map_err(|e| err("监听录制窗口关闭失败", e))?;
 
-    // Fragmented MP4 keeps completed fragments readable across process loss.
-    // Some Media Foundation sinks reject particular audio track combinations.
-    // Only retry during configuration, before handing over a single sample.
-    let configure = |container| {
-        Encoder::new(
-            output,
-            width,
-            height,
-            record_system_audio,
-            record_microphone,
-            container,
-        )
-    };
-    let (encoder, fragmented) = match configure(MFTranscodeContainerType_FMPEG4) {
-        Ok(encoder) => (encoder, true),
-        Err(error) => {
-            eprintln!("snapshot: fragmented MP4 unavailable: {error}");
-            (configure(MFTranscodeContainerType_MPEG4)?, false)
-        }
-    };
+    let encoder = Encoder::start(
+        output,
+        width,
+        height,
+        record_system_audio,
+        record_microphone,
+        &device,
+    )?;
+    let fragmented = encoder.fragmented;
     let sink = Arc::new(Mutex::new(Some(FrameSink {
         device,
         context,
@@ -964,14 +1172,14 @@ pub fn start(
                                 // 只更新「最近一帧」，写入交给定时器——采集是事件驱动的，
                                 // 直接在这里写会让输出帧率随窗口重绘频率漂移
                                 let (width, height) = (sink.encoder.width, sink.encoder.height);
-                                sink.latest = Some(pack_frame_scaled(
+                                sink.latest = Some(Arc::new(pack_frame_scaled(
                                     pixels,
                                     stride,
                                     source_width,
                                     source_height,
                                     width,
                                     height,
-                                ));
+                                )));
                                 unsafe { sink.context.Unmap(&staging, 0) };
                                 handler_failed.store(0, Ordering::Relaxed);
                             }
@@ -1047,6 +1255,8 @@ pub fn start(
     let pacer_sink = Arc::clone(&sink);
     let pacer_stopped = Arc::clone(&stopped);
     let pacer = std::thread::spawn(move || -> Result<(), String> {
+        // This worker may have to create a new Sink Writer after startup.
+        let _thread = MediaThread::enter()?;
         let interval = std::time::Duration::from_nanos(1_000_000_000 / u64::from(FPS));
         let mut tick = 0u64;
         while !pacer_stopped.load(Ordering::SeqCst) {
@@ -1072,10 +1282,16 @@ pub fn start(
             let FrameSink {
                 encoder, latest, ..
             } = sink;
-            if let Some(frame) = latest.as_deref() {
+            if let Some(frame) = latest.as_ref() {
                 let timestamp =
                     (recording_epoch.elapsed().as_nanos() / 100).min(i64::MAX as u128) as i64;
                 encoder.write(frame, timestamp)?;
+                // A timed-out driver can leave the pacer dozens of ticks behind.
+                // Keep the capture clock and resume at the next real tick.
+                if encoder.previous.is_some() {
+                    tick = tick
+                        .max((recording_epoch.elapsed().as_nanos() / interval.as_nanos()) as u64);
+                }
             } else if recording_epoch.elapsed() >= Duration::from_secs(10) {
                 return Err("启动后 10 秒内没有收到视频帧".into());
             }
@@ -1099,6 +1315,75 @@ pub fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hardware_errors_can_surface_on_audio_but_storage_errors_never_switch() {
+        use windows::Win32::{
+            Foundation::{ERROR_DISK_FULL, E_ACCESSDENIED, STG_E_MEDIUMFULL},
+            Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED,
+        };
+        for video in [true, false] {
+            for failure in [
+                MF_E_HW_MFT_FAILED_START_STREAMING,
+                MF_E_DXGI_NEW_VIDEO_DEVICE,
+                MF_E_DXGI_DEVICE_NOT_INITIALIZED,
+                DXGI_ERROR_DEVICE_REMOVED,
+            ] {
+                assert!(encoder_fault(failure, video));
+            }
+            for failure in [
+                STG_E_MEDIUMFULL,
+                ERROR_DISK_FULL.to_hresult(),
+                E_ACCESSDENIED,
+            ] {
+                assert!(!encoder_fault(failure, video));
+            }
+            assert_eq!(encoder_fault(E_INVALIDARG, video), video);
+        }
+    }
+
+    // Runs entirely on synthetic BGRA. No user window, microphone or screen
+    // sharing permissions are needed. Requires the Windows media codecs.
+    #[test]
+    #[ignore = "requires Windows Media Foundation H.264 encode and decode"]
+    fn software_handoff_preserves_both_movies() -> Result<(), String> {
+        let _thread = MediaThread::enter()?;
+        start_media_foundation()?;
+        let stage = std::env::temp_dir().join(format!("snapshot-switch-{}", std::process::id()));
+        std::fs::create_dir(&stage).map_err(|e| e.to_string())?;
+        let output = stage.join("recording.mp4");
+        let next = crate::recording::software_output(&output);
+        let (device, _) = create_d3d_device()?;
+        let mut encoder = Encoder::open(&output, 640, 360, false, false, Some(&device))?;
+        // Also exercise the handoff on Windows runners without a physical GPU.
+        encoder.fallback = Some(next.clone());
+        let frame = |value| Arc::new(vec![value; 640 * 360 * 4]);
+        let dark = frame(0);
+        let light = frame(255);
+        for index in 0..60 {
+            if index == 30 {
+                encoder.switch_to_software()?;
+                assert!(encoder.fallback.is_none() && encoder.base_time.is_none());
+            }
+            encoder.write(
+                if index < 30 { &dark } else { &light },
+                index * HNS_PER_SECOND / 30,
+            )?;
+        }
+        encoder.finish()?;
+        for (path, bright) in [(output, false), (next, true)] {
+            let (w, h, bytes) = decode_first_frame(&path)?;
+            assert_eq!((w, h), (640, 360));
+            assert!(if bright {
+                bytes[0] > 235
+            } else {
+                bytes[0] < 20
+            });
+            std::fs::remove_file(path).map_err(|e| e.to_string())?;
+        }
+        std::fs::remove_dir(stage).map_err(|e| e.to_string())?;
+        Ok(())
+    }
 
     #[test]
     fn resized_capture_frames_are_scaled_to_the_fixed_encoder_canvas() {

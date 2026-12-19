@@ -298,7 +298,9 @@ function LiteActions() {
         {t("快速操作")}
       </button>
       {startedAt !== null && (
-        <button className="nav-item stop-recording" type="button" onClick={() => void stopCurrentRecording(startedAt).catch(failed)}>
+        <button className="nav-item stop-recording" type="button" onClick={() => void stopCurrentRecording(startedAt).then((status) => {
+          if (status.phase === "idle" && status.message) notify(status.message);
+        }).catch(failed)}>
           <Square aria-hidden="true" fill="currentColor" />
           <span className="nav-label">{t("停止录制 · {target}", { target: recording.target ?? t("窗口") })}</span>
         </button>

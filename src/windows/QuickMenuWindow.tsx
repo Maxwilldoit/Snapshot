@@ -205,10 +205,10 @@ export function QuickMenuWindow() {
     // 视图或能力变化会改变行数，当场重量一次，不等 ResizeObserver。
   }, [opening, view, caps, recording.phase, overlays?.pinned, overlays?.locked?.length]);
 
-  function showStatus(next: Status | null, hideAfter = false) {
+  function showStatus(next: Status | null, hideAfterMs = 0) {
     if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
     setStatus(next);
-    if (hideAfter) hideTimer.current = window.setTimeout(() => void hideQuickMenu(), OK_HIDE_DELAY_MS);
+    if (hideAfterMs) hideTimer.current = window.setTimeout(() => void hideQuickMenu(), hideAfterMs);
   }
 
   /** `force`：用户点了「重新读取」或刚授权完，不用缓存。 */
@@ -338,18 +338,19 @@ export function QuickMenuWindow() {
       if (revision === recordingRevision.current || ownTransition) applyRecording(next);
       const latest = latestRecording.current;
       if (token !== runToken.current || latest.phase !== next.phase || latest.startedAt !== next.startedAt) return;
+      const message = next.message?.trim();
       if (stop) {
-        if (next.phase === "idle") void hideQuickMenu();
+        if (next.phase === "idle" && message) showStatus({ kind: "ok", text: localizeMessage(message) }, 5000);
+        else if (next.phase === "idle") void hideQuickMenu();
         else if (next.phase === "recording") showStatus({ kind: "ok", text: t("录制还在继续") });
         return;
       }
       if (next.phase !== "recording") return;
       if (!directPicker) setView("menu");
-      const message = next.message?.trim();
       showStatus({
         kind: "ok",
         text: message ? localizeMessage(message) : t("开始录制 {target}", { target: next.target ?? item?.appName ?? t("窗口") }),
-      }, true);
+      }, OK_HIDE_DELAY_MS);
     } catch (error) {
       if (token === runToken.current) showStatus({ kind: "error", text: t(errorText(error)) });
     } finally {
