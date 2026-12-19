@@ -123,7 +123,8 @@ pub(super) struct Prefix {
 
 pub(super) struct Tail {
     pub end: u64,
-    run: Atom,
+    headers: [u64; 3],
+    mdat: u64,
     samples: u32,
 }
 
@@ -138,12 +139,23 @@ impl Tail {
         let start = moof.data - 8;
         let fragment = moof.expect(file, b"mfhd")?;
         let mut traf = moof.expect(file, b"traf")?;
+        if traf.data != fragment.end + 8 {
+            return Err(invalid());
+        }
         let header = traf.expect(file, b"tfhd")?;
         let time = traf.expect(file, b"tfdt")?;
         let run_start = traf.data;
         let run = traf.expect(file, b"trun")?;
         let count = run.word(file, 4)?;
         let duration = header.word(file, 8)?;
+        // FFmpeg writes sizes only for constant-rate low-latency video,
+        // duration + size for variable rate, or size + offset for B-frames.
+        let flags = run.word(file, 0)?;
+        let stride = match flags {
+            0x0205 => 4,
+            0x0305 | 0x0a05 => 8,
+            _ => return Err(invalid()),
+        };
         if fragment.end - fragment.data != 8
             || fragment.word(file, 0)? != 0
             || time.end - time.data != 12
@@ -157,9 +169,8 @@ impl Tail {
             || header.word(file, 4)? != video_id
             || header.word(file, 16)? != 0x01010000
             || duration == 0
-            || run.word(file, 0)? != 0x0a05
             || !(2..=60).contains(&count)
-            || run.end - run.data != 16 + 8 * u64::from(count)
+            || run.end - run.data != 16 + stride * u64::from(count)
             || u64::from(run.word(file, 8)?) != mdat.data + 8 - start
             || run.word(file, 12)? != 0x02000000
         {
@@ -167,21 +178,34 @@ impl Tail {
         }
         // Decode order can put a future reference frame before earlier B
         // frames. Keep the longest prefix that is also gapless in display order.
-        let origin = u64::from(run.word(file, 20)?);
+        let origin = if flags == 0x0a05 {
+            u64::from(run.word(file, 20)?)
+        } else {
+            0
+        };
         let mut seen = 0_u64;
         let mut bytes = 8_u64;
         let mut kept = None;
         for i in 0..count {
-            let entry = 16 + 8 * u64::from(i);
-            let len = run.word(file, entry)?;
-            let pts = u64::from(i) * u64::from(duration) + u64::from(run.word(file, entry + 4)?);
-            let offset = pts.checked_sub(origin).ok_or_else(invalid)?;
-            let index = offset / u64::from(duration);
-            if len == 0
-                || offset % u64::from(duration) != 0
-                || index >= u64::from(count)
-                || seen & (1 << index) != 0
-            {
+            let entry = 16 + stride * u64::from(i);
+            let first = run.word(file, entry)?;
+            let len = if flags == 0x0305 {
+                run.word(file, entry + 4)?
+            } else {
+                first
+            };
+            let index = if flags == 0x0a05 {
+                let pts =
+                    u64::from(i) * u64::from(duration) + u64::from(run.word(file, entry + 4)?);
+                let offset = pts.checked_sub(origin).ok_or_else(invalid)?;
+                if offset % u64::from(duration) != 0 {
+                    return Err(invalid());
+                }
+                offset / u64::from(duration)
+            } else {
+                u64::from(i)
+            };
+            if first == 0 || len == 0 || index >= u64::from(count) || seen & (1 << index) != 0 {
                 return Err(invalid());
             }
             seen |= 1 << index;
@@ -189,7 +213,8 @@ impl Tail {
             if bytes <= mdat.end - mdat.data && seen == (1 << (i + 1)) - 1 {
                 kept = Some(Self {
                     end: mdat.data + bytes,
-                    run,
+                    headers: [start, fragment.end, run_start],
+                    mdat: run.data + entry + stride,
                     samples: i + 1,
                 });
             }
@@ -199,19 +224,19 @@ impl Tail {
 
     pub fn repair_copy(&self, path: &Path) -> io::Result<()> {
         let mut file = File::options().write(true).open(path)?;
-        let retained = 16 + 8 * self.samples;
-        let padding = self.run.end - self.run.data - u64::from(retained);
-        // Repurpose the removed 8-byte entries as a free box so no media
-        // bytes move and every existing data offset stays valid.
-        file.seek(SeekFrom::Start(self.run.data - 8))?;
-        file.write_all(&(8 + retained).to_be_bytes())?;
-        file.seek(SeekFrom::Start(self.run.data + 4))?;
+        // A single removed size can leave only four bytes, too small for a
+        // free box. End moof/traf/trun together and absorb the unused bytes
+        // into mdat padding. The sample data and trun's offset stay fixed.
+        for start in self.headers {
+            file.seek(SeekFrom::Start(start))?;
+            file.write_all(&((self.mdat - start) as u32).to_be_bytes())?;
+        }
+        file.seek(SeekFrom::Start(self.headers[2] + 12))?;
         file.write_all(&self.samples.to_be_bytes())?;
-        file.seek(SeekFrom::Start(self.run.data + u64::from(retained)))?;
-        file.write_all(&(padding as u32).to_be_bytes())?;
-        file.write_all(b"free")?;
-        file.seek(SeekFrom::Start(self.run.end))?;
-        file.write_all(&((self.end - self.run.end) as u32).to_be_bytes())?;
+        file.seek(SeekFrom::Start(self.mdat))?;
+        let size = u32::try_from(self.end - self.mdat).map_err(|_| invalid())?;
+        file.write_all(&size.to_be_bytes())?;
+        file.write_all(b"mdat")?;
         file.sync_all()
     }
 }

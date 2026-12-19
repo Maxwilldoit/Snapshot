@@ -159,12 +159,21 @@ fn x11_isolation_checks_cursor_and_reused_window_id() -> XResult<()> {
     let target = window(&conn, root, Some(GREEN))?;
     conn.warp_pointer(0u32, target, 0, 0, 0, 0, 40, 40)?
         .check()?;
-    let (mut capture, _) = WindowCapture::start(target, true)?;
+    let (mut capture, mut first) = WindowCapture::start(target, true)?;
     assert!(capture.pointer()?.is_some());
     let cover = window(&conn, root, Some(RED))?;
     assert!(capture.pointer()?.is_none());
     paint(&conn, target, BLUE)?;
-    let f = capture.frame()?.expect("occluded window did not update");
+    let previous = first.raw.as_ptr();
+    let before = std::time::Instant::now();
+    let (mut f, captured) = capture
+        .frame_reusing(&mut first.raw)?
+        .expect("occluded window did not update");
+    assert!((before..=std::time::Instant::now()).contains(&captured));
+    if capture.shared.is_some() {
+        assert_eq!(previous.align_offset(64), 0);
+        assert_eq!(previous, f.raw.as_ptr());
+    }
     assert!(pixels(&f).all(|p| p[..3] == [255, 0, 0]));
     conn.destroy_window(cover)?.check()?;
     conn.destroy_window(target)?.check()?;
@@ -183,7 +192,8 @@ fn x11_isolation_checks_cursor_and_reused_window_id() -> XResult<()> {
     )?
     .check()?;
     conn.map_window(target)?.check()?;
-    assert!(capture.frame().is_err());
+    assert!(capture.frame_reusing(&mut f.raw).is_err());
+    assert!(pixels(&f).all(|p| p[..3] == [255, 0, 0]));
     Ok(())
 }
 

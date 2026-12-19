@@ -230,23 +230,53 @@ fn never_recover_a_linked_or_audio_only_opening() {
     assert!(!f.index.exists());
 }
 
-#[test]
-fn truncated_video_run_keeps_only_complete_gapless_frames() {
+fn video_run(fields: &[u32]) -> (Vec<u8>, usize) {
     fn words(values: &[u32]) -> Vec<u8> {
         values.iter().flat_map(|v| v.to_be_bytes()).collect()
     }
-    // A keyframe followed by frames in presentation order 2, 1, 3.
     let tfhd = atom(b"tfhd", &words(&[0x020038, 1, 512, 4, 0x01010000]));
     let tfdt = atom(b"tfdt", &words(&[0x01000000, 0, 0]));
-    let run = atom(
-        b"trun",
-        &words(&[0xa05, 4, 0, 0x02000000, 4, 1024, 4, 1536, 4, 512, 4, 1024]),
-    );
+    let run = atom(b"trun", &words(fields));
     let traf = atom(b"traf", &[tfhd, tfdt, run].concat());
     let mut moof = atom(b"moof", &[atom(b"mfhd", &words(&[0, 1])), traf].concat());
     let trun = moof.windows(4).position(|b| b == b"trun").unwrap() - 4;
     let offset = (moof.len() as u32 + 8).to_be_bytes();
     moof[trun + 16..trun + 20].copy_from_slice(&offset);
+    (moof, trun)
+}
+
+#[test]
+fn truncated_low_latency_recordings_keep_every_complete_frame() {
+    let data = atom(b"mdat", b"key!pic1pic2pic3");
+    for fields in [
+        &[0x205, 4, 0, 0x02000000, 4, 4, 4, 4][..],
+        &[0x305, 4, 0, 0x02000000, 512, 4, 1536, 4, 512, 4, 1024, 4],
+    ] {
+        let (moof, _) = video_run(fields);
+        for available in [4, 9, 15] {
+            let input = [&header(0)[..], &moof, &data[..8 + available]].concat();
+            let f = SessionFiles::new(&input);
+            recover(&f.index, &f.receipt).unwrap_err();
+            let (saved, _) = f.saved();
+            let prefix = mp4::valid_prefix(&saved).unwrap();
+            assert_eq!(prefix.video_samples, (available / 4) as u32);
+            assert_eq!(prefix.complete, fs::metadata(&saved).unwrap().len());
+            assert!(fs::read(saved)
+                .unwrap()
+                .ends_with(&data[8..8 + available / 4 * 4]));
+            assert_eq!(fs::read(&f.clip.output).unwrap(), input);
+        }
+    }
+    // A zero duration cannot be used to rebuild a variable-rate timeline.
+    let (moof, _) = video_run(&[0x305, 4, 0, 0x02000000, 512, 4, 0, 4, 512, 4, 1024, 4]);
+    let invalid = SessionFiles::new(&[&header(0)[..], &moof, &data[..23]].concat());
+    assert!(mp4::valid_prefix(&invalid.clip.output).is_err());
+}
+
+#[test]
+fn truncated_video_run_keeps_only_complete_gapless_frames() {
+    // A keyframe followed by frames in presentation order 2, 1, 3.
+    let (moof, trun) = video_run(&[0xa05, 4, 0, 0x02000000, 4, 1024, 4, 1536, 4, 512, 4, 1024]);
     let data = atom(b"mdat", b"key!pic2pic1pic3");
     let init = header(0);
     for (available, kept) in [(4, 1), (9, 1), (15, 3)] {
