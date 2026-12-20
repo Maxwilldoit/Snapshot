@@ -1,8 +1,11 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { emit } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AnnotateWindow } from "./AnnotateWindow";
 import { setupTauriMock, invokeArgs, type IPCHandler } from "../test/tauri";
+
+vi.mock("@tauri-apps/api/core", { spy: true });
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -105,8 +108,56 @@ const key = (init: KeyboardEventInit) => fireEvent.keyDown(window, init);
 const pressed = (name: string) => button(name).getAttribute("aria-pressed") === "true";
 
 describe("截图标注：精简工具栏与独立笔刷", () => {
-  it("保存完成而复制出错时，重试复制不再次导出和替换历史图片", async () => {
+  it.each(["实色遮盖", "马赛克"])("%s 的主操作保存并复制，撤销最后一块后恢复普通保存", async (style) => {
+    const { drag } = await editor();
+    const ipc = vi.mocked(invoke).mockClear();
+    key({ key: "m" });
+    fireEvent.click(screen.getByRole("radio", { name: style }));
+    drag([12, 8], [58, 34]);
+    expect(button("保存并复制")).toBeTruthy();
+    key({ key: "z", ctrlKey: true });
+    expect(button("保存")).toBeTruthy();
+    key({ key: "z", ctrlKey: true, shiftKey: true });
+    fireEvent.click(button("保存并复制"));
+    expect(await screen.findByText("已保存并复制")).toBeTruthy();
+    expect(ipc).toHaveBeenCalledWith("commit_markup", expect.any(Uint8Array),
+      { headers: { "x-session": "1", "x-action": "both" } });
+  });
+
+  it.each([["仅保存", "save"], ["保存并复制", "both"]])("打码后保存快捷键明确询问剪贴板操作，支持取消和%s", async (label, action) => {
+    const { drag, calls } = await editor();
+    const ipc = vi.mocked(invoke).mockClear();
+    key({ key: "m" });
+    drag([5, 7], [25, 22]);
+    key({ key: "s", ctrlKey: true });
+    expect(screen.getByRole("alertdialog").textContent).toContain("原图");
+    key({ key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(calls.some((c) => c.command === "commit_markup")).toBe(false);
+    key({ key: "s", ctrlKey: true });
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: label }));
+    await waitFor(() => expect(ipc).toHaveBeenCalledWith("commit_markup", expect.any(Uint8Array),
+      { headers: { "x-session": "1", "x-action": action } }));
+    expect(calls.filter((c) => c.command === "commit_markup")).toHaveLength(1);
+  });
+
+  it.each([false, true])("仅保存与普通保存快捷键不触碰剪贴板，打码 = %s", async (mask) => {
+    const { drag } = await editor();
+    const ipc = vi.mocked(invoke).mockClear();
+    if (mask) key({ key: "m" });
+    drag([5, 7], [25, 22]);
+    if (mask) fireEvent.click(button("仅保存"));
+    else key({ key: "s", ctrlKey: true });
+    await waitFor(() => expect(ipc).toHaveBeenCalledWith("commit_markup", expect.any(Uint8Array),
+      { headers: { "x-session": "1", "x-action": "save" } }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    if (mask) expect(screen.getByText("已保存，剪贴板未更新")).toBeTruthy();
+  });
+
+  it("打码保存完成而复制出错时，重试复制不再次导出和替换历史图片", async () => {
     const { drag, calls } = await editor("剪贴板忙");
+    key({ key: "m" });
     drag([2, 5], [40, 32]);
     key({ key: "Enter", ctrlKey: true });
     expect(await screen.findByText(/已保存，复制未完成/)).toBeTruthy();
@@ -330,7 +381,7 @@ describe("截图标注：精简工具栏与独立笔刷", () => {
     expect([sx, sy, lastPut()[0].width, lastPut()[0].height]).toEqual([20, 10, 60, 60]);
 
     const before = context.putImageData.mock.calls.length;
-    fireEvent.click(button("保存"));
+    fireEvent.click(button("保存并复制"));
     await waitFor(() => expect(calls).toContainEqual({
       command: "commit_markup", args: new Uint8Array([1, 2, 3]),
     }));
@@ -440,7 +491,7 @@ describe("截图标注：对象编辑与裁剪出口", () => {
     fireEvent.click(button("裁剪"));
     fireEvent.keyDown(canvas, { key: "ArrowRight", shiftKey: true });
     expect([canvas.width, canvas.height]).toEqual([99, 60]);
-    fireEvent.click(button("保存"));
+    fireEvent.click(button("保存并复制"));
     await waitFor(() => expect(calls).toContainEqual({
       command: "commit_markup", args: new Uint8Array([1, 2, 3]),
     }));

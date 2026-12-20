@@ -1,3 +1,4 @@
+import "../styles.css";
 import "../styles/surface.css";
 import "../styles/annotate.css";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -193,6 +194,7 @@ export function AnnotateWindow() {
   const toastKey = useRef(0);
 
   const [shapes, setShapesState] = useState<Shape[]>([]);
+  const redacted = shapes.some((shape) => shape.type === "mosaic");
   const shapesRef = useRef<Shape[]>([]);
   const [selectedId, setSelectedState] = useState<number | null>(null);
   const selectedRef = useRef<number | null>(null);
@@ -274,7 +276,7 @@ export function AnnotateWindow() {
     doneTimer.current = 0;
     setReady(false);
     setNatural(null);
-    setDiscard(null);
+    setDecision(null);
     setStatus(t("正在读取截图…"));
     drag.current = null;
     cropDrag.current = null;
@@ -869,25 +871,30 @@ export function AnnotateWindow() {
     const output = document.createElement("canvas");
     output.width = canvas.width;
     output.height = canvas.height;
-    const ctx = output.getContext("2d");
-    if (!ctx) throw new Error(t("截图尚未加载完成"));
-    renderScene(ctx, {
-      image: original.current,
-      width: output.width,
-      height: output.height,
-      offsetX: frame.x,
-      offsetY: frame.y,
-      shapes: list,
-      ratio: ratioRef.current,
-    });
-    const blob = await new Promise<Blob>((resolve, reject) => output.toBlob(
-      (file) => file ? resolve(file) : reject(new Error(t("无法导出标注图片"))), "image/png",
-    ));
-    return new Uint8Array(await blob.arrayBuffer());
+    try {
+      const ctx = output.getContext("2d");
+      if (!ctx) throw new Error(t("截图尚未加载完成"));
+      renderScene(ctx, {
+        image: original.current,
+        width: output.width,
+        height: output.height,
+        offsetX: frame.x,
+        offsetY: frame.y,
+        shapes: list,
+        ratio: ratioRef.current,
+      });
+      const blob = await new Promise<Blob>((resolve, reject) => output.toBlob(
+        (file) => file ? resolve(file) : reject(new Error(t("无法导出标注图片"))), "image/png",
+      ));
+      return new Uint8Array(await blob.arrayBuffer());
+    } finally {
+      output.width = output.height = 0;
+    }
   }
 
-  async function finish(action: "save" | "copy" | "both" = "save") {
+  async function finish(action: "save" | "copy" | "both") {
     if (!ready || busy || busyRef.current || drag.current || cropDrag.current || sessionId.current == null) return;
+    setDecision(null);
     const id = sessionId.current;
     const version = loadVersion.current;
     busyRef.current = true;
@@ -926,7 +933,7 @@ export function AnnotateWindow() {
         return;
       }
       setDone(true);
-      setStatus(t("已存入历史记录"));
+      setStatus(action === "both" ? t("已保存并复制") : redacted ? t("已保存，剪贴板未更新") : t("已存入历史记录"));
       doneTimer.current = window.setTimeout(() => {
         doneTimer.current = 0;
         if (version === loadVersion.current) void close();
@@ -956,7 +963,7 @@ export function AnnotateWindow() {
     future.current = [];
     shapesRef.current = [];
     setShapesState([]);
-    setDiscard(null);
+    setDecision(null);
     setDone(false);
     setBusy(false);
     setReady(false);
@@ -965,7 +972,7 @@ export function AnnotateWindow() {
     if (canvas) canvas.width = canvas.height = 0;
   }
 
-  const [discard, setDiscard] = useState<{ next: string | null } | null>(null);
+  const [decision, setDecision] = useState<"save" | { next: string | null } | null>(null);
   async function changeImage(next: string | null) {
     if (busyRef.current || loadingSession.current) {
       queuedRequest.current = { next };
@@ -973,7 +980,7 @@ export function AnnotateWindow() {
     }
     if (next && sessionId.current == null) return;
     const version = loadVersion.current;
-    setDiscard(null);
+    setDecision(null);
     try {
       if (!next) {
         await close();
@@ -1016,7 +1023,7 @@ export function AnnotateWindow() {
       queuedRequest.current = { next };
       return;
     }
-    if (dirty() || drag.current || cropDrag.current) setDiscard({ next });
+    if (dirty() || drag.current || cropDrag.current) setDecision({ next });
     else void changeImage(next);
   };
   useEffect(() => {
@@ -1057,9 +1064,13 @@ export function AnnotateWindow() {
 
   const keyHandler = useRef<(event: KeyboardEvent) => void>(() => {});
   keyHandler.current = (event: KeyboardEvent) => {
-    if (discard || event.isComposing) return;
+    if (event.isComposing) return;
     const command = isMac ? event.metaKey : event.ctrlKey;
     const key = event.key.toLowerCase();
+    if (decision) {
+      if (command && key === "s") event.preventDefault();
+      return;
+    }
     // 粗细滑杆有焦点时，方向键、Home/End 归滑杆
     if (event.target instanceof HTMLInputElement && /^(Arrow|Home$|End$|Page)/.test(event.key)) return;
     const step = (event.shiftKey ? 10 : 1) * ratioRef.current;
@@ -1075,7 +1086,9 @@ export function AnnotateWindow() {
       redo();
     } else if (command && key === "s") {
       event.preventDefault();
-      void finish();
+      if (!ready || busy || drag.current || cropDrag.current) return;
+      if (redacted) setDecision("save");
+      else void finish("save");
     } else if (command && (key === "c" || key === "enter")) {
       event.preventDefault();
       void finish(key === "c" ? "copy" : "both");
@@ -1146,6 +1159,7 @@ export function AnnotateWindow() {
 
   // 导出和「已保存」确认这一小会儿只拦操作（各命令自己看 busy），不把整条工具栏变灰，免得闪一下
   const locked = !ready || busy;
+  const primaryLabel = redacted ? t("保存并复制") : t("保存");
   void historyTick;
   const toolButton = (value: Tool, label: string, icon: ReactNode) => (
     <button
@@ -1179,9 +1193,13 @@ export function AnnotateWindow() {
   const mosaicPreviewStep = `${(2.4 + (shownSize - SIZE_MIN) * 0.36).toFixed(2)}px`;
 
   return (
-    <div ref={rootRef} className={`annotate-root${isMac ? " is-mac" : ""}${busy ? " is-busy" : ""}`}>
-      {discard && <ConfirmDialog title={t("放弃未保存的标注？")} body={t("当前编辑内容将会丢失。")}
-        confirmLabel={t("放弃标注")} onConfirm={() => void changeImage(discard.next)} onCancel={() => setDiscard(null)} />}
+    <div ref={rootRef} inert={!!decision} className={`annotate-root${isMac ? " is-mac" : ""}${busy ? " is-busy" : ""}`}>
+      {decision === "save" ? (
+        <ConfirmDialog title={t("同时复制打码后的图片？")} body={t("仅保存不会更新剪贴板，直接粘贴可能发出原图。")}
+          confirmLabel={t("保存并复制")} onConfirm={() => void finish("both")} onCancel={() => setDecision(null)}
+          alternative={{ label: t("仅保存"), onClick: () => void finish("save") }} />
+      ) : decision && <ConfirmDialog title={t("放弃未保存的标注？")} body={t("当前编辑内容将会丢失。")}
+        confirmLabel={t("放弃标注")} onConfirm={() => void changeImage(decision.next)} onCancel={() => setDecision(null)} />}
       <header className="annotate-toolbar" data-tauri-drag-region>
         <div className="annotate-group is-tools" role="group" aria-label={t("标注工具")} ref={toolsRef}>
           {toolButton("select", t("选择"), <MousePointer2 aria-hidden="true" />)}
@@ -1207,20 +1225,24 @@ export function AnnotateWindow() {
         <div className="annotate-group is-actions">
           <button type="button" className="an-btn is-icon" disabled={locked} aria-label={t("复制")}
             title={t("复制") + "  " + mod + "C"} onClick={() => void finish("copy")}><Copy aria-hidden="true" /></button>
+          {redacted && (
+            <button type="button" className="an-btn" disabled={locked}
+              title={t("仅保存不会更新剪贴板，直接粘贴可能发出原图。")} onClick={() => void finish("save")}>{t("仅保存")}</button>
+          )}
           <button
             type="button"
             className={`an-btn is-primary${done ? " is-done" : ""}`}
-            aria-label={t("保存")}
-            title={t("保存") + "  " + mod + "S · " + t("保存并复制") + "  " + mod + "↵"}
+            aria-label={primaryLabel}
+            title={(redacted ? "" : t("保存") + "  " + mod + "S · ") + t("保存并复制") + "  " + mod + "↵"}
             disabled={locked}
-            onClick={() => void finish()}
+            onClick={() => void finish(redacted ? "both" : "save")}
           >
             {done ? (
               <>
                 <Check aria-hidden="true" className="an-check" />
                 {t("已保存")}
               </>
-            ) : t("保存")}
+            ) : primaryLabel}
           </button>
         </div>
       </header>

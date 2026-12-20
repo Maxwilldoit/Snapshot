@@ -72,6 +72,11 @@ export const windowsEnglish: Record<string, string> = {
   "关闭": "Close",
   "截图标注画布": "Markup canvas",
   "已存入历史记录": "Saved to History",
+  "仅保存": "Save Only",
+  "同时复制打码后的图片？": "Copy the redacted image too?",
+  "仅保存不会更新剪贴板，直接粘贴可能发出原图。": "Save Only leaves the clipboard unchanged. Pasting could share the original image.",
+  "已保存，剪贴板未更新": "Saved. Clipboard unchanged.",
+  "已保存并复制": "Saved and copied",
 
   "搜索应用": "Search",
   "正在读取本机应用…": "Loading apps…",

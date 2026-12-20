@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../lib/i18n";
 
-/** 不可恢复的操作前问一句。只有一句标题、一句后果、两个按钮 */
+/** 默认用于确认不可撤销的操作。需要保留另一种保存方式时，取消仍然只关闭对话框。 */
 export function ConfirmDialog({
   title,
   body,
@@ -10,6 +10,7 @@ export function ConfirmDialog({
   busy = false,
   onConfirm,
   onCancel,
+  alternative,
   leaving = false,
 }: {
   title: string;
@@ -18,6 +19,7 @@ export function ConfirmDialog({
   busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  alternative?: { label: string; onClick: () => void };
   leaving?: boolean;
 }) {
   const confirmRef = useRef<HTMLButtonElement>(null);
@@ -50,7 +52,8 @@ export function ConfirmDialog({
         <p id="confirm-body" className="dialog-body">{body}</p>
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={onCancel} disabled={busy}>{t("取消")}</button>
-          <button ref={confirmRef} type="button" className="btn btn-danger" onClick={onConfirm} disabled={busy}>
+          {alternative && <button type="button" className="btn" onClick={alternative.onClick} disabled={busy}>{alternative.label}</button>}
+          <button ref={confirmRef} type="button" className={alternative ? "btn btn-primary" : "btn btn-danger"} onClick={onConfirm} disabled={busy}>
             {busy ? t("正在删除…") : confirmLabel}
           </button>
         </div>
