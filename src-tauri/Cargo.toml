@@ -111,5 +111,5 @@ bytes = "1"
 fast_image_resize = { version = "6.2", features = ["only_u8x4"] }
 pipewire = "0.10"
 x11-dl = "2"
-x11rb = { version = "0.13", features = ["composite", "damage", "shm"] }
+x11rb = { version = "0.13", features = ["composite", "damage", "shm", "xfixes"] }
 zbus = "5"

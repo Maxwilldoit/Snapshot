@@ -1,9 +1,53 @@
-//! 系统剪贴板采样：复用线程局部 arboard 实例读取文字或图片；X11 没有全局变更计数，
-//! 先用轻量内容哈希对比 last_marker，仅在剪贴板确实变化后才检测敏感标记并返回负载。
+//! 订阅 X11 CLIPBOARD 选择事件；仅在变化时用 arboard 读取内容并按哈希去重。
 
 use crate::clipboard_history::{hash_bytes, RawClipboardImage, Sample};
 use arboard::Clipboard;
 use std::{cell::RefCell, process::Command, sync::OnceLock};
+use x11rb::{
+    connection::Connection,
+    protocol::{
+        xfixes::{ConnectionExt as _, SelectionEventMask},
+        xproto::ConnectionExt as _,
+        Event,
+    },
+    rust_connection::RustConnection,
+};
+
+pub(crate) struct ClipboardChanges(RustConnection);
+
+impl ClipboardChanges {
+    pub(crate) fn subscribe() -> Option<Self> {
+        let (conn, screen) = RustConnection::connect(None).ok()?;
+        conn.xfixes_query_version(1, 0).ok()?.reply().ok()?;
+        let selection = conn
+            .intern_atom(false, b"CLIPBOARD")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+        conn.xfixes_select_selection_input(
+            conn.setup().roots[screen].root,
+            selection,
+            SelectionEventMask::SET_SELECTION_OWNER,
+        )
+        .ok()?
+        .check()
+        .ok()?;
+        Some(Self(conn))
+    }
+
+    /// 同一窗口重复复制也会设置选择所有者，不能仅按窗口 ID 去重。
+    pub(crate) fn wait(&self) -> bool {
+        while let Ok(event) = self.0.wait_for_event() {
+            match event {
+                Event::XfixesSelectionNotify(change) if change.owner != 0 => return true,
+                Event::Error(_) => break,
+                _ => {}
+            }
+        }
+        false
+    }
+}
 
 thread_local! {
     static THREAD_CLIPBOARD: RefCell<Option<Clipboard>> = const { RefCell::new(None) };
@@ -120,4 +164,24 @@ pub(crate) fn sample(last_marker: &str) -> Option<Sample> {
 
         None
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sensitive_targets_are_recognized_in_mixed_lists() {
+        for hint in [
+            "x-kde-passwordManagerHint",
+            "application/x-kde-passwordManagerHint",
+            "org.nspasteboard.ConcealedType",
+            "X-GNOME-PRIVACY",
+        ] {
+            assert!(contains_secret_mime(&format!(
+                "TARGETS\n {hint} \nUTF8_STRING"
+            )));
+        }
+        assert!(!contains_secret_mime("TARGETS\nUTF8_STRING\nimage/png"));
+    }
 }

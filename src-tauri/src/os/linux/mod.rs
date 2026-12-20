@@ -33,7 +33,7 @@ pub(crate) use autostart::apply_launch_on_boot as apply_autostart;
 #[cfg(not(feature = "lite"))]
 pub(crate) use clipboard::{
     current_marker as clipboard_marker, sample as clipboard_sample,
-    supported as clipboard_history_supported,
+    supported as clipboard_history_supported, ClipboardChanges,
 };
 pub(crate) use scrolling::capture_scrolling_window;
 pub(crate) use session::global_coordinates_available;

@@ -1,4 +1,4 @@
-//! 剪贴板历史：支持的平台上始终开启，后台每秒看一眼系统剪贴板，把新复制的文字和图片
+//! 剪贴板历史：支持的平台上始终开启，后台监听或轮询系统剪贴板，把新复制的文字和图片
 //! 存进应用数据目录（索引 clipboard-history.json + 图片 clipboard-history/<id>.png）。
 //! 密码管理器标记为敏感的内容（Concealed / transient / x-kde-passwordManagerHint）跳过。
 //! 删除单条或清空都立即原子落盘；不支持的平台不启动后台轮询线程。
@@ -301,13 +301,19 @@ pub(crate) fn copy_snapshot_to_clipboard(image: &RgbaImage) -> Result<(), String
     Ok(())
 }
 
-/// 后台轮询：不支持剪贴板历史的平台直接退出，不创建空转线程；支持平台在内容未变时零拷贝返回。
+/// X11 优先等待选择通知，服务不支持 XFixes 或连接断开时沿用轮询。
 pub(crate) fn start(app: AppHandle) {
     if !os::clipboard_history_supported() {
         return;
     }
-    // Start at the current change count. Never import clipboard contents from a previous run.
     thread::spawn(move || {
+        // Subscribe before reading anything. The existing selection belongs to a previous session.
+        #[cfg(target_os = "linux")]
+        if let Some(changes) = os::ClipboardChanges::subscribe() {
+            while changes.wait() {
+                sample_change(&app);
+            }
+        }
         {
             let mut poll = poll_state().lock();
             poll.last_marker = os::clipboard_marker()
@@ -316,41 +322,45 @@ pub(crate) fn start(app: AppHandle) {
         }
         loop {
             thread::sleep(POLL_INTERVAL);
-            let Some(state) = app.try_state::<AppState>() else {
-                continue;
-            };
-            let (sample, suppressed_before) = {
-                let mut poll = poll_state().lock();
-                let Some(sample) = os::clipboard_sample(&poll.last_marker) else {
-                    continue;
-                };
-                if sample.marker == poll.last_marker {
-                    continue;
-                }
-                poll.last_marker = sample.marker.clone();
-                if sample.concealed {
-                    poll.suppressed_image_hash = None;
-                    continue;
-                }
-                if sample.text.is_some() || sample.image.is_none() {
-                    poll.suppressed_image_hash = None;
-                }
-                (sample, poll.suppressed_image_hash.clone())
-            };
-            let mut suppressed_after = suppressed_before.clone();
-            if let Ok(Some(entry)) =
-                capture_sample(&state.clipboard_history, &mut suppressed_after, &sample)
-            {
-                ClipboardAppend::new(entry).notify_main(&app);
-            }
-            if suppressed_after != suppressed_before {
-                let mut poll = poll_state().lock();
-                if poll.suppressed_image_hash == suppressed_before {
-                    poll.suppressed_image_hash = suppressed_after;
-                }
-            }
+            sample_change(&app);
         }
     });
+}
+
+fn sample_change(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let (sample, suppressed_before) = {
+        let mut poll = poll_state().lock();
+        let Some(sample) = os::clipboard_sample(&poll.last_marker) else {
+            return;
+        };
+        if sample.marker == poll.last_marker {
+            return;
+        }
+        poll.last_marker = sample.marker.clone();
+        if sample.concealed {
+            poll.suppressed_image_hash = None;
+            return;
+        }
+        if sample.text.is_some() || sample.image.is_none() {
+            poll.suppressed_image_hash = None;
+        }
+        (sample, poll.suppressed_image_hash.clone())
+    };
+    let mut suppressed_after = suppressed_before.clone();
+    if let Ok(Some(entry)) =
+        capture_sample(&state.clipboard_history, &mut suppressed_after, &sample)
+    {
+        ClipboardAppend::new(entry).notify_main(app);
+    }
+    if suppressed_after != suppressed_before {
+        let mut poll = poll_state().lock();
+        if poll.suppressed_image_hash == suppressed_before {
+            poll.suppressed_image_hash = suppressed_after;
+        }
+    }
 }
 
 pub(crate) fn record_unarchived(app: &AppHandle, state: &AppState, image: RgbaImage) {
