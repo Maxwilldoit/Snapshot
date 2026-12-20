@@ -12,10 +12,12 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#workflows">Workflows</a> ·
+  <a href="#4-single-window-recording-and-recovery">Recording</a> ·
   <a href="#cheat-sheet">Cheat Sheet</a> ·
   <a href="#desktop-companion">Companion</a> ·
   <a href="#platform-support">Platform Support</a> ·
-  <a href="#building-from-source">Build</a>
+  <a href="#building-from-source">Build</a> ·
+  <a href="#contributing">Contribute</a>
 </p>
 
 <p align="center"><a href="README.zh-CN.md">简体中文</a> · English</p>
@@ -79,7 +81,7 @@ Press `M` to choose Pixelate or Solid redaction. Use Solid redaction to cover se
 
 ---
 
-### 3. In-Image Text Search & Window Recording
+### 3. In-Image Text Search & Filters
 
 Captures are indexed locally in the background via Apple Vision on macOS or Tesseract on Windows and Linux — search History by any word inside an image:
 
@@ -87,9 +89,21 @@ Captures are indexed locally in the background via Apple Vision on macOS or Tess
   <img src="docs/screenshots/en/ocr-search.png" alt="Offline OCR search matching text inside a screenshot" width="900" />
 </p>
 
-- **One-click OCR & hover preview**: Hover any thumbnail for a lossless preview, or right-click any capture or pin for **Copy Text from Image**.
-- **Single-window MP4 recording**: Record one target window without unrelated desktop popups, with optional system audio and microphone capture.
-- **Filters & global shortcuts**: Filter by type, source app, favorites, pinned items, or file size; window capture and recording hotkeys open a target window picker (press the recording hotkey again to stop), with conflict detection and tray pause:
+- **Combine filters** to narrow results by type, source app, favorites, pinned status, and file size.
+- **Preview and copy text.** Hover over a thumbnail for a lossless preview, or right-click a capture or pin and choose **Copy Text from Image**.
+
+---
+
+### 4. Single-Window Recording and Recovery
+
+Both the standard edition and Lite record just the window you select and save the video locally as an MP4. You can record system audio, your microphone, or both. System audio may include sounds from other apps.
+
+- **Hardware encoding first.** Snapshot tries hardware H.264 encoding at the recording resolution and automatically uses software encoding if the device or driver doesn't support it.
+- **Encoder failure.** If window capture still works, Snapshot tries to continue recording to a new MP4 using software encoding. Check both clips in History for a possible gap at the switch.
+- **Closed window or write error.** Snapshot stops recording and tries to preserve the footage already written.
+- **Recovery after an unexpected exit.** The next time you open Snapshot, it checks for interrupted recordings and adds recoverable clips to History. Unwritten footage may be lost.
+
+The window capture and recording shortcuts both open the window picker. Press the recording shortcut again to stop. Snapshot flags conflicting shortcuts in Settings, and you can pause global shortcuts from the tray.
 
 <table>
   <tr>
@@ -106,7 +120,7 @@ Captures are indexed locally in the background via Apple Vision on macOS or Tess
 
 ---
 
-### 4. Clipboard History & Prompt Library
+### 5. Clipboard History & Prompt Library
 
 Keep recurring commands, copied images, and reusable AI prompts one shortcut away:
 
@@ -217,8 +231,6 @@ Adapted from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) —
 
 Unsupported items for the current session stay hidden automatically. macOS uses built-in Apple Vision; on Windows and Linux, install `tesseract` on `PATH` (with `eng`, `chi_sim`, or `chi_tra`) and restart Snapshot.
 
-Both editions try hardware H.264 at the recording size and use software encoding when necessary. If the encoder fails mid-recording and capture is still available, Snapshot tries to continue in a separate MP4. Check History for both parts. There may be a short gap at the switch. If the source closes or storage fails, Snapshot stops and tries to save the footage already written.
-
 ---
 
 ## Install
@@ -296,6 +308,14 @@ npm run tauri build -- --config src-tauri/tauri.lite.conf.json    # Lite
 - **Releases**: Pushing a `v*` tag triggers the [release workflow](.github/workflows/release.yml) to build draft release artifacts.
 
 </details>
+
+---
+
+## Contributing
+
+Try recording on your own hardware. We'd especially welcome reports on hardware encoding and fallback on Windows and Linux, frame pacing in 4K recordings, and audio sync when recording both system audio and a microphone. On Linux, you can start with a single scenario from the [recording recovery guide](docs/linux-recording-validation.md) (in Chinese).
+
+When [reporting a recording issue](https://github.com/Maxwilldoit/Snapshot/issues/new), include your OS, GPU and driver version, Snapshot version and edition, steps to reproduce, and what happened. There's no need to share private recordings. Pull requests for code, tests, and documentation are welcome.
 
 ---
 
