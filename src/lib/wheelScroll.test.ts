@@ -69,6 +69,22 @@ describe("wheel animation handoff", () => {
     } finally { harness.dispose(); }
   });
 
+  it("does not reverse or overshoot when the first frame predates the wheel event", () => {
+    const harness = wheelHarness();
+    try {
+      harness.root.scrollTop = 500;
+      harness.wheel(101);
+      const head = harness.root.scrollTop;
+      harness.frame(-24);
+      expect(harness.root.scrollTop).toBe(head);
+      harness.frame(24);
+      expect(harness.root.scrollTop).toBe(head);
+      for (let i = 0; harness.frames.size && i < 300; i++) harness.frame();
+      expect(harness.frames.size).toBe(0);
+      expect(harness.root.scrollTop).toBeCloseTo(500 + wheelStep(101, 0, 600), 5);
+    } finally { harness.dispose(); }
+  });
+
   it("does not accumulate wall debt at top/bottom and hands off when nested scroller hits boundary", () => {
     const harness = wheelHarness();
     const inner = document.createElement("div");
@@ -98,7 +114,8 @@ function wheelHarness() {
   Object.defineProperties(root, { clientHeight: { value: 600 }, scrollHeight: { value: 3000 } });
   const frames = new Map<number, FrameRequestCallback>();
   let id = 0;
-  let time = performance.now();
+  let time = 1000;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => time);
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.set(++id, callback); return id; });
   vi.stubGlobal("cancelAnimationFrame", (key: number) => frames.delete(key));
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
@@ -106,7 +123,7 @@ function wheelHarness() {
   return {
     root, frames,
     wheel: (deltaY = 100) => root.dispatchEvent(new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true })),
-    frame: () => { time += 1000 / 240; const current = [...frames.values()]; frames.clear(); current.forEach(callback => callback(time)); },
-    dispose: () => { uninstall(); root.remove(); vi.unstubAllGlobals(); },
+    frame: (elapsed = 1000 / 240) => { time += elapsed; const current = [...frames.values()]; frames.clear(); current.forEach(callback => callback(time)); },
+    dispose: () => { uninstall(); root.remove(); clock.mockRestore(); vi.unstubAllGlobals(); },
   };
 }

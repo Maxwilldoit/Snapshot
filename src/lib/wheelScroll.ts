@@ -86,6 +86,12 @@ export function installWheelPace(root: HTMLElement): () => void {
     raf = 0;
     const target = scroller;
     if (!target || pending === 0) return;
+    // A frame timestamp can precede performance.now() in the wheel handler.
+    // Wait for elapsed time without spending or reversing the remaining step.
+    if (now <= last) {
+      raf = requestAnimationFrame(settle);
+      return;
+    }
     const dt = Math.min(now - last, 64);
     last = now;
     const max = Math.max(0, target.scrollHeight - target.clientHeight);
