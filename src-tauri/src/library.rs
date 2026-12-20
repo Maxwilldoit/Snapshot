@@ -15,7 +15,7 @@ pub(crate) async fn set_media_flags(
             "snapshot" => {
                 let index = snapshots::snapshot_index_path(state);
                 let _guard = state.snapshot_index_lock.lock();
-                let mut records = snapshots::read_snapshot_index(&index);
+                let mut records = snapshots::read_snapshot_index(&index)?;
                 let record = records
                     .iter_mut()
                     .find(|r| r.id == id)

@@ -574,7 +574,7 @@ pub(crate) async fn commit_markup(
             return Ok(None);
         }
         let image = if changed {
-            image::load_from_memory(&data)
+            image::load_from_memory_with_format(&data, ImageFormat::Png)
         } else {
             image::open(trash::checked_file(
                 &session.source.directory,
@@ -584,7 +584,7 @@ pub(crate) async fn commit_markup(
         .map_err(|e| format!("标注图解析失败：{e}"))?
         .into_rgba8();
         if save && changed {
-            let edited = snapshots::replace_snapshot(state, &session.source, &image)?;
+            let edited = snapshots::replace_snapshot(state, &session.source, &image, &data)?;
             let _ = app.emit("trash-added", ());
             overlay::dismiss_pin(app, &session.source.record.id);
             recognition::add(app, state, &session.source.directory, &edited);

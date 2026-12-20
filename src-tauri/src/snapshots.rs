@@ -3,6 +3,9 @@ use crate::capture_timing::CaptureTrace;
 use crate::trash::{self, TrashEntry, TrashMedia};
 use image::buffer::ConvertBuffer;
 use serde::Deserialize;
+use std::collections::HashSet;
+
+mod recovery;
 
 /// 缩略图的目标高度（像素）。历史照片墙卡片最高约 300px CSS，按 2× Retina 留足清晰度
 const THUMB_HEIGHT: u32 = 600;
@@ -99,31 +102,35 @@ fn index_stamp(path: &Path) -> Option<(SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-pub(crate) fn read_snapshot_index(path: &Path) -> Vec<SnapshotRecord> {
+pub(crate) fn read_snapshot_index(path: &Path) -> Result<Vec<SnapshotRecord>, String> {
+    read_index(path, None)
+}
+
+fn read_index(path: &Path, pending: Option<&str>) -> Result<Vec<SnapshotRecord>, String> {
     let stamp = index_stamp(path);
     if let (Some(stamp), Some(cache)) = (stamp, INDEX_CACHE.lock().as_ref()) {
         if cache.path == path && cache.stamp == stamp {
-            return cache.records.clone();
+            return Ok(cache.records.clone());
         }
     }
-    let records: Vec<SnapshotRecord> = read_json_with_backup(path).unwrap_or_default();
-    *INDEX_CACHE.lock() = stamp.map(|stamp| IndexCache {
+    let records = recovery::load(path, pending)?;
+    *INDEX_CACHE.lock() = index_stamp(path).map(|stamp| IndexCache {
         path: path.to_path_buf(),
         stamp,
         records: records.clone(),
     });
-    records
+    Ok(records)
 }
 
-fn find_snapshot_record(path: &Path, id: &str) -> Option<SnapshotRecord> {
+fn find_snapshot_record(path: &Path, id: &str) -> Result<Option<SnapshotRecord>, String> {
     let stamp = index_stamp(path);
     if let (Some(stamp), Some(cache)) = (stamp, INDEX_CACHE.lock().as_ref()) {
         if cache.path == path && cache.stamp == stamp {
-            return cache.records.iter().find(|item| item.id == id).cloned();
+            return Ok(cache.records.iter().find(|item| item.id == id).cloned());
         }
     }
-    let records = read_snapshot_index(path);
-    records.into_iter().find(|item| item.id == id)
+    let records = read_snapshot_index(path)?;
+    Ok(records.into_iter().find(|item| item.id == id))
 }
 
 pub(crate) fn write_snapshot_index(path: &Path, records: &[SnapshotRecord]) -> Result<(), String> {
@@ -153,14 +160,18 @@ pub(crate) fn store_snapshot_traced(
     trace: &CaptureTrace,
 ) -> Result<SnapshotRecord, String> {
     let dir = history_dir(state);
-    let record = write_snapshot_file(state, &dir, image, app_name, app_id, Some(trace))?;
+    let record = write_snapshot_file(state, &dir, image, app_name, app_id, Input::Capture(trace))?;
     let _ = write_thumbnail(state, &record.id, image, Some(trace));
     let index_path = dir.join("index.json");
     {
         let _guard = state.snapshot_index_lock.lock();
-        let mut records = read_snapshot_index(&index_path);
-        records.insert(0, record.clone());
-        if let Err(error) = write_snapshot_index(&index_path, &records) {
+        let result = read_index(&index_path, Some(&record.file_name)).and_then(|mut records| {
+            // Recovery in another reader may already have picked up this file during encoding.
+            records.retain(|item| item.id != record.id);
+            records.insert(0, record.clone());
+            write_snapshot_index(&index_path, &records)
+        });
+        if let Err(error) = result {
             let _ = fs::remove_file(dir.join(&record.file_name));
             remove_thumbnail_files(state, &record.id);
             return Err(error);
@@ -171,13 +182,72 @@ pub(crate) fn store_snapshot_traced(
     Ok(record)
 }
 
+enum Input<'a> {
+    Capture(&'a CaptureTrace),
+    Markup(&'a [u8]),
+}
+
+// commit_markup has already decoded this PNG. Keep the compressed pixels and
+// color information. On macOS, write around WebKit's EXIF chunk without a copy.
+fn canvas_png(data: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut chunks = data.strip_prefix(b"\x89PNG\r\n\x1a\n")?;
+    let mut without_exif = None;
+    let mut pixels = false;
+    while chunks.len() >= 12 {
+        let size = u32::from_be_bytes(chunks[..4].try_into().unwrap()) as usize;
+        let rest = chunks[12..].get(size..)?;
+        match &chunks[4..8] {
+            b"IHDR" | b"sRGB" | b"gAMA" | b"cHRM" | b"iCCP" | b"pHYs" => {}
+            // WebKitGTK records the significant bits of an 8-bit canvas.
+            b"sBIT" if matches!(&chunks[8..8 + size], [8, 8, 8] | [8, 8, 8, 8]) => {}
+            b"eXIf" if without_exif.is_none() => {
+                without_exif = Some((&data[..data.len() - chunks.len()], rest));
+            }
+            b"IDAT" => pixels = true,
+            b"IEND" if pixels && chunks == b"\0\0\0\0IEND\xae\x42\x60\x82" => {
+                return Some(without_exif.unwrap_or((data, &[])));
+            }
+            // Flatten animation frames and discard text, unknown chunks or trailing data.
+            _ => return None,
+        }
+        chunks = rest;
+    }
+    None
+}
+
+fn write_pixels(
+    image: &RgbaImage,
+    path: &Path,
+    format: ImageFormat,
+    input: Input<'_>,
+) -> Result<(), String> {
+    match input {
+        Input::Markup(bytes) if format == ImageFormat::Png => {
+            if let Some((first, rest)) = canvas_png(bytes) {
+                use std::io::Write;
+                return fs::File::create(path)
+                    .and_then(|mut file| {
+                        file.write_all(first)?;
+                        file.write_all(rest)
+                    })
+                    .map_err(|error| error.to_string());
+            }
+        }
+        Input::Capture(trace) if trace.enabled() => {
+            return write_image_timed(image, path, format, trace)
+        }
+        _ => {}
+    }
+    write_image(image, path, format).map_err(|error| error.to_string())
+}
+
 fn write_snapshot_file(
     state: &AppState,
     dir: &Path,
     image: &RgbaImage,
     app_name: &str,
     app_id: Option<String>,
-    trace: Option<&CaptureTrace>,
+    input: Input<'_>,
 ) -> Result<SnapshotRecord, String> {
     fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     let format_setting = state.settings.lock().snapshot_format.clone();
@@ -190,11 +260,7 @@ fn write_snapshot_file(
     );
     let file_name = format!("{id}.{ext}");
     let path = dir.join(&file_name);
-    let result = match trace.filter(|trace| trace.enabled()) {
-        Some(trace) => write_image_timed(image, &path, format, trace),
-        None => write_image(image, &path, format).map_err(|error| error.to_string()),
-    };
-    if let Err(error) = result {
+    if let Err(error) = write_pixels(image, &path, format, input) {
         let _ = fs::remove_file(&path);
         return Err(format!("保存快照失败：{error}"));
     }
@@ -349,14 +415,14 @@ pub(crate) fn get_snapshot_dir(state: State<'_, AppState>) -> String {
 
 #[tauri::command]
 pub(crate) async fn list_snapshots(app: AppHandle) -> Result<Vec<SnapshotRecord>, String> {
-    on_worker(app, |_app, state| Ok(list_snapshots_now(state))).await
+    on_worker(app, |_app, state| list_snapshots_now(state)).await
 }
 
-fn list_snapshots_now(state: &AppState) -> Vec<SnapshotRecord> {
+fn list_snapshots_now(state: &AppState) -> Result<Vec<SnapshotRecord>, String> {
     let dir = history_dir(state);
     let index_path = dir.join("index.json");
     let _guard = state.snapshot_index_lock.lock();
-    let records = read_snapshot_index(&index_path);
+    let records = read_snapshot_index(&index_path)?;
     // 文件被手动删掉的条目顺手从索引里剔除并清理孤立缩略图；同时自动纠偏早期版本误写成上一个前台应用的 appId
     let (mut alive, dropped): (Vec<_>, Vec<_>) =
         records
@@ -365,10 +431,6 @@ fn list_snapshots_now(state: &AppState) -> Vec<SnapshotRecord> {
                 Ok(meta) => meta.is_file(),
                 Err(err) => err.kind() != std::io::ErrorKind::NotFound,
             });
-    for item in &dropped {
-        recognition::forget(state, &dir, &item.id);
-        remove_thumbnail_files(state, &item.id);
-    }
     let mut repaired = false;
     for item in &mut alive {
         let reconciled = os::reconcile_app_id(&item.app_name, item.app_id.as_deref());
@@ -378,15 +440,19 @@ fn list_snapshots_now(state: &AppState) -> Vec<SnapshotRecord> {
         }
     }
     if !dropped.is_empty() || repaired {
-        let _ = write_snapshot_index(&index_path, &alive);
+        write_snapshot_index(&index_path, &alive)?;
     }
-    alive
+    for item in &dropped {
+        recognition::forget(state, &dir, &item.id);
+        remove_thumbnail_files(state, &item.id);
+    }
+    Ok(alive)
 }
 
 pub(crate) fn find_record(state: &AppState, id: &str) -> Result<SnapshotRecord, String> {
     let index_path = snapshot_index_path(state);
     let _guard = state.snapshot_index_lock.lock();
-    find_snapshot_record(&index_path, id).ok_or_else(|| "找不到这条快照".to_string())
+    find_snapshot_record(&index_path, id)?.ok_or_else(|| "找不到这条快照".to_string())
 }
 
 /// 按 id 读出一张快照的文件字节与类型（媒体协议用）。
@@ -416,14 +482,22 @@ pub(crate) async fn delete_snapshots(app: AppHandle, ids: Vec<String>) -> Result
     on_worker(app, move |app, state| delete_snapshots_now(app, state, ids)).await
 }
 
+fn partition_snapshots(
+    records: Vec<SnapshotRecord>,
+    ids: &[String],
+) -> (Vec<SnapshotRecord>, Vec<SnapshotRecord>) {
+    let selected: HashSet<_> = ids.iter().collect();
+    records
+        .into_iter()
+        .partition(|item| selected.contains(&item.id))
+}
+
 fn delete_snapshots_now(app: &AppHandle, state: &AppState, ids: Vec<String>) -> Result<(), String> {
     let dir = history_dir(state);
     let index_path = dir.join("index.json");
     let _trash_guard = state.trash_lock.lock();
     let _guard = state.snapshot_index_lock.lock();
-    let (removed, kept): (Vec<_>, Vec<_>) = read_snapshot_index(&index_path)
-        .into_iter()
-        .partition(|item| ids.contains(&item.id));
+    let (removed, kept) = partition_snapshots(read_snapshot_index(&index_path)?, &ids);
     update_snapshot_history(&state.trash_dir, &state.thumbs_dir, &dir, &removed, &kept)?;
     if !removed.is_empty() {
         let _ = app.emit("trash-added", ());
@@ -474,7 +548,7 @@ pub(crate) fn restore_snapshot(
     let dir = history_dir(state);
     let index = dir.join("index.json");
     let _guard = state.snapshot_index_lock.lock();
-    let before = read_snapshot_index(&index);
+    let before = read_snapshot_index(&index)?;
     let destination = trash::checked_file(&dir, &record.file_name)?;
     if before
         .iter()
@@ -510,12 +584,13 @@ pub(crate) fn replace_snapshot(
     state: &AppState,
     source: &SnapshotSource,
     image: &RgbaImage,
+    png: &[u8],
 ) -> Result<SnapshotRecord, String> {
     let dir = &source.directory;
     let index = dir.join("index.json");
     let _trash_guard = state.trash_lock.lock();
     let _guard = state.snapshot_index_lock.lock();
-    let mut records = read_snapshot_index(&index);
+    let mut records = read_snapshot_index(&index)?;
     let position = records
         .iter()
         .position(|record| {
@@ -529,7 +604,7 @@ pub(crate) fn replace_snapshot(
         image,
         &source.record.app_name,
         source.record.app_id.clone(),
-        None,
+        Input::Markup(png),
     )?;
     edited.created_at = original.created_at;
     edited.favorite = original.favorite;
@@ -556,7 +631,7 @@ pub(crate) async fn latest(app: AppHandle) -> Result<String, String> {
     on_worker(app, |_, state| {
         let dir = history_dir(state);
         let _guard = state.snapshot_index_lock.lock();
-        read_snapshot_index(&dir.join("index.json"))
+        read_snapshot_index(&dir.join("index.json"))?
             .into_iter()
             .find(|r| dir.join(&r.file_name).is_file())
             .map(|r| r.id)
@@ -575,7 +650,7 @@ pub(crate) async fn annotate_snapshot(
         let directory = history_dir(state);
         let record = {
             let _guard = state.snapshot_index_lock.lock();
-            find_snapshot_record(&directory.join("index.json"), &id).ok_or("找不到这条快照")?
+            find_snapshot_record(&directory.join("index.json"), &id)?.ok_or("找不到这条快照")?
         };
         if !trash::checked_file(&directory, &record.file_name)?.is_file() {
             return Err("快照文件已被移动或删除".into());
@@ -607,6 +682,85 @@ fn copy_snapshot_now(state: &AppState, id: String) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markup_reuses_flat_png_and_respects_other_formats_and_transparency() {
+        use image::{
+            codecs::png::{CompressionType, FilterType, PngEncoder},
+            ImageEncoder,
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "snapshot-markup-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let image = RgbaImage::from_fn(120, 72, |x, y| {
+            if x > 60 {
+                image::Rgba([0, 0, 0, 255])
+            } else {
+                image::Rgba([x as u8, y as u8, 203, (x * 4) as u8])
+            }
+        });
+        let mut png = Vec::new();
+        PngEncoder::new_with_quality(&mut png, CompressionType::Best, FilterType::Paeth)
+            .write_image(
+                &image,
+                image.width(),
+                image.height(),
+                image::ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        assert!(canvas_png(&png).is_some());
+        // WebKitGTK 2.52 emits these two chunks right after IHDR.
+        png.splice(
+            33..33,
+            *b"\0\0\0\x04sBIT\x08\x08\x08\x08\x7c\x08\x64\x88\0\0\0\x01sRGB\0\xae\xce\x1c\xe9",
+        );
+        let decoded = image::load_from_memory_with_format(&png, ImageFormat::Png)
+            .unwrap()
+            .into_rgba8();
+        assert!(canvas_png(&png).is_some());
+        assert_ne!(png, encode_snapshot(&image, ImageFormat::Png).unwrap());
+        for format in [ImageFormat::Png, ImageFormat::WebP, ImageFormat::Jpeg] {
+            let path = dir.join("edited");
+            write_pixels(&decoded, &path, format, Input::Markup(&png)).unwrap();
+            let bytes = fs::read(path).unwrap();
+            assert_eq!(image::guess_format(&bytes).unwrap(), format);
+            if format == ImageFormat::Png {
+                assert_eq!(bytes, png);
+            }
+            let loaded = image::load_from_memory(&bytes).unwrap().into_rgba8();
+            assert_eq!(loaded.dimensions(), image.dimensions());
+            if format != ImageFormat::Jpeg {
+                assert_eq!(loaded, image);
+            }
+        }
+        let path = dir.join("clean.png");
+        let mut exif = png.clone();
+        exif.splice(
+            33..33,
+            *b"\0\0\0\x0eeXIfII*\0\x08\0\0\0\0\0\0\0\0\0\x6f\xca\x5c\x47",
+        );
+        let decoded = image::load_from_memory_with_format(&exif, ImageFormat::Png)
+            .unwrap()
+            .into_rgba8();
+        write_pixels(&decoded, &path, ImageFormat::Png, Input::Markup(&exif)).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), png);
+        let mut extra = png.clone();
+        extra.extend_from_slice(b"private data");
+        let mut metadata = png.clone();
+        metadata.splice(33..33, *b"\0\0\0\0tEXt\0\0\0\0");
+        for bytes in [extra.as_slice(), metadata.as_slice(), &png[..png.len() - 1]] {
+            assert!(canvas_png(bytes).is_none());
+            write_pixels(&decoded, &path, ImageFormat::Png, Input::Markup(bytes)).unwrap();
+            assert_eq!(
+                fs::read(&path).unwrap(),
+                encode_snapshot(&image, ImageFormat::Png).unwrap()
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn replacement_keeps_edited_image_in_history_and_archives_original_bytes() {
@@ -682,7 +836,7 @@ mod tests {
             );
             assert!(!thumb.exists());
             assert!(!original_path.exists());
-            let active = read_snapshot_index(&index);
+            let active = read_snapshot_index(&index).unwrap();
             assert_eq!(active.len(), 1);
             assert_eq!(
                 (active[0].id.as_str(), active[0].width, active[0].height),
@@ -821,7 +975,8 @@ mod tests {
         write_snapshot_index(&path, &[record("third", 3)]).unwrap();
         fs::write(&path, b"{").unwrap();
 
-        let recovered = read_snapshot_index(&path);
+        fs::write(root.join("second.png"), b"second").unwrap();
+        let recovered = read_snapshot_index(&path).unwrap();
         assert_eq!(recovered.len(), 1);
         assert_eq!(recovered[0].id, "second");
         let _ = fs::remove_dir_all(root);

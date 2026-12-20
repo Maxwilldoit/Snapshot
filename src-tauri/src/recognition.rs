@@ -122,29 +122,35 @@ fn start(app: &AppHandle, index: &mut Index) {
     thread::spawn(move || worker(handle));
 }
 
-pub(crate) fn reset(app: &AppHandle, state: &AppState) -> Result<(), String> {
+pub(crate) fn reset(app: &AppHandle, state: &AppState) {
     if cfg!(feature = "lite") {
-        return Ok(());
+        return;
     }
     let dir = snapshots::history_dir(state);
     let _guard = state.snapshot_index_lock.lock();
+    let records = os::text_recognition_available()
+        .then(|| snapshots::read_snapshot_index(&dir.join("index.json")));
     let mut index = state.text_index.lock();
     index.active = None;
     index.queue.clear();
     index.words.clear();
     index.directory = None;
-    if os::text_recognition_available() {
+    if let Some(records) = records {
         index.directory = Some(dir.clone());
-        index.queue.extend(
-            snapshots::read_snapshot_index(&dir.join("index.json"))
-                .iter()
-                .filter_map(|record| job(state, &dir, record)),
-        );
-        start(app, &mut index);
+        match records {
+            Ok(records) => {
+                index
+                    .queue
+                    .extend(records.iter().filter_map(|record| job(state, &dir, record)));
+                start(app, &mut index);
+            }
+            // History reports the read error to the user. A committed folder preference
+            // must not appear to have failed just because background OCR could not start.
+            Err(error) => eprintln!("snapshot: could not queue OCR: {error}"),
+        }
     }
     drop(index);
     let _ = app.emit("text-index-changed", ());
-    Ok(())
 }
 
 pub(crate) fn add(app: &AppHandle, state: &AppState, dir: &Path, record: &SnapshotRecord) {

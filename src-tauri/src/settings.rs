@@ -483,7 +483,7 @@ pub(crate) fn apply_preferences_patch(
     }
     emit_settings(app, &committed);
     if prefs.save_dir.is_some() {
-        crate::recognition::reset(app, state)?;
+        crate::recognition::reset(app, state);
     }
     Ok(committed)
 }

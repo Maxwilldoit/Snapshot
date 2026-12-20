@@ -436,7 +436,7 @@ pub fn run() {
                 clipboard_history::start(app.handle().clone());
                 let ocr_handle = app.handle().clone();
                 thread::spawn(move || {
-                    let _ = recognition::reset(&ocr_handle, &ocr_handle.state::<AppState>());
+                    recognition::reset(&ocr_handle, &ocr_handle.state::<AppState>());
                 });
             }
             INTERFACE_ENGLISH.store(system_locale_is_english(), Ordering::Relaxed);
