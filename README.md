@@ -77,7 +77,8 @@ Press `M` to choose Pixelate or Solid redaction. Use Solid redaction to cover se
 </p>
 
 - **Focused tools**: Select, Pen, Highlighter, Pixelate, Solid redaction, and non-destructive Crop (undo or re-crop anytime in original image coordinates).
-- **Leak-safe saving**: Saving moves the unredacted original to Trash, clears stale OCR tokens, and closes open pins of the original.
+- **Sharing a redacted image.** Choose **Save and Copy** to paste the edited image. After redaction, `Cmd/Ctrl + S` asks whether to copy as well. **Save Only** leaves the clipboard unchanged, so it may still contain the original.
+- **The original image.** Saving an edit moves the original to Trash, clears its search index, and closes its desktop pins.
 
 ---
 
@@ -91,6 +92,7 @@ Captures are indexed locally in the background via Apple Vision on macOS or Tess
 
 - **Combine filters** to narrow results by type, source app, favorites, pinned status, and file size.
 - **Preview and copy text.** Hover over a thumbnail for a lossless preview, or right-click a capture or pin and choose **Copy Text from Image**.
+- **Screenshot recovery.** If the index is missing or damaged, Snapshot checks the backup and the screenshots in the save folder. Files with no surviving record appear as **Recovered screenshot**. Their app names, favorites, and pins may be lost.
 
 ---
 
@@ -102,6 +104,7 @@ Both the standard edition and Lite record just the window you select and save th
 - **Encoder failure.** If window capture still works, Snapshot tries to continue recording to a new MP4 using software encoding. Check both clips in History for a possible gap at the switch.
 - **Closed window or write error.** Snapshot stops recording and tries to preserve the footage already written.
 - **Recovery after an unexpected exit.** The next time you open Snapshot, it checks for interrupted recordings and adds recoverable clips to History. Unwritten footage may be lost.
+- **Recording diagnostics.** For long errors, Snapshot shows a short summary. Choose **Open recordings folder** to check the files or **Copy details** to get the diagnostics. Check for local paths before sharing them.
 
 The window capture and recording shortcuts both open the window picker. Press the recording shortcut again to stop. Snapshot flags conflicting shortcuts in Settings, and you can pause global shortcuts from the tray.
 
@@ -137,6 +140,7 @@ Keep recurring commands, copied images, and reusable AI prompts one shortcut awa
   </tr>
 </table>
 
+- **Linux clipboard.** The standard edition uses XFixes notifications on X11 to avoid rereading unchanged images. It falls back to polling when notifications are unavailable. Lite does not collect clipboard history.
 - **Credential safety**: Connect any OpenAI-compatible endpoint or local Ollama to rewrite rough drafts. API keys live in your OS credential store (Keychain / Credential Manager / Secret Service) and require re-confirmation if the base URL changes.
 
 ---
@@ -147,7 +151,7 @@ Keep recurring commands, copied images, and reusable AI prompts one shortcut awa
 |---|---|
 | **Region Capture** | `Space` pan · hold `Shift` on release to fine-tune (arrows adjust end, `Option/Alt` adjusts start, `Shift` 10 px step) · `P` pin · `M` mark up · `T` copy text · `Enter` confirm · `Esc` cancel |
 | **History** | Hover for lossless preview · `F` favorite · `Cmd/Ctrl + C` copy · `P` pin · `Delete` / `Backspace` trash |
-| **Markup Window** | `1`–`5` (`V / P / H / M / C`) tools · `Cmd/Ctrl + Z` undo (`Shift` redo) · `Cmd/Ctrl + C` copy · `Cmd/Ctrl + S` save · `Cmd/Ctrl + Enter` save & copy |
+| **Markup Window** | `1`–`5` (`V / P / H / M / C`) tools · `Cmd/Ctrl + Z` undo (`Shift` redo) · `Cmd/Ctrl + C` copy · `Cmd/Ctrl + S` save (choose whether to copy after redaction) · `Cmd/Ctrl + Enter` save & copy |
 | **Desktop Pins** | Scroll zoom · `Option/Alt + Scroll` opacity · double-click or `1 / 0` for 1:1 pixels · `L` click-through (hover upper-right corner to unlock) · right-click menu · `Esc` close |
 | **Clipboard & Trash** | Click a clipboard row to copy · swipe left or press `←` for row delete / restore (`→` or `Esc` to close) |
 
