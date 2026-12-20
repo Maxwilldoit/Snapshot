@@ -3,10 +3,12 @@
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod child;
+mod diagnostics;
 mod mp4;
 mod recovery;
 use super::*;
 use chrono::Local;
+pub(crate) use diagnostics::{command_error, report_failure};
 pub(crate) use recovery::recover_interrupted;
 use recovery::Clip;
 use serde::Deserialize;
@@ -225,15 +227,6 @@ pub(crate) fn get_recording_status(state: State<'_, AppState>) -> RecordingStatu
     state.recorder.lock().status(None)
 }
 
-fn report_failure(app: &AppHandle, reason: String) {
-    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-    app.dialog()
-        .message(reason)
-        .title(ui_text("录制未正常完成", "Recording interrupted"))
-        .kind(MessageDialogKind::Error)
-        .show(|_| {});
-}
-
 // Run on the recording's watchdog thread. Only the caller which changes
 // Recording to Saving owns the session. Never block a UI status query on I/O.
 fn watch(app: &AppHandle, state: &AppState, started_at: u64) -> bool {
@@ -274,7 +267,10 @@ fn complete(
     let status = {
         let mut recorder = state.recorder.lock();
         recorder.session = Session::Idle;
-        recorder.last_message = outcome.as_ref().err().cloned();
+        recorder.last_message = outcome
+            .as_ref()
+            .err()
+            .map(|error| diagnostics::summary(error));
         recorder.status(outcome.as_ref().ok().cloned().flatten())
     };
     let _ = app.emit("recording-changed", &status);
@@ -455,7 +451,7 @@ pub(crate) async fn start_recording(
     target_id: Option<u32>,
 ) -> Result<RecordingStatus, String> {
     on_worker(app, move |app, state| {
-        change_recording(app, state, target_id, None)
+        change_recording(app, state, target_id, None).map_err(|error| command_error(app, error))
     })
     .await
 }
@@ -467,6 +463,7 @@ pub(crate) async fn stop_recording(
 ) -> Result<RecordingStatus, String> {
     on_worker(app, move |app, state| {
         change_recording(app, state, None, Some(started_at))
+            .map_err(|error| command_error(app, error))
     })
     .await
 }
@@ -478,8 +475,13 @@ pub(crate) async fn recording_shortcut(app: AppHandle) -> Result<RecordingStatus
         (recorder.shortcut_intent(), recorder.status(None))
     };
     match intent {
-        Some(Some(id)) => stop_recording(app, id).await,
-        Some(None) => start_recording(app, None).await,
+        // The shortcut dispatcher presents the failure once, with the full details.
+        Some(expected) => {
+            on_worker(app, move |app, state| {
+                change_recording(app, state, None, expected)
+            })
+            .await
+        }
         None => Ok(status),
     }
 }

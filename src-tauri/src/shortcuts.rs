@@ -99,12 +99,7 @@ pub(crate) fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                 if let Err(error) = actions::perform(&app, &action).await {
                     eprintln!("snapshot: shortcut action {action} failed: {error}");
                     if action == "record" {
-                        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-                        app.dialog()
-                            .message(error)
-                            .title(ui_text("录制失败", "Recording failed"))
-                            .kind(MessageDialogKind::Error)
-                            .show(|_| {});
+                        recording::report_failure(&app, error);
                     }
                     if action != "polish" {
                         actions::emit_pet_failure(&app, &action);

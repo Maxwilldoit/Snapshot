@@ -114,11 +114,14 @@ impl Clip {
         }
         if !errors.is_empty() {
             if let Some(name) = playable {
-                errors.push(if english {
-                    format!("Saved to History: {name}")
-                } else {
-                    format!("已保存到历史：{name}")
-                });
+                errors.insert(
+                    0,
+                    if english {
+                        format!("One part needs attention. Saved to History: {name}")
+                    } else {
+                        format!("部分片段需要检查。已保存到历史：{name}")
+                    },
+                );
             }
             errors.extend(notices);
             return Err(errors.join("\n"));
@@ -187,11 +190,15 @@ impl Clip {
                 if e.kind() == io::ErrorKind::InvalidData {
                     *resolved = true;
                 }
+                let reason = problem
+                    .as_deref()
+                    .unwrap_or(pick("录制文件不完整", "Incomplete recording"));
                 return Err(format!(
-                    "{} ({e})\n{}",
-                    problem
-                        .as_deref()
-                        .unwrap_or(pick("录制文件不完整", "Incomplete recording")),
+                    "{}\n{}\n{reason} ({e})",
+                    pick(
+                        "原件已保留，暂未能恢复录像",
+                        "The original was retained. Recovery is incomplete."
+                    ),
                     raw()
                 ));
             }
@@ -289,15 +296,19 @@ impl Clip {
             };
         }
         if let Some(reason) = problem {
-            let mut message = format!(
-                "{}\n{}\n{}",
-                reason,
+            // Keep the recovery result ahead of potentially thousands of bytes of stderr.
+            let result = if output != self.output {
+                pick(
+                    "仅将无声的开头片段恢复到历史，请检查录像",
+                    "Only the silent opening was recovered to History. Check the recording.",
+                )
+            } else {
                 pick(
                     "已将可恢复的录像加入历史，请检查完整性",
-                    "Recovered to History. Check the recording for missing content."
-                ),
-                path.display()
-            );
+                    "Recovered to History. Check the recording for missing content.",
+                )
+            };
+            let mut message = format!("{result}\n{}\n{reason}", path.display());
             if let Some(note) = notice {
                 message.push('\n');
                 message.push_str(&note);

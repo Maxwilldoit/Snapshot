@@ -726,6 +726,9 @@ pub(crate) async fn run_action(
     if result.is_err() && action != "polish" {
         emit_pet_failure(&app, &action);
     }
+    if action == "record" {
+        return result.map_err(|error| recording::command_error(&app, error));
+    }
     result
 }
 

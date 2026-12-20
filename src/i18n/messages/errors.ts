@@ -222,11 +222,10 @@ export const backendErrorEnglish: Record<string, string> = {
 };
 
 export const backendErrorPatterns: Array<[RegExp, string]> = [
-  [/^(.+)\n已将可恢复的录像加入历史，请检查完整性\n([^\n]+)\n保留的录制原件\n([^\n]+)$/s, "$1\nRecovered to History. Check the recording for missing content.\n$2\nRecording source retained at\n$3"],
-  [/^(.+)\n已将可恢复的录像加入历史，请检查完整性\n([^\n]+)$/s, "$1\nRecovered to History. Check the recording for missing content.\n$2"],
+  [/^已将可恢复的录像加入历史，请检查完整性\n([^\n]+)\n(.+)$/s, "Recovered to History. Check the recording for missing content.\n$1\n$2"],
+  [/^原件已保留，暂未能恢复录像\n保留的录制原件\n([^\n]+)\n(.+) \(([^()\n]+(?:\([^()\n]*\)[^()\n]*)*)\)$/s, "The original was retained. Recovery is incomplete.\nRecording source retained at\n$1\n$2 ($3)"],
   [/^录像已保存，未能加入历史\n([^\n]+)\n(.+)$/s, "Recording saved but not added to History\n$1\n$2"],
   [/^磁盘空间不足，录制原件已完整保留，释放磁盘空间后重新打开应用即可自动恢复 \((.+)\)\n保留的录制原件\n([^\n]+)$/s, "Disk is full. The original recording is preserved intact — free up disk space and reopen Snapshot to recover it automatically. ($1)\nRecording source retained at\n$2"],
-  [/^(.+?) \(([^()\n]+(?:\([^()\n]*\)[^()\n]*)*)\)\n保留的录制原件\n([^\n]+)$/s, "$1 ($2)\nRecording source retained at\n$3"],
   [/^(.+)\n保留的录制原件\n([^\n]+)$/s, "$1\nRecording source retained at\n$2"],
   [/^无法操作回收站：(.+)$/s, "Couldn’t access Trash. $1"],
   [/^原图仍可从回收站恢复：(.+)$/s, "The original is still recoverable from Trash. $1"],

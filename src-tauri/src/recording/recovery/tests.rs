@@ -73,6 +73,35 @@ impl Drop for SessionFiles {
 }
 
 #[test]
+fn recovered_recording_precedes_the_trace_and_keeps_the_complete_diagnostics() {
+    let video = [header(1), atom(b"mdat", b"real frames")].concat();
+    let trace = format!(
+        "H.264 encoder\n*** Terminating app\n{}",
+        "AVAssetWriterInput appendSampleBuffer\n".repeat(200)
+    );
+    for english in [false, true] {
+        let f = SessionFiles::new(&video);
+        let detail = f
+            .clip
+            .finish_with_locale(&f.index, Some(trace.clone()), english)
+            .unwrap_err();
+        let (path, _) = f.saved();
+        let brief = diagnostics::summary(&detail);
+        assert_eq!(
+            brief,
+            if english {
+                "Recovered to History. Check the recording for missing content."
+            } else {
+                "已将可恢复的录像加入历史，请检查完整性"
+            }
+        );
+        assert!(detail.contains(&trace));
+        assert!(detail.contains(&path.display().to_string()));
+        assert_eq!(fs::read(path).unwrap(), video);
+    }
+}
+
+#[test]
 fn complete_recordings_publish_once_and_clean_up() {
     for video in [
         [header(1), atom(b"mdat", b"frame")].concat(),
@@ -728,8 +757,10 @@ fn recovery_and_finish_errors_emit_clean_english_without_chinese_leaks() {
         .clip
         .finish_with_locale(&sub_gop.index, None, true)
         .unwrap_err();
-    assert!(en_sub_gop
-        .starts_with("Incomplete recording (Incomplete MP4)\nRecording source retained at\n"));
+    assert!(en_sub_gop.starts_with(
+        "The original was retained. Recovery is incomplete.\nRecording source retained at\n"
+    ));
+    assert!(en_sub_gop.contains("Incomplete recording (Incomplete MP4)"));
     assert!(!has_han(&en_sub_gop));
 
     let en_still_writing =
@@ -759,9 +790,9 @@ fn recovery_and_finish_errors_emit_clean_english_without_chinese_leaks() {
     let interrupted = SessionFiles::new(&truncated);
     let _reset = LocaleReset(crate::INTERFACE_ENGLISH.swap(true, Ordering::Relaxed));
     let en_recovered = recover(&interrupted.index, &interrupted.receipt).unwrap_err();
-    assert!(en_recovered.starts_with(
-        "The previous recording was interrupted\nRecovered to History. Check the recording for missing content.\n"
-    ));
+    assert!(en_recovered
+        .starts_with("Recovered to History. Check the recording for missing content.\n"));
+    assert!(en_recovered.contains("The previous recording was interrupted"));
     assert!(en_recovered.contains("\nRecording source retained at\n"));
     assert!(!has_han(&en_recovered));
     let (_, rec) = interrupted.saved();

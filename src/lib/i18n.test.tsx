@@ -85,60 +85,60 @@ describe("interface language", () => {
     const stage = "/var/recordings/snapshot-1797000000000-1234-0";
     const cases: Array<[string, string]> = [
       [
-        `屏幕共享已结束\n已将可恢复的录像加入历史，请检查完整性\n${published}`,
-        `Screen sharing ended.\nRecovered to History. Check the recording for missing content.\n${published}`,
+        `已将可恢复的录像加入历史，请检查完整性\n${published}\n屏幕共享已结束`,
+        `Recovered to History. Check the recording for missing content.\n${published}\nScreen sharing ended.`,
       ],
       [
-        `屏幕共享已结束\n已将可恢复的录像加入历史，请检查完整性\n${published}\n保留的录制原件\n${raw}`,
-        `Screen sharing ended.\nRecovered to History. Check the recording for missing content.\n${published}\nRecording source retained at\n${raw}`,
+        `已将可恢复的录像加入历史，请检查完整性\n${published}\n屏幕共享已结束\n保留的录制原件\n${raw}`,
+        `Recovered to History. Check the recording for missing content.\n${published}\nScreen sharing ended.\nRecording source retained at\n${raw}`,
       ],
       [
-        `屏幕共享数据流意外中断\n已将可恢复的录像加入历史，请检查完整性\n${published}\n保留的录制原件\n${raw}`,
-        `The screen sharing stream ended unexpectedly.\nRecovered to History. Check the recording for missing content.\n${published}\nRecording source retained at\n${raw}`,
+        `已将可恢复的录像加入历史，请检查完整性\n${published}\n屏幕共享数据流意外中断\n保留的录制原件\n${raw}`,
+        `Recovered to History. Check the recording for missing content.\n${published}\nThe screen sharing stream ended unexpectedly.\nRecording source retained at\n${raw}`,
       ],
       [
-        `被录制的窗口已关闭\n已将可恢复的录像加入历史，请检查完整性\n${published}`,
-        `The recorded window was closed.\nRecovered to History. Check the recording for missing content.\n${published}`,
+        `已将可恢复的录像加入历史，请检查完整性\n${published}\n被录制的窗口已关闭`,
+        `Recovered to History. Check the recording for missing content.\n${published}\nThe recorded window was closed.`,
       ],
       [
-        `被录制的窗口已关闭\n已将可恢复的录像加入历史，请检查完整性\n${published}\n保留的录制原件\n${raw}`,
-        `The recorded window was closed.\nRecovered to History. Check the recording for missing content.\n${published}\nRecording source retained at\n${raw}`,
+        `已将可恢复的录像加入历史，请检查完整性\n${published}\n被录制的窗口已关闭\n保留的录制原件\n${raw}`,
+        `Recovered to History. Check the recording for missing content.\n${published}\nThe recorded window was closed.\nRecording source retained at\n${raw}`,
       ],
       [
-        `上次录制意外中断\n已将可恢复的录像加入历史，请检查完整性\n${published}\n保留的录制原件\n${raw}`,
-        `The previous recording was interrupted\nRecovered to History. Check the recording for missing content.\n${published}\nRecording source retained at\n${raw}`,
+        `已将可恢复的录像加入历史，请检查完整性\n${published}\n上次录制意外中断\n保留的录制原件\n${raw}`,
+        `Recovered to History. Check the recording for missing content.\n${published}\nThe previous recording was interrupted\nRecording source retained at\n${raw}`,
       ],
       [
-        `录像末尾不完整\n已将可恢复的录像加入历史，请检查完整性\n${published}\n保留的录制原件\n${raw}`,
-        `Incomplete final fragment\nRecovered to History. Check the recording for missing content.\n${published}\nRecording source retained at\n${raw}`,
+        `已将可恢复的录像加入历史，请检查完整性\n${published}\n录像末尾不完整\n保留的录制原件\n${raw}`,
+        `Recovered to History. Check the recording for missing content.\n${published}\nIncomplete final fragment\nRecording source retained at\n${raw}`,
       ],
       [
-        `ffmpeg 收尾失败（signal: 9 (SIGKILL)） \n已将可恢复的录像加入历史，请检查完整性\n${published}\n保留的录制原件\n${raw}`,
-        `ffmpeg couldn’t finish the recording (signal: 9 (SIGKILL)).\nRecovered to History. Check the recording for missing content.\n${published}\nRecording source retained at\n${raw}`,
+        `已将可恢复的录像加入历史，请检查完整性\n${published}\nffmpeg 收尾失败（signal: 9 (SIGKILL)） \n保留的录制原件\n${raw}`,
+        `Recovered to History. Check the recording for missing content.\n${published}\nffmpeg couldn’t finish the recording (signal: 9 (SIGKILL)).\nRecording source retained at\n${raw}`,
       ],
       [
-        `ffmpeg 收尾失败（exit status: 1） Error writing trailer\nNo space left on device\n已将可恢复的录像加入历史，请检查完整性\n${published}\n保留的录制原件\n${raw}`,
-        `ffmpeg couldn’t finish the recording (exit status: 1). Error writing trailer\nNo space left on device\nRecovered to History. Check the recording for missing content.\n${published}\nRecording source retained at\n${raw}`,
+        `已将可恢复的录像加入历史，请检查完整性\n${published}\nffmpeg 收尾失败（exit status: 1） Error writing trailer\nNo space left on device\n保留的录制原件\n${raw}`,
+        `Recovered to History. Check the recording for missing content.\n${published}\nffmpeg couldn’t finish the recording (exit status: 1). Error writing trailer\nNo space left on device\nRecording source retained at\n${raw}`,
       ],
       [
-        `录制进程意外退出（signal: 15 (SIGTERM)）\n已将可恢复的录像加入历史，请检查完整性\n${published}`,
-        `The recorder exited unexpectedly (signal: 15 (SIGTERM)).\nRecovered to History. Check the recording for missing content.\n${published}`,
+        `已将可恢复的录像加入历史，请检查完整性\n${published}\n录制进程意外退出（signal: 15 (SIGTERM)）`,
+        `Recovered to History. Check the recording for missing content.\n${published}\nThe recorder exited unexpectedly (signal: 15 (SIGTERM)).`,
       ],
       [
-        `屏幕共享已结束 (Incomplete MP4)\n保留的录制原件\n${raw}`,
-        `Screen sharing ended. (Incomplete MP4)\nRecording source retained at\n${raw}`,
+        `原件已保留，暂未能恢复录像\n保留的录制原件\n${raw}\n屏幕共享已结束 (Incomplete MP4)`,
+        `The original was retained. Recovery is incomplete.\nRecording source retained at\n${raw}\nScreen sharing ended. (Incomplete MP4)`,
       ],
       [
-        `被录制的窗口已关闭 (Incomplete MP4)\n保留的录制原件\n${raw}`,
-        `The recorded window was closed. (Incomplete MP4)\nRecording source retained at\n${raw}`,
+        `原件已保留，暂未能恢复录像\n保留的录制原件\n${raw}\n被录制的窗口已关闭 (Incomplete MP4)`,
+        `The original was retained. Recovery is incomplete.\nRecording source retained at\n${raw}\nThe recorded window was closed. (Incomplete MP4)`,
       ],
       [
-        `录制文件不完整 (Incomplete MP4)\n保留的录制原件\n${raw}`,
-        `Incomplete recording (Incomplete MP4)\nRecording source retained at\n${raw}`,
+        `原件已保留，暂未能恢复录像\n保留的录制原件\n${raw}\n录制文件不完整 (Incomplete MP4)`,
+        `The original was retained. Recovery is incomplete.\nRecording source retained at\n${raw}\nIncomplete recording (Incomplete MP4)`,
       ],
       [
-        `上次录制意外中断 (Input/output error (os error 5))\n保留的录制原件\n${raw}`,
-        `The previous recording was interrupted (Input/output error (os error 5))\nRecording source retained at\n${raw}`,
+        `原件已保留，暂未能恢复录像\n保留的录制原件\n${raw}\n上次录制意外中断 (Input/output error (os error 5))`,
+        `The original was retained. Recovery is incomplete.\nRecording source retained at\n${raw}\nThe previous recording was interrupted (Input/output error (os error 5))`,
       ],
       [
         `磁盘空间不足，录制原件已完整保留，释放磁盘空间后重新打开应用即可自动恢复 (No space left on device (os error 28))\n保留的录制原件\n${raw}`,
