@@ -77,6 +77,19 @@ Standard’s **desktop companion** shows the active app’s icon. Right-click it
 
 Hide the companion, import a GIF or transparent WebM, or choose a pet from the [gallery](docs/guide.md#desktop-companion). Some pets celebrate a successful capture and change their animation while you record.
 
+<details>
+<summary>Meet Chubby Whale (大肥鱼)</summary>
+
+<p align="center">
+  <img src="docs/screenshots/dsh-pet/coding.gif" width="31%" alt="Chubby Whale coding on a laptop" />
+  <img src="docs/screenshots/dsh-pet/violin.gif" width="31%" alt="Chubby Whale playing the violin" />
+  <img src="docs/screenshots/dsh-pet/catnap.gif" width="31%" alt="Chubby Whale taking a nap" /><br />
+  Double-click the desktop pet to put her to sleep. Click once to wake her.<br />
+  <sub><a href="docs/guide.md#chubby-whale--大肥鱼">More animations and credits</a> · CC BY-NC-SA 4.0</sub>
+</p>
+
+</details>
+
 ## Standard and Lite
 
 **Standard** includes screenshot text search, clipboard history, the Prompt Library, and the desktop companion.

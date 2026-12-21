@@ -77,6 +77,19 @@
 
 你可以隐藏桌面伴侣，换上自己的 GIF 或透明 WebM，也可以从[素材库](docs/guide.zh-CN.md#桌面伴侣)挑一只桌宠。有些桌宠会在截图成功时庆祝，录屏期间则用专门的动作提示你还在录制。
 
+<details>
+<summary>看看「大肥鱼」的日常</summary>
+
+<p align="center">
+  <img src="docs/screenshots/dsh-pet/coding.gif" width="31%" alt="大肥鱼在笔记本电脑上写代码" />
+  <img src="docs/screenshots/dsh-pet/violin.gif" width="31%" alt="大肥鱼拉小提琴" />
+  <img src="docs/screenshots/dsh-pet/catnap.gif" width="31%" alt="大肥鱼闭着眼睛打盹" /><br />
+  双击桌宠哄她入睡，单击就能叫醒。<br />
+  <sub><a href="docs/guide.zh-CN.md#大肥鱼">更多动作与署名</a> · CC BY-NC-SA 4.0（非商用）</sub>
+</p>
+
+</details>
+
 ## 标准版与 Lite
 
 **标准版**提供图中文字搜索、剪贴板历史、Prompt 库和桌面伴侣，适合经常翻找、复用资料的人。
