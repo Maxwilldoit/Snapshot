@@ -9,7 +9,7 @@
 
 <p align="center">
   <strong>Snapshot 是一款开源的截图与录屏工具，支持 macOS、Windows 和 Linux。</strong><br />
-  选中一个窗口，截下完整画面，或把操作过程录成 MP4。截图和录像都保存在本机。
+  只录选中的窗口，把截图贴在桌面上对照。图片和录像都保存在本机，随时可以查找。
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
 
 ## 只让选中的窗口入镜
 
-我们在 macOS 上用聊天窗口挡住了播放器。对比**窗口快照**与原图，被遮挡的区域逐像素一致。再看**窗口录屏**，动画照常播放，消息没有入镜。
+录演示时，聊天窗口突然挡住了播放器，观众会看到什么？我们在 macOS 上做了对照。**窗口快照**里，被遮挡的部分与原图逐像素一致。**窗口录屏**里，动画照常播放，消息没有入镜。
 
 <p align="center">
   <img src="docs/screenshots/showcase/overlap-zh-CN.webp" width="49%" alt="屏幕上，一条新消息挡住了播放器里的动画" />
@@ -29,26 +29,71 @@
   <sub>同一时刻，左为屏幕，右为录像。<a href="docs/benchmarks.zh-CN.md#消息会出现在快照和录像里吗">原图与逐帧数据</a></sub>
 </p>
 
-录旁白时可以只开麦克风。想保留视频原声，也可以同时录制系统声音。[录制中断后能保留哪些内容？](docs/guide.zh-CN.md#4-单窗口录屏与异常恢复)
+录旁白可以只开麦克风，演示音乐软件可以只录系统声音。两路声音也能一起录进同一个 MP4。
 
-## 截图之后
+> **主分支新增**　Snapshot 优先使用 H.264 硬件编码，不支持时自动改用软件编码。如果硬件编码中途失效，但仍能采集窗口画面，应用会尝试用软件编码续录到新文件。意外退出后，下次启动会把可恢复的片段放回历史。[续录与恢复说明](docs/guide.zh-CN.md#4-单窗口录屏与异常恢复)
 
-截取窗口或框选区域后，截图会自动复制并存入[本机历史](docs/screenshots/zh-CN/history.png)。哪怕紧接着复制了一段文字，刚截的图也还在。
+## 截图之后，继续手头的事
 
-- **贴图对照**　把半透明的设计稿叠在应用上。鼠标可以穿过贴图，直接操作下方的界面。
-- **标注分享**　在交付单上标出时间，用实色遮住提取码。「保存并复制」后，就能把处理好的图粘贴到群里。
-- **按文字找图**　第二天只记得交付时间是 `17:30`？在标准版里搜这个时间，就能找回那张交付单。
+窗口快照和区域截图都会自动复制并存入历史。框选时少截了一行，可以平移选区或逐像素调整边缘，省去重新框选的麻烦。Linux X11 还支持滚动长截图。
+
+- **穿透贴图**　把半透明的设计稿叠在应用上，隔着贴图也能点下面的按钮。一键隐藏全部贴图，就能看清调整后的界面。
+- **离线提字**　同事发来一张报错截图，框住几行就能复制成文字。[本机文字识别](docs/guide.zh-CN.md#平台支持)也能用在贴图和历史截图上。
+- **标注分享**　在交付单上标亮时间，用实色遮住提取码。「保存并复制」会把处理好的图放进剪贴板，原图移入本机回收站。
+
+## 记得一个细节，就能找回那张图
+
+搜 `昨天 Chrome`，就能看到昨天在 Chrome 里截的图和录的视频。标准版还能在本机检索图中文字。记得交付单上写着 `17:30`，就可以把这个时间也加进搜索框。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/zh-CN/history-dark.png" />
+    <img src="docs/screenshots/zh-CN/history.png" width="780" alt="Snapshot 的本机历史按日期排列，代码截图、终端录像和图表保存在一起" />
+  </picture><br />
+  <sub>截图和录像按天排列。悬停可预览原图，常用的可以收藏或置顶，误删的可以从回收站恢复。</sub>
+</p>
+
+### 剪贴板历史与 Prompt 库
+
+刚复制完命令就截了张图？在标准版的**剪贴板历史**里搜几个字，点一下就能把命令复制回来。Snapshot 会跳过带有已知敏感标记的剪贴板内容。
+
+反复用到的代码审查要求、翻译习惯或写作规范，可以存进 **Prompt 库**，按名称或正文搜索。需要润色时，草稿会发给你配置的本机 Ollama 或兼容 OpenAI 的接口。
+
+<details>
+<summary>查看剪贴板历史和 Prompt 库界面</summary>
+
+<p align="center">
+  <img src="docs/screenshots/zh-CN/clipboard.png" width="49%" alt="剪贴板历史里的命令、图片和链接" />
+  <img src="docs/screenshots/zh-CN/prompts.png" width="49%" alt="Prompt 库中的代码审查、排错和变更说明模板" />
+</p>
+
+</details>
+
+## 快捷菜单与桌面伴侣
+
+主窗口收起来后，用全局快捷键就能选窗口录屏，或把最近的截图贴到桌面。快捷键支持自定义、冲突提示和临时暂停。
+
+标准版的**桌面伴侣**默认显示当前应用的图标。右键打开[快捷菜单](docs/screenshots/zh-CN/desktop-workflow.png)，在 Windows 和 Linux 上双击图标还能打开应用启动台。
+
+你可以隐藏桌面伴侣，换上自己的 GIF 或透明 WebM，也可以从[素材库](docs/guide.zh-CN.md#桌面伴侣)挑一只桌宠。有些桌宠会在截图成功时庆祝，录屏期间则用专门的动作提示你还在录制。
 
 ## 标准版与 Lite
 
-两版的截图和录屏能力相同，都支持贴图、标注和本机历史。
+**标准版**提供图中文字搜索、剪贴板历史、Prompt 库和桌面伴侣，适合经常翻找、复用资料的人。
 
-**标准版**在本机为图中文字建立索引，还能保留剪贴板历史，方便查找旧截图和复制过的内容。
+**Lite** 保留同样的截图、录屏、标注、贴图和本机历史，主窗口更紧凑。它不记录剪贴板历史，也不在后台建文字索引。首次标注时才加载编辑器，提取文字时才启动识别。
 
-**Lite** 的窗口更小，省去了剪贴板历史和后台索引。首次标注时才加载编辑器，提取文字时才启动识别。
+以 [v0.5.0](https://github.com/Maxwilldoit/Snapshot/releases/tag/v0.5.0) 的 macOS 通用安装包为例，标准版 **24.3&nbsp;MB**，Lite **8.5&nbsp;MB**。[对比三端安装包](docs/benchmarks.zh-CN.md#安装包大小)
 
-以 [v0.5.0](https://github.com/Maxwilldoit/Snapshot/releases/tag/v0.5.0) 的 macOS 通用安装包为例，标准版 **24.3&nbsp;MB**，Lite **8.5&nbsp;MB**。[三端安装包大小与 Linux 后台 CPU 实测](docs/benchmarks.zh-CN.md)
+<details>
+<summary>剪贴板静置一张 4K 图片时的后台 CPU 占用</summary>
+
+在 Linux X11 上，标准版可以等剪贴板内容变化后再读取图片，避免反复解码同一张图。对比 v0.5.0 发布后的两个标准版构建，图片静置时，应用和子进程的 CPU 占用从 **7.95% 降至 2.06%**。
+
+这项测试在配有 4 个虚拟 CPU 的 Ubuntu 云主机上进行，单个逻辑核满载计为 100%。结果仅适用于剪贴板静置场景。[测试条件和原始数据](docs/benchmarks.zh-CN.md#linux-x11-剪贴板的后台-cpu-占用)
+
+</details>
 
 ---
 
-[平台支持](docs/guide.zh-CN.md#平台支持) · [源码构建](docs/guide.zh-CN.md#从源码构建) · [参与贡献](docs/guide.zh-CN.md#参与贡献) · [反馈问题](https://github.com/Maxwilldoit/Snapshot/issues)
+[源码构建](docs/guide.zh-CN.md#从源码构建) · [参与贡献](docs/guide.zh-CN.md#参与贡献) · [反馈问题](https://github.com/Maxwilldoit/Snapshot/issues) · [开源许可](docs/guide.zh-CN.md#开源协议)
