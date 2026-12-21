@@ -81,11 +81,16 @@ Hide the companion, import a GIF or transparent WebM, or choose a pet from the [
 <summary>Meet Chubby Whale (大肥鱼)</summary>
 
 <p align="center">
-  <img src="docs/screenshots/dsh-pet/coding.gif" width="31%" alt="Chubby Whale coding on a laptop" />
-  <img src="docs/screenshots/dsh-pet/violin.gif" width="31%" alt="Chubby Whale playing the violin" />
-  <img src="docs/screenshots/dsh-pet/catnap.gif" width="31%" alt="Chubby Whale taking a nap" /><br />
+  <img src="docs/screenshots/dsh-pet/coding.gif" width="23%" alt="Chubby Whale coding on a laptop" />
+  <img src="docs/screenshots/dsh-pet/look-around.gif" width="23%" alt="Chubby Whale looking around" />
+  <img src="docs/screenshots/dsh-pet/run-turn-left.gif" width="23%" alt="Chubby Whale turning to run left" />
+  <img src="docs/screenshots/dsh-pet/otaku-dance.gif" width="23%" alt="Chubby Whale dancing with her arms raised" /><br />
+  <img src="docs/screenshots/dsh-pet/violin.gif" width="23%" alt="Chubby Whale playing the violin" />
+  <img src="docs/screenshots/dsh-pet/humming.gif" width="23%" alt="Chubby Whale humming a tune" />
+  <img src="docs/screenshots/dsh-pet/sway-dance.gif" width="23%" alt="Chubby Whale swaying to the beat" />
+  <img src="docs/screenshots/dsh-pet/catnap.gif" width="23%" alt="Chubby Whale taking a nap" /><br />
   Double-click the desktop pet to put her to sleep. Click once to wake her.<br />
-  <sub><a href="docs/guide.md#chubby-whale--大肥鱼">More animations and credits</a> · CC BY-NC-SA 4.0</sub>
+  <sub><a href="docs/guide.md#chubby-whale--大肥鱼">Art and animation credits</a> · CC BY-NC-SA 4.0</sub>
 </p>
 
 </details>

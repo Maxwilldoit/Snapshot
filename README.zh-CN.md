@@ -81,11 +81,16 @@
 <summary>看看「大肥鱼」的日常</summary>
 
 <p align="center">
-  <img src="docs/screenshots/dsh-pet/coding.gif" width="31%" alt="大肥鱼在笔记本电脑上写代码" />
-  <img src="docs/screenshots/dsh-pet/violin.gif" width="31%" alt="大肥鱼拉小提琴" />
-  <img src="docs/screenshots/dsh-pet/catnap.gif" width="31%" alt="大肥鱼闭着眼睛打盹" /><br />
+  <img src="docs/screenshots/dsh-pet/coding.gif" width="23%" alt="大肥鱼在笔记本电脑上写代码" />
+  <img src="docs/screenshots/dsh-pet/look-around.gif" width="23%" alt="大肥鱼东张西望" />
+  <img src="docs/screenshots/dsh-pet/run-turn-left.gif" width="23%" alt="大肥鱼转身向左跑" />
+  <img src="docs/screenshots/dsh-pet/otaku-dance.gif" width="23%" alt="大肥鱼跳宅舞" /><br />
+  <img src="docs/screenshots/dsh-pet/violin.gif" width="23%" alt="大肥鱼拉小提琴" />
+  <img src="docs/screenshots/dsh-pet/humming.gif" width="23%" alt="大肥鱼哼歌" />
+  <img src="docs/screenshots/dsh-pet/sway-dance.gif" width="23%" alt="大肥鱼摇摆起舞" />
+  <img src="docs/screenshots/dsh-pet/catnap.gif" width="23%" alt="大肥鱼闭着眼睛打盹" /><br />
   双击桌宠哄她入睡，单击就能叫醒。<br />
-  <sub><a href="docs/guide.zh-CN.md#大肥鱼">更多动作与署名</a> · CC BY-NC-SA 4.0（非商用）</sub>
+  <sub><a href="docs/guide.zh-CN.md#大肥鱼">形象与动作来源</a> · CC BY-NC-SA 4.0（非商用）</sub>
 </p>
 
 </details>
