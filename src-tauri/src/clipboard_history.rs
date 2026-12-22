@@ -1,5 +1,5 @@
-//! 剪贴板历史：支持的平台上始终开启，后台监听或轮询系统剪贴板，把新复制的文字和图片
-//! 存进应用数据目录（索引 clipboard-history.json + 图片 clipboard-history/<id>.png）。
+//! 剪贴板历史：标准版默认关闭，用户开启后在支持的平台上监听或轮询系统剪贴板，
+//! 把新复制的文字和图片存进应用数据目录（索引 clipboard-history.json + 图片 clipboard-history/<id>.png）。
 //! 密码管理器标记为敏感的内容（Concealed / transient / x-kde-passwordManagerHint）跳过。
 //! 删除单条或清空都立即原子落盘；不支持的平台不启动后台轮询线程。
 
@@ -89,8 +89,12 @@ pub(crate) struct Sample {
 
 impl ClipboardHistory {
     pub(crate) fn load(path: PathBuf, dir: PathBuf) -> Self {
-        let entries =
-            read_json_with_backup::<Vec<ClipboardHistoryEntry>>(&path).unwrap_or_default();
+        let stored = read_json_with_backup::<Vec<ClipboardHistoryEntry>>(&path);
+        let entries = stored.clone().unwrap_or_default();
+        // 只有索引可读时才清理无索引图片；主备都损坏时不能把用户图片误判为垃圾。
+        if stored.is_some() {
+            prune_orphan_images(&dir, &entries);
+        }
         Self {
             path,
             dir,
@@ -182,8 +186,44 @@ fn thumb_path(dir: &Path, id: &str) -> PathBuf {
 }
 
 fn remove_image_files(dir: &Path, id: &str) {
-    let _ = fs::remove_file(dir.join(format!("{id}.png")));
-    let _ = fs::remove_file(thumb_path(dir, id));
+    for path in [dir.join(format!("{id}.png")), thumb_path(dir, id)] {
+        if let Err(error) = fs::remove_file(&path) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "snapshot: could not remove clipboard image {}: {error}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+fn prune_orphan_images(dir: &Path, entries: &[ClipboardHistoryEntry]) {
+    let ids: HashSet<&str> = entries
+        .iter()
+        .filter(|entry| entry.kind == "image")
+        .map(|entry| entry.id.as_str())
+        .collect();
+    let Ok(files) = fs::read_dir(dir) else {
+        return;
+    };
+    for file in files.flatten() {
+        let name = file.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let id = name
+            .strip_suffix(".thumb.jpg")
+            .or_else(|| name.strip_suffix(".png"));
+        if id.is_some_and(|id| id.starts_with("clip-") && !ids.contains(id)) {
+            if let Err(error) = fs::remove_file(file.path()) {
+                eprintln!(
+                    "snapshot: could not remove orphaned clipboard image {}: {error}",
+                    file.path().display()
+                );
+            }
+        }
+    }
 }
 
 fn clipboard_thumb_size(width: u32, height: u32) -> (u32, u32) {
@@ -283,6 +323,20 @@ fn poll_state() -> &'static Mutex<PollState> {
     STATE.get_or_init(|| Mutex::new(PollState::default()))
 }
 
+fn history_enabled(app: &AppHandle) -> bool {
+    app.try_state::<AppState>()
+        .is_some_and(|state| state.settings.lock().clipboard_history_enabled)
+}
+
+/// 启动或重新开启时丢弃已有剪贴板内容，不补录开启前的历史。
+pub(crate) fn resync_marker() {
+    let mut poll = poll_state().lock();
+    poll.last_marker = os::clipboard_marker()
+        .or_else(|| os::clipboard_sample("").map(|sample| sample.marker))
+        .unwrap_or_default();
+    poll.suppressed_image_hash = None;
+}
+
 /// 将已存入快照「历史」的图片写入系统剪贴板，但不在「剪贴板」历史中重复记账。
 pub(crate) fn copy_snapshot_to_clipboard(image: &RgbaImage) -> Result<(), String> {
     if !os::clipboard_history_supported() {
@@ -314,11 +368,8 @@ pub(crate) fn start(app: AppHandle) {
                 sample_change(&app);
             }
         }
-        {
-            let mut poll = poll_state().lock();
-            poll.last_marker = os::clipboard_marker()
-                .or_else(|| os::clipboard_sample("").map(|sample| sample.marker))
-                .unwrap_or_default();
+        if history_enabled(&app) {
+            resync_marker();
         }
         loop {
             thread::sleep(POLL_INTERVAL);
@@ -331,7 +382,10 @@ fn sample_change(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    let (sample, suppressed_before) = {
+    if !state.settings.lock().clipboard_history_enabled {
+        return;
+    }
+    let (sample, previous_marker, suppressed_before) = {
         let mut poll = poll_state().lock();
         let Some(sample) = os::clipboard_sample(&poll.last_marker) else {
             return;
@@ -339,31 +393,47 @@ fn sample_change(app: &AppHandle) {
         if sample.marker == poll.last_marker {
             return;
         }
-        poll.last_marker = sample.marker.clone();
         if sample.concealed {
+            poll.last_marker = sample.marker.clone();
             poll.suppressed_image_hash = None;
             return;
         }
         if sample.text.is_some() || sample.image.is_none() {
             poll.suppressed_image_hash = None;
         }
-        (sample, poll.suppressed_image_hash.clone())
+        (
+            sample,
+            poll.last_marker.clone(),
+            poll.suppressed_image_hash.clone(),
+        )
     };
     let mut suppressed_after = suppressed_before.clone();
-    if let Ok(Some(entry)) =
-        capture_sample(&state.clipboard_history, &mut suppressed_after, &sample)
-    {
-        ClipboardAppend::new(entry).notify_main(app);
-    }
-    if suppressed_after != suppressed_before {
-        let mut poll = poll_state().lock();
-        if poll.suppressed_image_hash == suppressed_before {
-            poll.suppressed_image_hash = suppressed_after;
+    match capture_sample(&state.clipboard_history, &mut suppressed_after, &sample) {
+        Ok(entry) => {
+            if let Some(entry) = entry {
+                ClipboardAppend::new(entry).notify_main(app);
+            }
+            let mut poll = poll_state().lock();
+            // 只有采集和落盘完成才推进 marker；失败时下一次轮询会重试同一内容。
+            if poll.last_marker == previous_marker {
+                poll.last_marker = sample.marker.clone();
+            }
+            if suppressed_after != suppressed_before
+                && poll.suppressed_image_hash == suppressed_before
+            {
+                poll.suppressed_image_hash = suppressed_after;
+            }
+        }
+        Err(error) => {
+            eprintln!("snapshot: could not persist clipboard history: {error}");
         }
     }
 }
 
 pub(crate) fn record_unarchived(app: &AppHandle, state: &AppState, image: RgbaImage) {
+    if !state.settings.lock().clipboard_history_enabled {
+        return;
+    }
     let sample = Sample {
         marker: String::new(),
         concealed: false,
@@ -486,8 +556,6 @@ pub(crate) async fn copy_clipboard_history(
             let fallback_marker = os::clipboard_marker()
                 .is_none()
                 .then(|| format!("i:{}", hash_bytes(image.as_raw())));
-            let mut poll = poll_state().lock();
-            clipboard::copy_image(&image)?;
             let created = state.clipboard_history.lock().push(
                 "image",
                 String::new(),
@@ -496,6 +564,18 @@ pub(crate) async fn copy_clipboard_history(
                 entry.hash,
                 Some((&bytes, thumb.as_deref())),
             )?;
+            let mut poll = poll_state().lock();
+            if let Err(error) = clipboard::copy_image(&image) {
+                drop(poll);
+                let rollback = state
+                    .clipboard_history
+                    .lock()
+                    .remove(std::slice::from_ref(&created.id));
+                return Err(match rollback {
+                    Ok(()) => error,
+                    Err(rollback) => format!("{error}；新增历史回滚失败：{rollback}"),
+                });
+            }
             poll.suppressed_image_hash = None;
             if let Some(marker) = os::clipboard_marker().or(fallback_marker) {
                 poll.last_marker = marker;
@@ -505,12 +585,26 @@ pub(crate) async fn copy_clipboard_history(
             let fallback_marker = os::clipboard_marker()
                 .is_none()
                 .then(|| format!("t:{}", hash_bytes(entry.text.as_bytes())));
+            let created = state.clipboard_history.lock().push(
+                "text",
+                entry.text.clone(),
+                0,
+                0,
+                entry.hash,
+                None,
+            )?;
             let mut poll = poll_state().lock();
-            clipboard::copy_text(entry.text.clone())?;
-            let created = state
-                .clipboard_history
-                .lock()
-                .push("text", entry.text, 0, 0, entry.hash, None)?;
+            if let Err(error) = clipboard::copy_text(entry.text.clone()) {
+                drop(poll);
+                let rollback = state
+                    .clipboard_history
+                    .lock()
+                    .remove(std::slice::from_ref(&created.id));
+                return Err(match rollback {
+                    Ok(()) => error,
+                    Err(rollback) => format!("{error}；新增历史回滚失败：{rollback}"),
+                });
+            }
             poll.suppressed_image_hash = None;
             if let Some(marker) = os::clipboard_marker().or(fallback_marker) {
                 poll.last_marker = marker;
@@ -622,6 +716,28 @@ mod tests {
         assert_eq!(reloaded.entries.len(), 3);
         assert_eq!(reloaded.entries[0].id, recopied.id);
         assert_eq!(reloaded.entries[2].id, first.id);
+    }
+
+    #[test]
+    fn orphan_cleanup_requires_a_readable_index() {
+        let dir = TestDir::new();
+        let mut history = dir.history();
+        history
+            .push("text", "keep".into(), 0, 0, "hash".into(), None)
+            .unwrap();
+        let orphan = history.dir.join("clip-deleted-1.png");
+        fs::create_dir_all(&history.dir).unwrap();
+        fs::write(&orphan, b"orphan").unwrap();
+        drop(history);
+        let _ = dir.history();
+        assert!(!orphan.exists());
+
+        let protected = dir.0.join("images").join("clip-unknown-2.png");
+        fs::write(&protected, b"do-not-delete").unwrap();
+        fs::write(dir.0.join("index.json"), "{").unwrap();
+        fs::write(json_backup_path(&dir.0.join("index.json")), "{").unwrap();
+        let _ = dir.history();
+        assert!(protected.exists());
     }
 
     #[test]

@@ -33,7 +33,10 @@ if (scope !== "rust") {
 }
 if (scope !== "frontend") {
   cargo("fmt", ...manifest, "--check");
-  if (process.platform === "darwin") npm("prepare:sidecars");
+  if (process.platform === "darwin") {
+    npm("prepare:sidecars");
+    run("swift test", "swift", ["test", "--package-path", "src-tauri/snapshot-recorder"]);
+  }
   cargo("clippy", ...manifest, "--all-targets", "--", "-D", "warnings");
   cargo("test", ...manifest);
   cargo("clippy", ...manifest, "--features", "lite", "--all-targets", "--", "-D", "warnings");

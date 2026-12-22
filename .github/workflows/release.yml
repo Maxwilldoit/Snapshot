@@ -32,6 +32,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 发布草稿也必须先通过完整前端、三端 Rust、Swift 和依赖安全检查。
+  check:
+    uses: ./.github/workflows/check.yml
+    secrets: inherit
+
   version:
     runs-on: ubuntu-24.04
     outputs:
@@ -39,7 +44,7 @@ jobs:
       version: ${{ steps.pick.outputs.version }}
       platforms: ${{ steps.pick.outputs.platforms }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: pick
         shell: bash
         # 手填的 tag 只经环境变量进脚本，不直接拼进 shell 源码
@@ -73,7 +78,7 @@ jobs:
           echo "platforms=${{ github.event_name == 'workflow_dispatch' && inputs.platforms || 'all' }}" >> "$GITHUB_OUTPUT"
 
   macos:
-    needs: version
+    needs: [version, check]
     if: needs.version.outputs.platforms == 'all'
     strategy:
       fail-fast: false
@@ -85,13 +90,13 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
       # Keep in sync with rust-toolchain.toml.
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.98.1
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -122,7 +127,7 @@ jobs:
           COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata \
             -czf "dist/release/${PRODUCT}-${VERSION}-macos-universal.app.tar.gz" \
             -C "$(dirname "$APP")" "$(basename "$APP")"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: macos-${{ matrix.product }}
           path: |
@@ -131,7 +136,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    needs: version
+    needs: [version, check]
     strategy:
       fail-fast: false
       matrix:
@@ -141,13 +146,13 @@ jobs:
       PRODUCT: ${{ matrix.product }}
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
       # Keep in sync with rust-toolchain.toml.
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.98.1
           targets: x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
@@ -167,7 +172,7 @@ jobs:
             test -f "$SRC" || { echo "error: missing $SRC" >&2; ls -la "src-tauri/target/$1/release/bundle/nsis" || true; exit 1; }
             cp "$SRC" "dist/release/${PRODUCT}-${VERSION}-windows-$2.exe"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-${{ matrix.product }}
           path: |
@@ -185,8 +190,8 @@ jobs:
         product: [snapshot, snapshot-lite]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: windows-${{ matrix.product }}
           path: packages
@@ -196,7 +201,7 @@ jobs:
 
   # 在 Ubuntu 22.04 上打 deb + AppImage，再到 22.04 / 24.04 上各装一遍、起一遍，见 linux-packages.yml
   linux:
-    needs: version
+    needs: [version, check]
     if: needs.version.outputs.platforms == 'all'
     uses: ./.github/workflows/linux-packages.yml
     with:
@@ -218,13 +223,13 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       PLATFORMS: ${{ needs.version.outputs.platforms }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
       - run: npm ci
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist/release
           merge-multiple: true

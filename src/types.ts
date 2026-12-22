@@ -189,6 +189,8 @@ export interface Settings {
   includeCursor: boolean;
   recordSystemAudio: boolean;
   recordMicrophone: boolean;
+  /** 标准版自动记录剪贴板；默认关闭，不影响查看已有历史 */
+  clipboardHistoryEnabled?: boolean;
 }
 
 /** 图标不随数据下发，按 pid 经 media:// 协议现取（见 lib/media.ts） */

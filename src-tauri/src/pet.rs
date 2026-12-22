@@ -112,6 +112,11 @@ pub(crate) struct PetAsset {
 
 /// 名字超过这个长度就截断，免得形象架上一行放不下
 const PET_NAME_LIMIT: usize = 40;
+const MAX_PET_ZIP_ENTRIES: usize = 4096;
+const MAX_PET_ANIMATIONS: usize = 256;
+const MAX_PET_ANIMATION_BYTES: u64 = 200 * 1024 * 1024;
+/// 单个 GIF 已有独立预算，这里再限制整包导入时的累计解码工作。
+const MAX_PET_DECODE_PIXELS: u64 = 128 * 1024 * 1024;
 
 /// 重名的素材加「 2」「 3」后缀；加完后缀仍不超过名字上限。
 /// 同一批导入里先登记的也算占用，两个同名文件一起导进来也分得清。
@@ -221,11 +226,17 @@ fn remove_derived_cache(dir: &Path, id: &str) {
     }
 }
 
-/// 选中后广播、落盘、顺手把桌宠窗口叫出来
-fn commit(app: &AppHandle, state: &AppState, settings: &mut Settings) -> Result<Settings, String> {
-    refresh_missing(&mut settings.pet_assets);
-    persist_settings(&state.settings_path, settings)?;
-    let result = settings.clone();
+/// 先持久化候选设置，成功后才替换内存并广播；调用方在提交后再清理旧文件。
+fn commit(
+    app: &AppHandle,
+    state: &AppState,
+    current: &mut Settings,
+    next: &mut Settings,
+) -> Result<Settings, String> {
+    refresh_missing(&mut next.pet_assets);
+    persist_settings(&state.settings_path, next)?;
+    *current = next.clone();
+    let result = next.clone();
     emit_settings(app, &result);
     Ok(result)
 }
@@ -234,8 +245,9 @@ fn commit(app: &AppHandle, state: &AppState, settings: &mut Settings) -> Result<
 pub(crate) async fn select_pet_appearance(app: AppHandle, id: String) -> Result<Settings, String> {
     on_worker(app, move |app, state| {
         let mut settings = state.settings.lock();
+        let mut next = settings.clone();
         if id != "app-icon" {
-            let asset = settings
+            let asset = next
                 .pet_assets
                 .iter_mut()
                 .find(|asset| asset.id == id)
@@ -245,9 +257,9 @@ pub(crate) async fn select_pet_appearance(app: AppHandle, id: String) -> Result<
             }
             asset.last_used_at = now_millis();
         }
-        settings.selected_appearance_id = id;
-        settings.pet_hidden = false;
-        let result = commit(app, state, &mut settings)?;
+        next.selected_appearance_id = id;
+        next.pet_hidden = false;
+        let result = commit(app, state, &mut settings, &mut next)?;
         drop(settings);
         show_pet(app);
         Ok(result)
@@ -261,8 +273,9 @@ pub(crate) async fn select_pet_appearance(app: AppHandle, id: String) -> Result<
 pub(crate) async fn hide_pet(app: AppHandle) -> Result<Settings, String> {
     on_worker(app, move |app, state| {
         let mut settings = state.settings.lock();
-        settings.pet_hidden = true;
-        let result = commit(app, state, &mut settings)?;
+        let mut next = settings.clone();
+        next.pet_hidden = true;
+        let result = commit(app, state, &mut settings, &mut next)?;
         drop(settings);
         if let Some(window) = app.get_webview_window("pet") {
             let _ = window.hide();
@@ -453,7 +466,7 @@ fn prepare_import(state: &AppState, raw_path: &str) -> Result<PetAsset, String> 
     } else {
         pet_layout::read_pet_layout(&canonical, &animations)?
     };
-    let action_bounds = read_gif_action_bounds(&canonical, &animations).unwrap_or_default();
+    let action_bounds = read_gif_action_bounds(&canonical, &animations)?;
 
     let now = now_millis();
     // 同一毫秒导入多个时靠序号区分
@@ -733,18 +746,22 @@ pub(crate) async fn delete_pet_asset(app: AppHandle, id: String) -> Result<Setti
             return Err("默认应用图标不可删除".into());
         }
         let mut settings = state.settings.lock();
-        let position = settings
+        let mut next = settings.clone();
+        let position = next
             .pet_assets
             .iter()
             .position(|asset| asset.id == id)
             .ok_or_else(|| "找不到这个形象".to_string())?;
-        let removed = settings.pet_assets.remove(position);
+        let removed = next.pet_assets.remove(position);
+        if next.selected_appearance_id == id {
+            next.selected_appearance_id = default_appearance_id();
+        }
+        // 设置提交成功前不碰真实素材；失败时内存、磁盘和文件仍指向同一版本。
+        let result = commit(app, state, &mut settings, &mut next)?;
+        drop(settings);
         remove_owned_file(state, &removed.path);
         remove_derived_cache(pets_dir(state), &removed.id);
-        if settings.selected_appearance_id == id {
-            settings.selected_appearance_id = default_appearance_id();
-        }
-        commit(app, state, &mut settings)
+        Ok(result)
     })
     .await
 }
@@ -1062,6 +1079,7 @@ pub(crate) fn read_gif_action_bounds(
     let file = fs::File::open(path).map_err(|_| "无法读取桌宠压缩包".to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|_| "桌宠压缩包已损坏".to_string())?;
     let mut result = HashMap::new();
+    let mut total_decode_pixels = 0u64;
     for entry_name in animations {
         if !is_pet_gif(entry_name) {
             continue;
@@ -1075,6 +1093,13 @@ pub(crate) fn read_gif_action_bounds(
         let mut bytes = Vec::with_capacity(entry.size() as usize);
         if entry.read_to_end(&mut bytes).is_err() {
             continue;
+        }
+        let Ok(pixels) = pet_walk::gif_total_pixels(&bytes) else {
+            continue;
+        };
+        total_decode_pixels = total_decode_pixels.saturating_add(pixels);
+        if total_decode_pixels > MAX_PET_DECODE_PIXELS {
+            return Err("压缩包内 GIF 的累计解码画面过大".into());
         }
         if let Ok(shape) = measure_gif_action(&bytes) {
             result.insert(entry_name.clone(), shape);
@@ -1098,8 +1123,12 @@ pub(crate) fn find_pet_animation_entries(path: &PathBuf) -> Result<Vec<String>, 
 
     let file = fs::File::open(path).map_err(|_| "无法读取桌宠压缩包".to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|_| "桌宠压缩包已损坏".to_string())?;
+    if archive.len() > MAX_PET_ZIP_ENTRIES {
+        return Err("压缩包内文件过多".into());
+    }
     let mut found = Vec::new();
     let mut has_webm = false;
+    let mut total_animation_bytes = 0u64;
     for index in 0..archive.len() {
         let entry = archive
             .by_index(index)
@@ -1114,6 +1143,13 @@ pub(crate) fn find_pet_animation_entries(path: &PathBuf) -> Result<Vec<String>, 
         let lower = name.to_lowercase();
         if !is_pet_animation(&lower) {
             continue;
+        }
+        if found.len() >= MAX_PET_ANIMATIONS {
+            return Err("压缩包内动画数量过多".into());
+        }
+        total_animation_bytes = total_animation_bytes.saturating_add(entry.size());
+        if total_animation_bytes > MAX_PET_ANIMATION_BYTES {
+            return Err("压缩包内动画解压后的总大小不能超过 200MB".into());
         }
         has_webm |= is_pet_webm(&lower);
         // 包根目录下的 idle.gif 没有前导分隔符，单独按文件名判一次，
@@ -1507,6 +1543,19 @@ mod tests {
         let found = find_pet_animation_entries(&path).expect("直接导入的 WebM 应当可用");
         assert_eq!(found, vec!["snapshot-pet-test-single.webm".to_string()]);
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn package_animation_count_is_bounded() {
+        let entries = (0..=MAX_PET_ANIMATIONS)
+            .map(|index| format!("idle-{index}.gif"))
+            .collect::<Vec<_>>();
+        let refs = entries.iter().map(String::as_str).collect::<Vec<_>>();
+        let path = make_zip("too-many-animations", &refs);
+        assert!(find_pet_animation_entries(&path)
+            .unwrap_err()
+            .contains("动画数量过多"));
+        let _ = fs::remove_file(path);
     }
 
     #[test]

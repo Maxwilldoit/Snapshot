@@ -181,7 +181,7 @@ The window capture and recording shortcuts both open the window picker. Press th
 
 ### 5. Clipboard History & Prompt Library
 
-The standard edition keeps frequently copied commands, images and reusable prompts within reach.
+The standard edition keeps frequently copied commands, images and reusable prompts within reach. Automatic clipboard recording is off by default and can be enabled in the top-right of the page. Existing entries remain available while recording is off.
 
 <table>
   <tr>

@@ -83,7 +83,7 @@ impl PromptLibrary {
             .position(|prompt| prompt.id == id)
             .ok_or_else(|| "这条 Prompt 已不存在".to_string())?;
         let removed = self.prompts.remove(index);
-        if let Err(error) = write_json_atomic(&self.path, &self.prompts) {
+        if let Err(error) = storage::write_pruned_json(&self.path, &self.prompts) {
             self.prompts.insert(index, removed);
             return Err(error);
         }
@@ -212,6 +212,23 @@ mod tests {
         assert!(PromptLibrary::load(dir.0.join("prompts.json"))
             .prompts
             .is_empty());
+    }
+
+    #[test]
+    fn deletion_survives_a_corrupt_primary_without_restoring_the_prompt() {
+        let dir = TestDir::new();
+        let path = dir.0.join("prompts.json");
+        let mut library = PromptLibrary::load(path.clone());
+        let first = library
+            .save(input(None, "私密内容", "不能从备份复活"))
+            .unwrap();
+        library.save(input(None, "保留", "仍然保留的内容")).unwrap();
+        library.delete(&first[0].id).unwrap();
+
+        fs::write(&path, "{").unwrap();
+        let restored = PromptLibrary::load(path);
+        assert_eq!(restored.prompts.len(), 1);
+        assert_eq!(restored.prompts[0].content, "仍然保留的内容");
     }
 
     #[test]

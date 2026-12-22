@@ -1158,9 +1158,11 @@ fn read_file_range(path: &Path, range: Option<&str>) -> Result<RecordingBytes, S
         .metadata()
         .map_err(|error| format!("读取录像信息失败：{error}"))?
         .len();
-    let range = range
-        .and_then(|header| parse_range(header, len))
-        .unwrap_or(RecordingRange::Full);
+    let range = match range {
+        Some(header) => parse_range(header, len).unwrap_or(RecordingRange::Unsatisfiable),
+        None if len > OPEN_RANGE_BYTES => RecordingRange::Partial(0, OPEN_RANGE_BYTES - 1),
+        None => RecordingRange::Full,
+    };
     let read_error = |error| format!("读取录像失败：{error}");
     let bytes = match range {
         RecordingRange::Partial(start, end) => {
@@ -1821,6 +1823,12 @@ mod tests {
             offset = next;
         }
         assert_eq!(offset, len);
+        let (total, span, bytes) = read_file_range(&path, None).unwrap();
+        assert_eq!((total, span), (len, Partial(0, OPEN_RANGE_BYTES - 1)));
+        assert_eq!(bytes, original[..OPEN_RANGE_BYTES as usize]);
+        let (_, span, bytes) = read_file_range(&path, Some("bytes=0-1,4-5")).unwrap();
+        assert_eq!(span, super::RecordingRange::Unsatisfiable);
+        assert!(bytes.is_empty());
         // WebKit 可以用固定区间或后缀一次索取超过一块的数据。
         for range in [format!("bytes=0-{}", len - 1), format!("bytes=-{len}")] {
             let (total, span, bytes) = read_file_range(&path, Some(&range)).unwrap();

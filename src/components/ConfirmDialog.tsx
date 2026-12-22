@@ -23,15 +23,41 @@ export function ConfirmDialog({
   leaving?: boolean;
 }) {
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const { t } = useI18n();
   useEffect(() => {
+    const previous = document.activeElement;
+    const dialog = dialogRef.current;
     confirmRef.current?.focus();
+    return () => {
+      const active = document.activeElement;
+      const focusWasManaged = !active || active === document.body || dialog?.contains(active);
+      if (focusWasManaged && previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
   }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         event.stopPropagation();
         if (!busy) onCancel();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const controls = [...(dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [])];
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (!first || !last) {
+        event.preventDefault();
+      } else if (!dialogRef.current?.contains(document.activeElement)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -41,6 +67,7 @@ export function ConfirmDialog({
   return createPortal(
     <div className={`dialog-backdrop ${leaving ? "is-leaving" : ""}`} onClick={() => !busy && onCancel()}>
       <div
+        ref={dialogRef}
         className="dialog"
         role="alertdialog"
         aria-modal="true"
