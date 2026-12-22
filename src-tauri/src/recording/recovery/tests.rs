@@ -714,15 +714,27 @@ fn recovery_and_finish_errors_emit_clean_english_without_chinese_leaks() {
         .clip
         .finish_with_locale(&missing.index, None, false)
         .unwrap_err();
-    assert!(zh_missing.starts_with("录制文件不可用："));
+    assert_eq!(
+        zh_missing,
+        format!(
+            "录制文件不可用：找不到文件\n{}",
+            missing.clip.output.display()
+        )
+    );
     let missing_en = SessionFiles::new(b"");
     fs::remove_file(&missing_en.clip.output).unwrap();
     let en_missing = missing_en
         .clip
         .finish_with_locale(&missing_en.index, None, true)
         .unwrap_err();
-    assert!(en_missing.starts_with("The recording file can’t be opened. "));
-    assert!(!has_han(&en_missing));
+    assert_eq!(
+        en_missing,
+        format!(
+            "The recording file can’t be opened. File not found.\n{}",
+            missing_en.clip.output.display()
+        )
+    );
+    assert!(!has_han(en_missing.lines().next().unwrap()));
 
     // 3. Invalid recording path (output is a directory) & 0-byte empty output.
     let invalid_path = SessionFiles::new(b"");

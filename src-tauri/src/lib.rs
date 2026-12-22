@@ -431,6 +431,12 @@ pub fn run() {
         })
         .setup(move |app| {
             clipboard::keep_alive();
+            #[cfg(target_os = "windows")]
+            if let Some(menu) = app.get_webview_window("quick-menu") {
+                if let Err(error) = os::disable_menu_transitions(&menu) {
+                    eprintln!("snapshot: {error}");
+                }
+            }
             #[cfg(not(feature = "lite"))]
             {
                 clipboard_history::start(app.handle().clone());
