@@ -12,6 +12,7 @@
 //!   trash-thumb/<回收站条目 id>   回收站列表缩略图
 //!   trash-image/<回收站条目 id>   仅主窗口按需预览，不缓存原图
 //!   recording/<录像 id>          录屏成品，支持 HTTP Range（播放器要拖动进度条）
+//!   recording-index/<录像 id>    Linux 回放按关键帧定位
 //!   pet/<形象 id>[/<压缩包内的动作路径>]
 //!   pet-alpha/<形象 id>[/<动作路径>]  WebM 的独立透明通道（macOS 视频合成用）
 //!   pet-walk/<形象 id>/<动作路径>  拖动时播的走路动作（横穿画布的改成原地走）
@@ -159,6 +160,12 @@ fn serve(app: &AppHandle, path: &str) -> Result<Media, String> {
     let state = app.state::<AppState>();
     let (kind, rest) = path.split_once('/').ok_or("资源路径不完整")?;
     match kind {
+        #[cfg(target_os = "linux")]
+        "recording-index" => Ok(Media {
+            mime: "application/json",
+            immutable: false,
+            bytes: recording::playback_index(&state, rest)?,
+        }),
         "region" => Ok(Media {
             mime: "application/octet-stream",
             immutable: false,

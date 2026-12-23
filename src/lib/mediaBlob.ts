@@ -108,7 +108,7 @@ export function acquireMediaUrl(src: string): { url: Promise<string>; direct: bo
       held.users -= 1;
       if (held.users > 0 || entries.get(src) !== held) return;
       entries.delete(src);
-    held.controller.abort();
+      held.controller.abort();
       if (held.objectUrl) URL.revokeObjectURL(held.objectUrl);
     },
   };

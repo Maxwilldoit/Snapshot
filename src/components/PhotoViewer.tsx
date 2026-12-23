@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { RotateCcw, Volume2, VolumeX } from "lucide-react";
-import { recordingUrl, snapshotUrl } from "../lib/media";
-import { usePlayableMediaUrl } from "../lib/mediaBlob";
+import { snapshotUrl } from "../lib/media";
+import { attachRecording } from "../lib/recordingPlayback";
 import { annotateSnapshot, copySnapshot } from "../lib/backend";
 import { errorText } from "../app/context";
 import { NoticeLine, useNotices } from "../app/notices";
@@ -137,7 +137,7 @@ function RecordingMedia({
   onTimeSync: (video: HTMLVideoElement) => void;
   onEnded: (video: HTMLVideoElement) => void;
 }) {
-  const src = usePlayableMediaUrl(recordingUrl(item.id), true);
+  const [ready, setReady] = useState(false);
   const localRef = useRef<HTMLVideoElement | null>(null);
   const setRef = useCallback((node: HTMLVideoElement | null) => {
     localRef.current = node;
@@ -146,7 +146,14 @@ function RecordingMedia({
 
   useEffect(() => {
     const video = localRef.current;
-    if (!video || !active || !src || closingRef.current) return;
+    if (!video) return;
+    setReady(false);
+    return attachRecording(video, item.id, () => setReady(true));
+  }, [item.id]);
+
+  useEffect(() => {
+    const video = localRef.current;
+    if (!video || !active || !ready || closingRef.current) return;
     if (video.ended) {
       try { video.currentTime = 0; } catch { /* unsupported */ }
     }
@@ -168,13 +175,12 @@ function RecordingMedia({
     return () => {
       cancelled = true;
     };
-  }, [active, src, closingRef, onAutoMute]);
+  }, [active, ready, closingRef, onAutoMute]);
 
   return (
     <video
       ref={setRef}
       className="lightbox-image photo-media"
-      src={src ?? undefined}
       style={{ width: box.width, height: box.height }}
       muted={muted}
       playsInline

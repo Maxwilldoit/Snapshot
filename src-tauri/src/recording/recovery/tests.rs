@@ -910,12 +910,28 @@ fn recover_real_fragmented_mp4() {
         .unwrap();
     assert!(status.success());
     let bytes = fs::read(&f.clip.output).unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        let index = mp4::playback::index(&f.clip.output).unwrap().unwrap();
+        let index = serde_json::to_value(index).unwrap();
+        assert_eq!(index["bytes"], bytes.len());
+        assert!((index["duration"].as_f64().unwrap() - 8.0).abs() < 0.15);
+        let points = index["points"].as_array().unwrap();
+        assert_eq!(points.len(), 4);
+        for (i, point) in points.iter().enumerate() {
+            assert!((point[0].as_f64().unwrap() - 2.0 * i as f64).abs() < 0.15);
+            let offset = point[1].as_u64().unwrap() as usize;
+            assert_eq!(&bytes[offset + 4..offset + 8], b"moof");
+        }
+    }
     // Simulate a write stopping inside a fragment.
     let interrupted = &bytes[..bytes.len() * 2 / 3];
     fs::write(&f.clip.output, interrupted).unwrap();
     recover(&f.index, &f.receipt).unwrap_err();
     let (path, _) = f.saved();
     assert_eq!(fs::read(&f.clip.output).unwrap(), interrupted);
+    #[cfg(target_os = "linux")]
+    assert!(mp4::playback::index(&path).unwrap().is_some());
     assert!(Command::new("ffmpeg")
         .args(["-nostdin", "-v", "error", "-xerror", "-i"])
         .arg(path)

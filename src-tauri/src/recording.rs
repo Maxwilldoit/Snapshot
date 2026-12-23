@@ -1181,6 +1181,13 @@ fn read_file_range(path: &Path, range: Option<&str>) -> Result<RecordingBytes, S
     Ok((len, range, bytes))
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn playback_index(state: &AppState, id: &str) -> Result<Vec<u8>, String> {
+    let path = recording_path(state, id)?;
+    let index = mp4::playback::index(&path).map_err(|e| e.to_string())?;
+    serde_json::to_vec(&index).map_err(|e| e.to_string())
+}
+
 /// 媒体协议用：按 id 取录像字节，支持 Range，播放器才能拖动进度条
 pub(crate) fn read_range(
     state: &AppState,
