@@ -89,12 +89,14 @@ pub(crate) struct Sample {
 
 impl ClipboardHistory {
     pub(crate) fn load(path: PathBuf, dir: PathBuf) -> Self {
-        let stored = read_json_with_backup::<Vec<ClipboardHistoryEntry>>(&path);
-        let entries = stored.clone().unwrap_or_default();
-        // 只有索引可读时才清理无索引图片；主备都损坏时不能把用户图片误判为垃圾。
-        if stored.is_some() {
+        // 备份可能落后一次写入。只用成功读取的主索引判断哪些图片可以清理。
+        let entries = if let Some(entries) = storage::read_json::<Vec<ClipboardHistoryEntry>>(&path)
+        {
             prune_orphan_images(&dir, &entries);
-        }
+            entries
+        } else {
+            storage::read_json_backup(&path).unwrap_or_default()
+        };
         Self {
             path,
             dir,
@@ -716,6 +718,39 @@ mod tests {
         assert_eq!(reloaded.entries.len(), 3);
         assert_eq!(reloaded.entries[0].id, recopied.id);
         assert_eq!(reloaded.entries[2].id, first.id);
+    }
+
+    #[test]
+    fn backup_recovery_keeps_images_newer_than_the_backup() {
+        let dir = TestDir::new();
+        let mut history = dir.history();
+        history
+            .push("text", "first".into(), 0, 0, "a".into(), None)
+            .unwrap();
+        let entry = history
+            .push(
+                "image",
+                String::new(),
+                1,
+                1,
+                "b".into(),
+                Some((b"image", Some(b"thumb"))),
+            )
+            .unwrap();
+        let png = history.dir.join(format!("{}.png", entry.id));
+        let thumb = thumb_path(&history.dir, &entry.id);
+        let index = history.path.clone();
+        let original = fs::read(&index).unwrap();
+        drop(history);
+
+        fs::remove_file(&index).unwrap();
+        assert_eq!(dir.history().entries.len(), 1);
+        fs::write(&index, "{").unwrap();
+        assert_eq!(dir.history().entries.len(), 1);
+        fs::write(&index, original).unwrap();
+        assert_eq!(dir.history().entries[0].id, entry.id);
+        assert_eq!(fs::read(png).unwrap(), b"image");
+        assert_eq!(fs::read(thumb).unwrap(), b"thumb");
     }
 
     #[test]

@@ -119,18 +119,23 @@ pub(crate) fn write_pruned_json<T: Serialize + ?Sized>(
     Ok(())
 }
 
+pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    serde_json::from_reader(BufReader::new(fs::File::open(path).ok()?)).ok()
+}
+
+pub(crate) fn read_json_backup<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    let backup = json_backup_path(path);
+    let value = read_json(&backup)?;
+    eprintln!(
+        "snapshot: recovered {} from {}",
+        path.display(),
+        backup.display()
+    );
+    Some(value)
+}
+
 pub(crate) fn read_json_with_backup<T: DeserializeOwned>(path: &Path) -> Option<T> {
-    let read = |p: &Path| serde_json::from_reader(BufReader::new(fs::File::open(p).ok()?)).ok();
-    read(path).or_else(|| {
-        let backup = json_backup_path(path);
-        let value = read(&backup)?;
-        eprintln!(
-            "snapshot: recovered {} from {}",
-            path.display(),
-            backup.display()
-        );
-        Some(value)
-    })
+    read_json(path).or_else(|| read_json_backup(path))
 }
 
 #[cfg(test)]
