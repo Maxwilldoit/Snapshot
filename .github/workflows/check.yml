@@ -80,6 +80,12 @@ jobs:
         if: runner.os == 'Linux'
         run: bash scripts/linux/install-deps.sh
       - run: npm run check:rust
+      - name: Verify Windows recording orientation across encoder handoff
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib software_handoff_preserves_both_movies -- --ignored --nocapture
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --features lite software_handoff_preserves_both_movies -- --ignored --nocapture
 
   security:
     runs-on: ubuntu-24.04
