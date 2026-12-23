@@ -89,7 +89,7 @@ pub(crate) struct Sample {
 
 impl ClipboardHistory {
     pub(crate) fn load(path: PathBuf, dir: PathBuf) -> Self {
-        // 备份可能落后一次写入。只用成功读取的主索引判断哪些图片可以清理。
+        // 写入中断或备份失败时，备份可能落后。只有主索引能用于清理图片。
         let entries = if let Some(entries) = storage::read_json::<Vec<ClipboardHistoryEntry>>(&path)
         {
             prune_orphan_images(&dir, &entries);
@@ -146,7 +146,7 @@ impl ClipboardHistory {
         let saved = if keep < self.entries.len() {
             storage::write_pruned_json(&self.path, &next)
         } else {
-            write_json_atomic(&self.path, &next)
+            storage::write_appended_json(&self.path, &next)
         };
         if let Err(error) = saved {
             if image.is_some() {
@@ -727,6 +727,7 @@ mod tests {
         history
             .push("text", "first".into(), 0, 0, "a".into(), None)
             .unwrap();
+        let stale = fs::read(&history.path).unwrap();
         let entry = history
             .push(
                 "image",
@@ -743,6 +744,7 @@ mod tests {
         let original = fs::read(&index).unwrap();
         drop(history);
 
+        fs::write(json_backup_path(&index), stale).unwrap();
         fs::remove_file(&index).unwrap();
         assert_eq!(dir.history().entries.len(), 1);
         fs::write(&index, "{").unwrap();
@@ -751,6 +753,45 @@ mod tests {
         assert_eq!(dir.history().entries[0].id, entry.id);
         assert_eq!(fs::read(png).unwrap(), b"image");
         assert_eq!(fs::read(thumb).unwrap(), b"thumb");
+    }
+
+    #[test]
+    fn clipboard_image_survives_recovery_then_copy_then_restart() {
+        let dir = TestDir::new();
+        let mut history = dir.history();
+        history
+            .push("text", "before".into(), 0, 0, "a".into(), None)
+            .unwrap();
+        let entry = history
+            .push(
+                "image",
+                String::new(),
+                1,
+                1,
+                "b".into(),
+                Some((b"image", Some(b"thumb"))),
+            )
+            .unwrap();
+        fs::write(&history.path, "{").unwrap();
+        drop(history);
+
+        let mut recovered = dir.history();
+        assert_eq!(recovered.entries[0].id, entry.id);
+        recovered
+            .push("text", "after".into(), 0, 0, "c".into(), None)
+            .unwrap();
+        drop(recovered);
+
+        let next = dir.history();
+        assert_eq!(next.entries[1].id, entry.id);
+        assert_eq!(
+            fs::read(next.dir.join(format!("{}.png", entry.id))).unwrap(),
+            b"image"
+        );
+        assert_eq!(
+            fs::read(thumb_path(&next.dir, &entry.id)).unwrap(),
+            b"thumb"
+        );
     }
 
     #[test]
