@@ -1116,6 +1116,14 @@ test("requires immutable Actions and complete Swift/pre-release test gates", () 
       finding.includes("pinned") || finding.includes("Check") || finding.includes("Swift recorder"),
     );
     assert.deepEqual(valid, []);
+    fs.appendFileSync(workflow, "\njobs:\n  security:\n    permissions:\n      checks: write\n      issues: write\n");
+    const auditPermissions = () => auditRepository(dir).filter((finding) => finding.includes("security audit"));
+    assert.equal(auditPermissions().length, 2);
+    const release = path.join(dir, ".github/workflows/release.yml");
+    fs.writeFileSync(release, fs.readFileSync(release, "utf8").replace(
+      "  macos:", "    permissions:\n      issues: write\n      checks: write\n  macos:",
+    ));
+    assert.deepEqual(auditPermissions(), []);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

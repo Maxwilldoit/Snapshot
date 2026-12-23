@@ -1028,8 +1028,16 @@ export function auditRepository(rootDir = process.cwd()) {
   const releaseWorkflowPath = path.join(workflowDir, "release.yml");
   if (fs.existsSync(releaseWorkflowPath)) {
     const releaseText = fs.readFileSync(releaseWorkflowPath, "utf8");
-    if (!/check:\s*\n\s+uses:\s*\.\/\.github\/workflows\/check\.yml/.test(releaseText)) {
+    const checkJob = splitYamlJobs(releaseText).get("check") ?? "";
+    if (!/^    uses:\s*\.\/\.github\/workflows\/check\.yml\s*$/m.test(checkJob)) {
       findings.push(".github/workflows/release.yml: release must run the complete Check workflow before packaging");
+    }
+    // A called workflow cannot increase the caller's token permissions.
+    const security = fs.existsSync(ciPath) ? splitYamlJobs(fs.readFileSync(ciPath, "utf8")).get("security") : "";
+    for (const [, scope] of (security ?? "").matchAll(/^      ([\w-]+): write\s*$/gm)) {
+      if (!new RegExp(`^      ${scope}: write\\s*$`, "m").test(checkJob)) {
+        findings.push(`.github/workflows/release.yml: Check requires ${scope}: write for the security audit`);
+      }
     }
     const gatedBuilds = [...releaseText.matchAll(/needs:\s*\[version,\s*check\]/g)].length;
     if (gatedBuilds < 3) {

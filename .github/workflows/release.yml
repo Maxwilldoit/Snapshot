@@ -35,7 +35,10 @@ jobs:
   # 发布草稿也必须先通过完整前端、三端 Rust、Swift 和依赖安全检查。
   check:
     uses: ./.github/workflows/check.yml
-    secrets: inherit
+    permissions:
+      contents: read
+      checks: write
+      issues: write
 
   version:
     runs-on: ubuntu-24.04
