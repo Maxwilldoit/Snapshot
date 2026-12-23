@@ -56,10 +56,11 @@ use windows::{
             MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, MF_MT_AAC_PAYLOAD_TYPE,
             MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
             MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
-            MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
-            MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_OPENMODE_FAIL_IF_EXIST,
-            MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_D3D_MANAGER,
-            MF_SINK_WRITER_DISABLE_THROTTLING, MF_TRANSCODE_CONTAINERTYPE, MF_VERSION,
+            MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+            MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
+            MF_OPENMODE_FAIL_IF_EXIST, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,
+            MF_SINK_WRITER_D3D_MANAGER, MF_SINK_WRITER_DISABLE_THROTTLING,
+            MF_TRANSCODE_CONTAINERTYPE, MF_VERSION,
         },
         System::Com::{
             CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
@@ -208,6 +209,10 @@ fn video_type(width: u32, height: u32, subtype: GUID) -> windows::core::Result<I
         media.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, packed(1, 1))?;
         if subtype == MFVideoFormat_H264 {
             media.SetUINT32(&MF_MT_AVG_BITRATE, bitrate_for(width, height))?;
+        } else if subtype == MFVideoFormat_RGB32 {
+            // Explicitly keep WGC's top-down rows. Hardware and software
+            // color converters can otherwise assume opposite RGB32 strides.
+            media.SetUINT32(&MF_MT_DEFAULT_STRIDE, width * 4)?;
         }
         Ok(media)
     }
@@ -728,16 +733,12 @@ fn capture_audio_loop(
     result
 }
 
-/// 把映射出来的 BGRA 逐行倒序排成 MF 要的样子。
-///
-/// MF 对 RGB32 按正 stride 的解释是自底向上，而 D3D 纹理自顶向下，
-/// 不倒过来录出的画面是上下颠倒的。顺带把 stride 的补齐去掉，
-/// 排成紧凑的一整块，定时器补帧时可以直接重发。
+/// 保留 D3D 自顶向下的行序，去掉每行末尾的补齐字节。
 fn pack_frame(pixels: &[u8], stride: usize, width: u32, height: u32) -> Vec<u8> {
     let row_bytes = width as usize * 4;
     let mut packed = vec![0u8; row_bytes * height as usize];
     for row in 0..height as usize {
-        let src = (height as usize - 1 - row) * stride;
+        let src = row * stride;
         let dst = row * row_bytes;
         if src + row_bytes > pixels.len() {
             break;
@@ -765,9 +766,7 @@ fn pack_frame_scaled(
     for row in 0..height as usize {
         let source_y = ((row as u64 * u64::from(source_height)) / u64::from(height))
             .min(u64::from(source_height.saturating_sub(1))) as usize;
-        // D3D 纹理自顶向下，Media Foundation RGB32 自底向上。
-        let source_row = source_height as usize - 1 - source_y;
-        let source = source_row.saturating_mul(stride);
+        let source = source_y.saturating_mul(stride);
         for column in 0..width as usize {
             let source_x = ((column as u64 * u64::from(source_width)) / u64::from(width))
                 .min(u64::from(source_width.saturating_sub(1))) as usize;
@@ -1357,9 +1356,16 @@ mod tests {
         let mut encoder = Encoder::open(&output, 640, 360, false, false, Some(&device))?;
         // Also exercise the handoff on Windows runners without a physical GPU.
         encoder.fallback = Some(next.clone());
-        let frame = |value| Arc::new(vec![value; 640 * 360 * 4]);
-        let dark = frame(0);
-        let light = frame(255);
+        // Opposite top and bottom halves catch a vertical flip on either
+        // side of the handoff. Exercise both packing paths.
+        let frame = |width: u32, top: u8| {
+            let stride = width as usize * 4;
+            let mut pixels = vec![top; stride * 360];
+            pixels[stride * 180..].fill(255 - top);
+            Arc::new(pack_frame_scaled(&pixels, stride, width, 360, 640, 360))
+        };
+        let dark = frame(640, 0);
+        let light = frame(320, 255);
         for index in 0..60 {
             if index == 30 {
                 encoder.switch_to_software()?;
@@ -1374,11 +1380,13 @@ mod tests {
         for (path, bright) in [(output, false), (next, true)] {
             let (w, h, bytes) = decode_first_frame(&path)?;
             assert_eq!((w, h), (640, 360));
-            assert!(if bright {
-                bytes[0] > 235
-            } else {
-                bytes[0] < 20
-            });
+            let top = bytes[90 * 640 * 4];
+            let bottom = bytes[270 * 640 * 4];
+            let (dark, light) = if bright { (bottom, top) } else { (top, bottom) };
+            assert!(
+                dark < 20 && light > 235,
+                "{path:?}: top={top}, bottom={bottom}"
+            );
             std::fs::remove_file(path).map_err(|e| e.to_string())?;
         }
         std::fs::remove_dir(stage).map_err(|e| e.to_string())?;
@@ -1386,15 +1394,15 @@ mod tests {
     }
 
     #[test]
-    fn resized_capture_frames_are_scaled_to_the_fixed_encoder_canvas() {
-        let red = [255, 0, 0, 255];
-        let blue = [0, 0, 255, 255];
-        // 两行、每行两个像素；纹理顶部是红，底部是蓝。
-        let source = [red, red, blue, blue].concat();
-        let packed = pack_frame_scaled(&source, 8, 2, 2, 4, 4);
-        assert_eq!(&packed[0..4], &blue);
-        assert_eq!(&packed[packed.len() - 4..], &red);
-        assert_eq!(packed.len(), 4 * 4 * 4);
+    fn rgb32_keeps_top_down_rows_and_removes_padding_with_or_without_scaling() {
+        let red = [0, 0, 255, 255];
+        let blue = [255, 0, 0, 255];
+        let padding = [42; 4];
+        let source = [red, red, padding, blue, blue, padding].concat();
+        let packed = pack_frame_scaled(&source, 12, 2, 2, 2, 2);
+        assert_eq!(packed, [red, red, blue, blue].concat());
+        let scaled = pack_frame_scaled(&source, 12, 2, 2, 4, 4);
+        assert_eq!(scaled, [red.repeat(8), blue.repeat(8)].concat());
     }
 
     #[test]

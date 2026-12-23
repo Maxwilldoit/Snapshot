@@ -1073,3 +1073,58 @@ test("RFM-3: keeps PromptHistoryRow.tsx an uncontrolled native <details>/<summar
     fs.rmSync(preventDefaultRefDir, { recursive: true, force: true });
   }
 });
+
+test("requires immutable Actions and complete Swift/pre-release test gates", () => {
+  const dir = makeMinimalFixture(({ write }) => {
+    write("scripts/check.mjs", "// no Swift tests\n");
+    write(".github/workflows/release.yml", "jobs:\n  version:\n    runs-on: ubuntu-24.04\n");
+  });
+  const workflow = path.join(dir, ".github/workflows/check.yml");
+  try {
+    fs.appendFileSync(workflow, "\n- uses: dtolnay/rust-toolchain@master\n");
+    const invalid = auditRepository(dir);
+    assert.ok(invalid.some((finding) => finding.includes("must be pinned to a full commit SHA")));
+    assert.ok(invalid.some((finding) => finding.includes("release must run the complete Check workflow")));
+    assert.ok(invalid.some((finding) => finding.includes("must execute the Swift recorder tests")));
+
+    fs.writeFileSync(
+      workflow,
+      fs.readFileSync(workflow, "utf8").replace(
+        "dtolnay/rust-toolchain@master",
+        "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      ),
+    );
+    fs.writeFileSync(
+      path.join(dir, "scripts/check.mjs"),
+      'run("swift test", "swift", ["test"]);\n',
+    );
+    fs.writeFileSync(
+      path.join(dir, ".github/workflows/release.yml"),
+      [
+        "jobs:",
+        "  check:",
+        "    uses: ./.github/workflows/check.yml",
+        "  macos:",
+        "    needs: [version, check]",
+        "  windows:",
+        "    needs: [version, check]",
+        "  linux:",
+        "    needs: [version, check]",
+      ].join("\n"),
+    );
+    const valid = auditRepository(dir).filter((finding) =>
+      finding.includes("pinned") || finding.includes("Check") || finding.includes("Swift recorder"),
+    );
+    assert.deepEqual(valid, []);
+    fs.appendFileSync(workflow, "\njobs:\n  security:\n    permissions:\n      checks: write\n      issues: write\n");
+    const auditPermissions = () => auditRepository(dir).filter((finding) => finding.includes("security audit"));
+    assert.equal(auditPermissions().length, 2);
+    const release = path.join(dir, ".github/workflows/release.yml");
+    fs.writeFileSync(release, fs.readFileSync(release, "utf8").replace(
+      "  macos:", "    permissions:\n      issues: write\n      checks: write\n  macos:",
+    ));
+    assert.deepEqual(auditPermissions(), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

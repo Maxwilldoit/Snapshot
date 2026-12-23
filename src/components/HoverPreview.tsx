@@ -1,15 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../lib/i18n";
 import {
   clipboardImageUrl,
   clipboardThumbUrl,
-  recordingUrl,
   snapshotUrl,
   thumbUrl,
   trashImageUrl,
   trashThumbUrl,
 } from "../lib/media";
+import { attachRecording } from "../lib/recordingPlayback";
 import type { MediaItem, RecordingMeta } from "../lib/mediaTimeline";
 
 const imageSources = {
@@ -137,6 +137,10 @@ export function HoverPreview({
   const { item } = anchor;
   const { kind } = item;
   const isRecording = kind === "recording";
+  const preview = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (isRecording && preview.current) return attachRecording(preview.current, item.id);
+  }, [isRecording, item.id]);
   const box = computeHoverPreviewBox(anchor, viewport);
   const fullLoaded = loadedId === item.id;
 
@@ -153,7 +157,7 @@ export function HoverPreview({
           <video
             key={item.id}
             className="hover-preview-video"
-            src={recordingUrl(item.id)}
+            ref={preview}
             style={{ width: box.mediaWidth, height: box.mediaHeight }}
             autoPlay
             muted

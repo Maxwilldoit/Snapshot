@@ -1012,7 +1012,44 @@ export function auditRepository(rootDir = process.cwd()) {
     }
   }
 
-  // 9. Core surface CSS tokens, hex palette allowlist, layout, QuickMenu & reduced-motion invariants
+  // 9. Release supply chain and test gates: immutable Actions, Swift tests, full pre-release checks.
+  const workflowDir = path.join(rootDir, ".github", "workflows");
+  for (const name of ["check.yml", "release.yml", "linux-packages.yml"]) {
+    const file = path.join(workflowDir, name);
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, "utf8");
+    for (const match of text.matchAll(/uses:\s*([^\s#]+)/g)) {
+      const target = match[1];
+      if (!target.startsWith("./") && !/@[0-9a-f]{40}$/.test(target)) {
+        findings.push(`.github/workflows/${name}: Action '${target}' must be pinned to a full commit SHA`);
+      }
+    }
+  }
+  const releaseWorkflowPath = path.join(workflowDir, "release.yml");
+  if (fs.existsSync(releaseWorkflowPath)) {
+    const releaseText = fs.readFileSync(releaseWorkflowPath, "utf8");
+    const checkJob = splitYamlJobs(releaseText).get("check") ?? "";
+    if (!/^    uses:\s*\.\/\.github\/workflows\/check\.yml\s*$/m.test(checkJob)) {
+      findings.push(".github/workflows/release.yml: release must run the complete Check workflow before packaging");
+    }
+    // A called workflow cannot increase the caller's token permissions.
+    const security = fs.existsSync(ciPath) ? splitYamlJobs(fs.readFileSync(ciPath, "utf8")).get("security") : "";
+    for (const [, scope] of (security ?? "").matchAll(/^      ([\w-]+): write\s*$/gm)) {
+      if (!new RegExp(`^      ${scope}: write\\s*$`, "m").test(checkJob)) {
+        findings.push(`.github/workflows/release.yml: Check requires ${scope}: write for the security audit`);
+      }
+    }
+    const gatedBuilds = [...releaseText.matchAll(/needs:\s*\[version,\s*check\]/g)].length;
+    if (gatedBuilds < 3) {
+      findings.push(".github/workflows/release.yml: macOS, Windows and Linux builds must all depend on the Check job");
+    }
+  }
+  const checkScriptPath = path.join(rootDir, "scripts", "check.mjs");
+  if (fs.existsSync(checkScriptPath) && !fs.readFileSync(checkScriptPath, "utf8").includes('run("swift test"')) {
+    findings.push("scripts/check.mjs: macOS checks must execute the Swift recorder tests");
+  }
+
+  // 10. Core surface CSS tokens, hex palette allowlist, layout, QuickMenu & reduced-motion invariants
   const surfaceCssPath = path.join(rootDir, "src", "styles", "surface.css");
   const mainCssPath = path.join(rootDir, "src", "styles", "main-window.css");
   const libraryCssPath = path.join(rootDir, "src", "styles", "library.css");

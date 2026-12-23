@@ -183,8 +183,13 @@ impl Clip {
                 if stage.is_dir() {
                     *resolved = true;
                 }
-                return Err(problem
-                    .unwrap_or_else(|| unavailable_recording_file_error(output, &e, english)));
+                return Err(problem.unwrap_or_else(|| {
+                    let message = pick(
+                        "录制文件不可用：找不到文件",
+                        "The recording file can’t be opened. File not found.",
+                    );
+                    format!("{message}\n{}", output.display())
+                }));
             }
             Err(e) => {
                 if e.kind() == io::ErrorKind::InvalidData {
@@ -438,21 +443,6 @@ fn invalid_recording_path_error(english: bool) -> &'static str {
         "That recording path is invalid."
     } else {
         "录像路径无效"
-    }
-}
-
-fn unavailable_recording_file_error(
-    output: &Path,
-    err: &dyn std::fmt::Display,
-    english: bool,
-) -> String {
-    if english {
-        format!(
-            "The recording file can’t be opened. {} ({err})",
-            output.display()
-        )
-    } else {
-        format!("录制文件不可用：{} ({err})", output.display())
     }
 }
 

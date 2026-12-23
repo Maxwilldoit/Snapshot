@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { acquireMediaUrl, needsBlobMedia } from "./mediaBlob";
+import { acquireMediaUrl, needsBlobMedia, readBlobAsDataUrl } from "./mediaBlob";
 
 const LINUX = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)";
 const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
@@ -9,12 +9,78 @@ const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (K
 const fetched = (blob: Blob | null, status = 200) =>
   ({ ok: status >= 200 && status < 300, status, blob: async () => blob ?? new Blob([]) }) as unknown as Response;
 
+const fragment = (bytes: string, range: string) => ({
+  ...fetched(new Blob([bytes], { type: "video/mp4" }), 206),
+  headers: new Headers({ "Content-Range": range }),
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe("media:// 音视频在 Linux 上换成 Blob", () => {
+  const movie = "media://localhost/recording%2Ftest.mp4";
+
+  it("按实际分片长度续取到最后一个字节，共享完整录像", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(LINUX);
+    const request = vi.fn()
+      .mockResolvedValueOnce(fragment("abc", "bytes 0-2/7"))
+      .mockResolvedValueOnce(fragment("def", "bytes 3-5/7"))
+      .mockResolvedValueOnce(fragment("g", "bytes 6-6/7"));
+    vi.stubGlobal("fetch", request);
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:clip");
+    const first = acquireMediaUrl(movie);
+    const other = acquireMediaUrl(movie);
+    first.release();
+    expect(await other.url).toBe("blob:clip");
+    expect(request.mock.calls.map(([, init]) => init.headers?.Range)).toEqual([
+      undefined, "bytes=3-", "bytes=6-",
+    ]);
+    expect(create).toHaveBeenCalledTimes(1);
+    const blob = create.mock.calls[0][0] as Blob;
+    expect(blob.type).toBe("video/mp4");
+    expect(await readBlobAsDataUrl(blob)).toBe(`data:video/mp4;base64,${btoa("abcdefg")}`);
+    other.release();
+  });
+
+  it.each([
+    ["重复区间", fragment("abc", "bytes 0-2/6")],
+    ["缺口", fragment("ef", "bytes 4-5/6")],
+    ["总长度改变", fragment("def", "bytes 3-5/8")],
+    ["短读", fragment("de", "bytes 3-5/6")],
+    ["缺少区间", fragment("def", "")],
+    ["意外的整段响应", fetched(new Blob(["abcdef"]))],
+  ])("遇到%s时不会把截断的录像交给播放器", async (_, invalid) => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(LINUX);
+    const request = vi.fn()
+      .mockResolvedValueOnce(fragment("abc", "bytes 0-2/6"))
+      .mockResolvedValueOnce(invalid);
+    vi.stubGlobal("fetch", request);
+    const create = vi.spyOn(URL, "createObjectURL");
+    const held = acquireMediaUrl(movie);
+    expect(await held.url).toBe(movie);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(create).not.toHaveBeenCalled();
+    held.release();
+  });
+
+  it("最后一个播放器关闭就取消尚未完成的读取", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(LINUX);
+    const request = vi.fn((_src, { signal }) => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason));
+    }));
+    vi.stubGlobal("fetch", request);
+    const first = acquireMediaUrl(movie);
+    const other = acquireMediaUrl(movie);
+    const { signal } = request.mock.calls[0][1];
+    first.release();
+    expect(signal.aborted).toBe(false);
+    other.release();
+    expect(signal.aborted).toBe(true);
+    expect(await first.url).toBe(movie);
+  });
+
   it("只在 Linux 上、只对 media:// 地址绕 Blob", () => {
     const agent = vi.spyOn(navigator, "userAgent", "get");
     agent.mockReturnValue(LINUX);

@@ -1,6 +1,6 @@
 #[cfg(not(feature = "lite"))]
 use super::polish::{self, PromptTemplate};
-use super::storage::{replace_file, Durability};
+use super::storage::{read_json_with_backup, write_json_atomic};
 use super::{os, AppState};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -105,6 +105,10 @@ pub(crate) struct Settings {
     pub(crate) record_system_audio: bool,
     #[serde(default)]
     pub(crate) record_microphone: bool,
+    /// 标准版是否自动采集剪贴板；默认关闭，已有历史不因开关改变而删除。
+    #[serde(default)]
+    #[cfg(not(feature = "lite"))]
+    pub(crate) clipboard_history_enabled: bool,
     /// 启动台顶层顺序，`app:<id>` 或 `folder:<id>`。空的表示还没排过，按名字排。
     #[serde(default)]
     pub(crate) launchpad_order: Vec<String>,
@@ -168,6 +172,8 @@ impl Default for Settings {
             include_cursor: false,
             record_system_audio: false,
             record_microphone: false,
+            #[cfg(not(feature = "lite"))]
+            clipboard_history_enabled: false,
             launchpad_order: Vec::new(),
             launchpad_folders: Vec::new(),
         }
@@ -223,17 +229,16 @@ pub(crate) struct PreferencesPatch {
     pub(crate) include_cursor: Option<bool>,
     pub(crate) record_system_audio: Option<bool>,
     pub(crate) record_microphone: Option<bool>,
+    #[cfg(not(feature = "lite"))]
+    pub(crate) clipboard_history_enabled: Option<bool>,
     pub(crate) pet_scale: Option<u32>,
     pub(crate) pet_wander: Option<bool>,
     pub(crate) pet_random_actions: Option<bool>,
     pub(crate) pet_gravity: Option<bool>,
 }
 
-pub(crate) fn read_settings(path: &PathBuf) -> Settings {
-    let mut settings = fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Settings>(&raw).ok())
-        .unwrap_or_default();
+pub(crate) fn read_settings(path: &Path) -> Settings {
+    let mut settings = read_json_with_backup::<Settings>(path).unwrap_or_default();
     #[cfg(not(feature = "lite"))]
     {
         settings.has_api_key = polish::has_api_key();
@@ -341,10 +346,7 @@ fn restore_pets(path: &Path, settings: &mut Settings) {
 pub(crate) fn persist_settings(path: &Path, settings: &Settings) -> Result<(), String> {
     let mut stored = settings.clone();
     stored.has_api_key = false;
-    replace_file(path, Durability::Persistent, |out| {
-        Ok(serde_json::to_writer_pretty(out, &stored)?)
-    })
-    .map_err(|error| error.to_string())
+    write_json_atomic(path, &stored)
 }
 
 pub(crate) fn emit_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) {
@@ -402,6 +404,10 @@ fn apply_patch_fields(target: &mut Settings, prefs: &PreferencesPatch) -> Result
     if let Some(value) = prefs.record_microphone {
         target.record_microphone = value;
     }
+    #[cfg(not(feature = "lite"))]
+    if let Some(value) = prefs.clipboard_history_enabled {
+        target.clipboard_history_enabled = value;
+    }
     if let Some(value) = prefs.pet_scale {
         target.pet_scale = clamp_pet_scale(value);
     }
@@ -435,13 +441,31 @@ pub(crate) fn apply_preferences_patch(
         }
         Ok(next)
     };
-    let (previous_autostart, next_autostart, autostart_changed) = {
+    let (previous_autostart, next_autostart, autostart_changed, sync_clipboard) = {
         let current = state.settings.lock();
         let preview = patched(&current)?;
         let changed =
             prefs.launch_on_boot.is_some() && preview.launch_on_boot != current.launch_on_boot;
-        (current.launch_on_boot, preview.launch_on_boot, changed)
+        #[cfg(not(feature = "lite"))]
+        let sync_clipboard =
+            prefs.clipboard_history_enabled == Some(true) && !current.clipboard_history_enabled;
+        #[cfg(feature = "lite")]
+        let sync_clipboard = false;
+        (
+            current.launch_on_boot,
+            preview.launch_on_boot,
+            changed,
+            sync_clipboard,
+        )
     };
+
+    #[cfg(feature = "lite")]
+    let _ = sync_clipboard;
+    #[cfg(not(feature = "lite"))]
+    if sync_clipboard {
+        // 在设置仍关闭时丢弃当前内容，开启后不补录暂停期间的剪贴板。
+        crate::clipboard_history::resync_marker();
+    }
 
     if autostart_changed {
         // 只在显式改动时写系统启动项，默认不装；取消即删除。不在锁内执行外部 I/O。
@@ -456,6 +480,8 @@ pub(crate) fn apply_preferences_patch(
         }) {
             Ok(next) => {
                 *settings = next.clone();
+                // 广播与提交使用同一把设置锁，后提交的配置不能先被旧快照覆盖。
+                emit_settings(app, &next);
                 next
             }
             Err(error) => {
@@ -481,7 +507,6 @@ pub(crate) fn apply_preferences_patch(
     {
         let _ = app.emit("recordings-changed", ());
     }
-    emit_settings(app, &committed);
     if prefs.save_dir.is_some() {
         crate::recognition::reset(app, state);
     }
@@ -516,7 +541,12 @@ pub(crate) fn store_custom_sound(sounds_dir: &Path, source: &Path) -> Result<Pat
         return Err("音效文件已被移动或删除".into());
     }
     fs::create_dir_all(sounds_dir).map_err(|error| format!("无法保存音效：{error}"))?;
-    let target = sounds_dir.join(format!("shutter-{}.{ext}", super::now_millis()));
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let target = sounds_dir.join(format!(
+        "shutter-{}-{}.{ext}",
+        super::now_millis(),
+        SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let partial = target.with_extension("partial");
     fs::copy(source, &partial)
         .and_then(|_| fs::rename(&partial, &target))
@@ -524,16 +554,25 @@ pub(crate) fn store_custom_sound(sounds_dir: &Path, source: &Path) -> Result<Pat
             let _ = fs::remove_file(&partial);
             format!("无法保存音效：{error}")
         })?;
-    // 只留当前这一份
-    if let Ok(entries) = fs::read_dir(sounds_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path != target {
-                let _ = fs::remove_file(path);
-            }
+    Ok(target)
+}
+
+/// 只有新设置已经落盘后才清理旧音效；清理失败只留下可回收副本，不破坏当前配置。
+pub(crate) fn prune_custom_sounds(sounds_dir: &Path, keep: &Path) {
+    let Ok(entries) = fs::read_dir(sounds_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path != keep
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("shutter-"))
+        {
+            let _ = fs::remove_file(path);
         }
     }
-    Ok(target)
 }
 
 /// 设置里的音效是不是应用自己目录里的那份（媒体协议只放行这种）
@@ -576,12 +615,18 @@ pub(crate) async fn import_custom_sound(app: AppHandle, path: String) -> Result<
         }
         let stored = store_custom_sound(&state.sounds_dir, Path::new(&path))?;
         let mut settings = state.settings.lock();
-        settings.shutter_sound = "custom".into();
-        settings.custom_sound_path = Some(stored.to_string_lossy().into_owned());
-        persist_settings(&state.settings_path, &settings)?;
-        let result = settings.clone();
-        emit_settings(&app, &result);
-        Ok(result)
+        let mut next = settings.clone();
+        next.shutter_sound = "custom".into();
+        next.custom_sound_path = Some(stored.to_string_lossy().into_owned());
+        if let Err(error) = persist_settings(&state.settings_path, &next) {
+            let _ = fs::remove_file(&stored);
+            return Err(error);
+        }
+        *settings = next.clone();
+        emit_settings(&app, &next);
+        prune_custom_sounds(&state.sounds_dir, &stored);
+        drop(settings);
+        Ok(next)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -615,17 +660,22 @@ mod tests {
         }
 
         fn assert_only_settings_file(&self) {
-            let files = fs::read_dir(&self.0)
+            let mut files = fs::read_dir(&self.0)
                 .unwrap()
-                .map(|entry| entry.unwrap().path())
+                .map(|entry| entry.unwrap().file_name())
                 .collect::<Vec<_>>();
-            assert_eq!(files, vec![self.0.join("settings.json")]);
+            files.sort();
+            assert!(files.contains(&"settings.json".into()));
+            assert!(files
+                .iter()
+                .all(|name| name == "settings.json" || name == "settings.json.bak"));
         }
     }
 
     impl Drop for SettingsTestDir {
         fn drop(&mut self) {
             let _ = fs::remove_file(self.0.join("settings.json"));
+            let _ = fs::remove_file(self.0.join("settings.json.bak"));
             let _ = fs::remove_dir(&self.0);
         }
     }
@@ -655,6 +705,35 @@ mod tests {
         assert!(reloaded.pet_hidden);
         assert_eq!(reloaded.selected_appearance_id, "app-icon");
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn corrupt_primary_settings_restore_the_last_valid_backup() {
+        let directory = SettingsTestDir::new("backup-recovery");
+        let path = directory.0.join("settings.json");
+        persist_settings(
+            &path,
+            &Settings {
+                model: "recoverable-model".into(),
+                pet_scale: 135,
+                ..Settings::default()
+            },
+        )
+        .unwrap();
+        persist_settings(
+            &path,
+            &Settings {
+                model: "latest-model".into(),
+                pet_scale: 150,
+                ..Settings::default()
+            },
+        )
+        .unwrap();
+
+        fs::write(&path, "{").unwrap();
+        let restored = read_settings(&path);
+        assert_eq!(restored.model, "recoverable-model");
+        assert_eq!(restored.pet_scale, 135);
     }
 
     #[test]
@@ -936,6 +1015,30 @@ mod tests {
             ..Settings::default()
         };
         assert!(!adopt_custom_sound(&mut missing, &sounds));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn sound_replacement_keeps_the_old_file_until_the_new_commit_can_finish() {
+        let root = std::env::temp_dir().join(format!(
+            "snapshot-sound-commit-{}-{}",
+            std::process::id(),
+            super::super::now_millis()
+        ));
+        let sounds = root.join("sounds");
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("source.mp3");
+        fs::write(&source, b"new-sound").unwrap();
+        let old = store_custom_sound(&sounds, &source).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let new = store_custom_sound(&sounds, &source).unwrap();
+        assert_ne!(old, new);
+        assert!(old.exists());
+        assert!(new.exists());
+
+        prune_custom_sounds(&sounds, &new);
+        assert!(!old.exists());
+        assert_eq!(fs::read(&new).unwrap(), b"new-sound");
         let _ = fs::remove_dir_all(root);
     }
 

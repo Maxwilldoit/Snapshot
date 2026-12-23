@@ -39,20 +39,13 @@ pub(crate) fn set_app_language(
     let _ = app;
     #[cfg(not(feature = "lite"))]
     {
-        let updated = {
-            let mut settings = state.settings.lock();
-            let changed = polish::sync_builtin_prompt(&mut settings, english);
-            if changed {
-                let snapshot = settings.clone();
-                drop(settings);
-                settings::persist_settings(&state.settings_path, &snapshot)?;
-                Some(snapshot)
-            } else {
-                None
-            }
-        };
-        if let Some(settings) = updated {
-            settings::emit_settings(&app, &settings);
+        let mut settings = state.settings.lock();
+        let mut next = settings.clone();
+        if polish::sync_builtin_prompt(&mut next, english) {
+            // 在锁内持久化候选快照，成功后再改内存并广播；不覆盖并发设置提交。
+            settings::persist_settings(&state.settings_path, &next)?;
+            *settings = next.clone();
+            settings::emit_settings(&app, &next);
         }
     }
     Ok(())

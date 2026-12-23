@@ -42,7 +42,8 @@ pub(crate) use pet_visibility::{refresh as refresh_pet_visibility, start as star
 #[cfg(not(feature = "lite"))]
 pub(crate) use window::set_window_region;
 pub(crate) use window::{
-    place_decorated_window, restore_minimized, set_window_bounds, wait_until_hidden,
+    disable_menu_transitions, place_decorated_window, restore_minimized, set_window_bounds,
+    wait_until_hidden,
 };
 
 /// 打包应用的启动目标写成 `shell:AppsFolder\AUMID`，ShellExecute 和 shell 取图标都认。

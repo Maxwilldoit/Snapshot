@@ -41,13 +41,13 @@ jobs:
     env:
       PRODUCT: ${{ matrix.product }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
       # Keep in sync with rust-toolchain.toml.
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.98.1
       # 直接用仓库里给 Linux 用户的那份依赖脚本，顺带保证它在支持线里最老的系统上有效
@@ -73,7 +73,7 @@ jobs:
           done
           cp "$DEB" "dist/release/${PRODUCT}-${VERSION}-linux-${{ matrix.arch }}.deb"
           cp "$APPIMAGE" "dist/release/${PRODUCT}-${VERSION}-linux-${{ matrix.arch }}.AppImage"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-${{ matrix.arch }}-${{ matrix.product }}
           path: dist/release/${{ matrix.product }}-*-linux-${{ matrix.arch }}.*
@@ -100,8 +100,8 @@ jobs:
     env:
       PRODUCT: ${{ matrix.product }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: linux-${{ matrix.arch }}-${{ matrix.product }}
           path: packages

@@ -12,7 +12,7 @@ export function needsBlobMedia(src: string): boolean {
   return /Linux/.test(agent) && !/Android/.test(agent);
 }
 
-type Entry = { users: number; url: Promise<string>; objectUrl: string | null };
+type Entry = { users: number; url: Promise<string>; objectUrl: string | null; controller: AbortController };
 
 let cachedFetch: typeof fetch | null = null;
 const entries = new Map<string, Entry>();
@@ -30,6 +30,34 @@ export function readBlobAsDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+// WebKitGTK 通过 fetch 读取录像时不会自动续取 206。只拼接连续且长度一致的分片，
+// 否则一段可解码的开头可能被当成完整录像。保留 Blob 分片，避免再复制整个 ArrayBuffer。
+async function fetchMediaBlob(src: string, signal: AbortSignal): Promise<Blob> {
+  const parts: Blob[] = [];
+  let offset = 0;
+  let total: number | undefined;
+  for (;;) {
+    const response = await fetch(src, {
+      signal,
+      headers: offset ? { Range: `bytes=${offset}-` } : undefined,
+    });
+    if (response.status === 200 && !offset) return response.blob();
+    if (response.status !== 206) throw new Error(`Unexpected media response: ${response.status}`);
+    const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(response.headers.get("Content-Range") ?? "");
+    if (!range) throw new Error("Missing media range");
+    const [, start, end, size] = range.map(Number);
+    total ??= size;
+    if (!Number.isSafeInteger(size) || size !== total || start !== offset || end < start || end >= size) {
+      throw new Error("Inconsistent media range");
+    }
+    const part = await response.blob();
+    if (part.size !== end - start + 1) throw new Error("Incomplete media range");
+    parts.push(part);
+    offset = end + 1;
+    if (offset === total) return new Blob(parts, { type: parts[0].type });
+  }
+}
+
 /**
  * 取一个能直接播的地址：Linux WebKitGTK 下 WebM（尤指 >2MB 尾部 Cues 的碰撞动画）走 `blob:`
  * 会触发 `webkitwebsrc` + `queue2` 多段 Range 寻址错位导致 `matroskademux` 报错拒播，
@@ -40,6 +68,7 @@ export function acquireMediaUrl(src: string): { url: Promise<string>; direct: bo
   if (!needsBlobMedia(src)) return { url: Promise.resolve(src), direct: true, release: () => {} };
   if (cachedFetch !== fetch) {
     for (const stale of entries.values()) {
+      stale.controller.abort();
       if (stale.objectUrl) URL.revokeObjectURL(stale.objectUrl);
     }
     entries.clear();
@@ -47,12 +76,9 @@ export function acquireMediaUrl(src: string): { url: Promise<string>; direct: bo
   }
   let entry = entries.get(src);
   if (!entry) {
-    const created: Entry = { users: 0, url: Promise.resolve(src), objectUrl: null };
-    created.url = fetch(src)
-      .then((response) => {
-        if (!response.ok) throw new Error(String(response.status));
-        return response.blob();
-      })
+    const controller = new AbortController();
+    const created: Entry = { users: 0, url: Promise.resolve(src), objectUrl: null, controller };
+    created.url = fetchMediaBlob(src, controller.signal)
       .then(async (blob) => {
         if (entries.get(src) !== created) return src;
         if (isWebmMedia(src, blob)) {
@@ -82,6 +108,7 @@ export function acquireMediaUrl(src: string): { url: Promise<string>; direct: bo
       held.users -= 1;
       if (held.users > 0 || entries.get(src) !== held) return;
       entries.delete(src);
+      held.controller.abort();
       if (held.objectUrl) URL.revokeObjectURL(held.objectUrl);
     },
   };

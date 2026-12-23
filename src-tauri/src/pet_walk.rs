@@ -110,8 +110,8 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Vec<(RgbaImage, u16)>, String> {
         .collect())
 }
 
-/// 在真正解码像素前按逻辑画布和帧数估算内存，拒绝异常膨胀的素材；同时单次遍历算出整轮播放时长（毫秒）。
-pub(crate) fn validate_gif_budget_and_duration(bytes: &[u8]) -> Result<u64, String> {
+/// 在真正解码像素前按逻辑画布和帧数估算内存，同时算出整轮播放时长和累计解码像素。
+fn inspect_gif(bytes: &[u8]) -> Result<(u64, u64), String> {
     let mut decoder = gif::DecodeOptions::new()
         .read_info(Cursor::new(bytes))
         .map_err(|error| format!("读取 GIF 失败：{error}"))?;
@@ -139,7 +139,18 @@ pub(crate) fn validate_gif_budget_and_duration(bytes: &[u8]) -> Result<u64, Stri
     if frames == 0 {
         return Err("GIF 里没有可播放的帧".into());
     }
-    Ok(if frames == 1 { 1000 } else { total_ms })
+    Ok((
+        if frames == 1 { 1000 } else { total_ms },
+        frame_pixels.saturating_mul(frames),
+    ))
+}
+
+pub(crate) fn validate_gif_budget_and_duration(bytes: &[u8]) -> Result<u64, String> {
+    inspect_gif(bytes).map(|(duration, _)| duration)
+}
+
+pub(crate) fn gif_total_pixels(bytes: &[u8]) -> Result<u64, String> {
+    inspect_gif(bytes).map(|(_, pixels)| pixels)
 }
 
 pub(crate) fn validate_gif_budget(bytes: &[u8]) -> Result<(), String> {

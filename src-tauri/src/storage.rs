@@ -102,6 +102,27 @@ pub(crate) fn write_json_atomic<T: Serialize + ?Sized>(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "lite"))]
+fn replace_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<(), String> {
+    replace_file(path, Durability::Persistent, |out| {
+        serde_json::to_writer_pretty(out, value)?;
+        Ok(())
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// The clipboard backup must include newly indexed images. Commit the primary
+/// first so a failed append never leaves a backup pointing to rolled-back files.
+#[cfg(not(feature = "lite"))]
+pub(crate) fn write_appended_json<T: Serialize + ?Sized>(
+    path: &Path,
+    value: &T,
+) -> Result<(), String> {
+    replace_json(path, value)?;
+    preserve_valid_backup(path);
+    Ok(())
+}
+
 /// A delete must not succeed while a recoverable copy still contains the deleted records.
 /// Write the reduced backup first. A failed primary write leaves the active file untouched.
 #[cfg(not(feature = "lite"))]
@@ -109,28 +130,27 @@ pub(crate) fn write_pruned_json<T: Serialize + ?Sized>(
     path: &Path,
     value: &T,
 ) -> Result<(), String> {
-    for target in [json_backup_path(path), path.to_path_buf()] {
-        replace_file(&target, Durability::Persistent, |out| {
-            serde_json::to_writer_pretty(out, value)?;
-            Ok(())
-        })
-        .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    replace_json(&json_backup_path(path), value)?;
+    replace_json(path, value)
+}
+
+pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    serde_json::from_reader(BufReader::new(fs::File::open(path).ok()?)).ok()
+}
+
+pub(crate) fn read_json_backup<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    let backup = json_backup_path(path);
+    let value = read_json(&backup)?;
+    eprintln!(
+        "snapshot: recovered {} from {}",
+        path.display(),
+        backup.display()
+    );
+    Some(value)
 }
 
 pub(crate) fn read_json_with_backup<T: DeserializeOwned>(path: &Path) -> Option<T> {
-    let read = |p: &Path| serde_json::from_reader(BufReader::new(fs::File::open(p).ok()?)).ok();
-    read(path).or_else(|| {
-        let backup = json_backup_path(path);
-        let value = read(&backup)?;
-        eprintln!(
-            "snapshot: recovered {} from {}",
-            path.display(),
-            backup.display()
-        );
-        Some(value)
-    })
+    read_json(path).or_else(|| read_json_backup(path))
 }
 
 #[cfg(test)]

@@ -408,14 +408,13 @@ pub(crate) async fn save_launchpad(
     on_worker(app, move |app, state| {
         let apps = cached_catalog(state);
         let (_, order, folders) = arrange(&apps, &order, &folders);
-        let saved = {
-            let mut settings = state.settings.lock();
-            settings.launchpad_order = order;
-            settings.launchpad_folders = folders;
-            settings::persist_settings(&state.settings_path, &settings)?;
-            settings.clone()
-        };
-        settings::emit_settings(app, &saved);
+        let mut settings = state.settings.lock();
+        let mut next = settings.clone();
+        next.launchpad_order = order;
+        next.launchpad_folders = folders;
+        settings::persist_settings(&state.settings_path, &next)?;
+        *settings = next.clone();
+        settings::emit_settings(app, &next);
         Ok(())
     })
     .await

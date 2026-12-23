@@ -305,13 +305,13 @@ async fn change_configuration(app: AppHandle, change: Change) -> Result<Settings
                 updated.shortcuts_paused = next.shortcuts_paused;
                 settings::persist_settings(&state.settings_path, &updated)?;
                 *settings = updated.clone();
+                settings::emit_settings(&handle, &updated);
                 Ok(updated)
             },
         );
         let result = match result {
             Ok(settings) => {
                 state.shortcut_conflicts.lock().clear();
-                settings::emit_settings(&handle, &settings);
                 if previous.shortcuts_paused != settings.shortcuts_paused {
                     let event = if settings.shortcuts_paused {
                         "shortcuts.paused"

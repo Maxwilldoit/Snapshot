@@ -9,6 +9,7 @@
 name: Check
 
 on:
+  workflow_call:
   push:
     branches: ["main"]
     paths-ignore:
@@ -35,8 +36,8 @@ jobs:
   frontend:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
@@ -61,15 +62,15 @@ jobs:
             name: macos
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
       # Keep in sync with rust-toolchain.toml.
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.98.1
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri
           # 两个 Ubuntu 版本都是 Linux，不分开会互相拿到对方链着另一套系统库的缓存
@@ -79,6 +80,12 @@ jobs:
         if: runner.os == 'Linux'
         run: bash scripts/linux/install-deps.sh
       - run: npm run check:rust
+      - name: Verify Windows recording orientation across encoder handoff
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib software_handoff_preserves_both_movies -- --ignored --nocapture
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --features lite software_handoff_preserves_both_movies -- --ignored --nocapture
 
   security:
     runs-on: ubuntu-24.04
@@ -87,8 +94,8 @@ jobs:
       checks: write
       issues: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: rustsec/audit-check@v2.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           working-directory: src-tauri

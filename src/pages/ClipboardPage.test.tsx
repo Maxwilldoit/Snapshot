@@ -27,6 +27,7 @@ const settings: Settings = {
   includeCursor: false,
   recordSystemAudio: false,
   recordMicrophone: false,
+  clipboardHistoryEnabled: false,
 };
 
 const context: AppContextValue = {
@@ -166,8 +167,23 @@ describe("ClipboardPage performance, search, and hover preview", () => {
     render(<AppContext.Provider value={context}><ClipboardPage /></AppContext.Provider>);
     expect(await screen.findByRole("heading", { name: "无法读取剪贴板历史" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
-    expect(await screen.findByRole("heading", { name: "还没有剪贴板记录" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "剪贴板历史已关闭" })).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("默认关闭自动记录，开启时只保存对应偏好", async () => {
+    const save = vi.fn().mockResolvedValue({ ...settings, clipboardHistoryEnabled: true });
+    setupTauriMock((command, args) => {
+      if (command === "list_clipboard_history") return [];
+      if (command === "save_preferences") return save(invokeArgs(args).prefs);
+    });
+    render(<AppContext.Provider value={context}><ClipboardPage /></AppContext.Provider>);
+
+    expect(await screen.findByRole("heading", { name: "剪贴板历史已关闭" })).toBeTruthy();
+    const toggle = screen.getByRole("switch", { name: "自动记录剪贴板历史" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ clipboardHistoryEnabled: true }));
   });
 
   it("shows hover tooltips/previews only on text or image content, never on blank row space", async () => {
@@ -454,7 +470,7 @@ describe("ClipboardPage performance, search, and hover preview", () => {
     await act(async () => {
       resolveDelete();
     });
-    expect(await screen.findByRole("heading", { name: "还没有剪贴板记录" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "剪贴板历史已关闭" })).toBeTruthy();
 
     // 3. 清空后再次右键「剪贴板」，菜单仍弹出但「清空剪贴板历史」置灰禁用
     fireEvent.contextMenu(clipNavButton);

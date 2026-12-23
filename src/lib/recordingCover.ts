@@ -1,4 +1,4 @@
-import { recordingUrl } from "./media";
+import { attachRecording } from "./recordingPlayback";
 import type { RecordingMeta } from "./mediaTimeline";
 
 type Cover = RecordingMeta & { blob: Blob };
@@ -21,11 +21,13 @@ function pump() {
   if (!entry) return;
   const [key, job] = entry;
   const video = document.createElement("video");
+  let release: (() => void) | undefined;
   const finish = (cover: Cover | null) => {
     if (pending.get(key) !== job) return;
     pending.delete(key);
     window.clearTimeout(timeout);
     video.onloadeddata = video.onerror = null;
+    release?.();
     video.removeAttribute("src");
     video.load();
     decoding = false;
@@ -65,7 +67,7 @@ function pump() {
       finish(null);
     }
   };
-  video.src = recordingUrl(job.id);
+  release = attachRecording(video, job.id);
 }
 
 export function requestRecordingCover(key: string, id: string, listener: (cover: Cover | null) => void) {

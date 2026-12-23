@@ -17,6 +17,7 @@ export const trashImageUrl = (id: string) => media(`trash-image/${id}`);
 
 /** 录屏成品；播放器和封面读取共用支持 Range 的地址 */
 export const recordingUrl = (id: string) => media(`recording/${id}`);
+export const recordingIndexUrl = (id: string) => media(`recording-index/${id}`);
 
 /** 剪贴板历史列表用的轻量缩略图（JPEG）；悬停无损预览与放回剪贴板使用原 PNG */
 export const clipboardThumbUrl = (id: string) => media(`clipboard-thumb/${id}`);
