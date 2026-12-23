@@ -1042,8 +1042,10 @@ pub fn start_recording(
     output: &Path,
 ) -> Result<(ActiveRecording, Option<String>), String> {
     let lookup = || audio_devices(record_system_audio, record_microphone);
+    let backend = pick_recording_backend()?;
+    let wait_for_video = matches!(backend, RecordingBackend::X11Window { .. });
     let mut devices = AudioDevices::default();
-    let mut active = match pick_recording_backend()? {
+    let mut active = match backend {
         RecordingBackend::Portal => {
             devices = lookup();
             start_portal_recording(include_cursor, &devices, output)?
@@ -1066,14 +1068,22 @@ pub fn start_recording(
             )?
         }
     };
-    if devices.dual() {
-        // Keep pumping the window and the first available input while the
-        // other device wakes up. The UI stays in Starting until the actual
-        // output advances, including when both inputs deliver digital silence.
+    if devices.dual() || wait_for_video {
+        // 双音频等待混合输出推进。其他 X11 录制要确认首帧之后仍能写入，
+        // 避免只把一帧排进管道就开始计时。
         let started = active.started.recv_timeout(Duration::from_secs(4)).is_ok();
         if !started {
             if let Some(reason) = active.exit_reason() {
                 return Err(active.stop().err().unwrap_or(reason));
+            }
+            if !devices.dual() {
+                return Err(active.stop().err().unwrap_or_else(|| {
+                    crate::ui_text(
+                        "未能确认窗口画面开始录制，请重试。",
+                        "Window recording did not start in time. Please try again.",
+                    )
+                    .into()
+                }));
             }
             return Ok((active, Some(crate::ui_text(
                 "尚未确认系统声音和麦克风都已就绪，请检查音频设备。",
@@ -1571,7 +1581,7 @@ fn start_stream(
         variable_rate,
         progress,
         devices: devices.clone(),
-        ready,
+        ready: ready.clone(),
     };
     let (processes, pipe) = config.launch(&codec, output)?;
     let hardware = processes.hardware;
@@ -1620,12 +1630,21 @@ fn start_stream(
         Ok(())
     };
     write(&latest.bytes, None, true)?;
+    // The first queued frame can fill the OS pipe while FFmpeg initializes.
+    // Confirm one more completed write before the caller starts timed actions.
+    let mut video_ready = (portal.is_none() && !devices.dual()).then_some(ready);
     let stop = Arc::clone(&stopped_at);
     let pump = thread::spawn(move || {
         let mut written = Instant::now();
         let mut next = written;
         let mut outcome = Ok(());
         while stop.get().is_none() {
+            // 静止窗口在下一帧间隔就可复用首帧确认启动，之后再恢复低频保活。
+            let repeat_after = if video_ready.is_some() {
+                FRAME_PERIOD
+            } else {
+                Duration::from_millis(500)
+            };
             let frame = source.next_frame(&mut next, &mut latest.bytes);
             let captured = match frame {
                 Ok(Some((frame, captured))) => {
@@ -1635,7 +1654,7 @@ fn start_stream(
                 _ if stop.get().is_some() => break,
                 // Keep timestamps and MP4 fragments advancing without sampling
                 // elsewhere when the source is static, hidden or being remapped.
-                Ok(None) if written.elapsed() < Duration::from_millis(500) => continue,
+                Ok(None) if written.elapsed() < repeat_after => continue,
                 Ok(None) => Instant::now(),
                 Err(error) => {
                     outcome = Err(error);
@@ -1650,6 +1669,9 @@ fn start_stream(
                 VideoInput::TimedWindow => captured,
                 VideoInput::Raw(_) => Instant::now(),
             };
+            if let Some(ready) = video_ready.take() {
+                let _ = ready.send(());
+            }
         }
         // A blocked write can finish long after Stop. Don't include that
         // wait in the last frame, or append an empty block after a failed read.
@@ -2011,8 +2033,18 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires FFmpeg with libx264, tee, nut and the noise bitstream filter"]
+    #[ignore = "requires FFmpeg with libx264, tee, nut and the noise drop expression"]
     fn bounded_opening_matches_the_full_video_frame_for_frame() {
+        let features = ffmpeg_features(true).unwrap();
+        if !matches!(
+            features.packet_pipe,
+            Some(PacketPipe::NutWithOpening {
+                packet_filter: true
+            })
+        ) {
+            eprintln!("skipping: FFmpeg noise has no drop expression");
+            return;
+        }
         check_opening(true);
     }
 
