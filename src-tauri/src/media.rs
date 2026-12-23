@@ -132,6 +132,7 @@ fn recording_byte_response(
         .header(header::CONTENT_TYPE, "video/mp4")
         .header(header::CONTENT_LENGTH, bytes.len().to_string())
         .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::ACCESS_CONTROL_EXPOSE_HEADERS, "Content-Range")
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
     let builder = match span {
         Partial(start, end) => builder.status(StatusCode::PARTIAL_CONTENT).header(
@@ -392,6 +393,10 @@ mod tests {
 
         let response = recording_byte_response(10, Partial(2, 4), b"234".to_vec());
         assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            response.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS],
+            "Content-Range"
+        );
         assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 2-4/10");
         assert_eq!(response.headers()[header::CONTENT_LENGTH], "3");
         assert_eq!(response.headers()[header::ACCEPT_RANGES], "bytes");
