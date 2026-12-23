@@ -112,19 +112,25 @@ pub(crate) fn sample(last_marker: &str) -> Option<Sample> {
         }
         let clipboard = borrow.as_mut()?;
 
+        // 先检查 TARGETS，再读取正文或像素；敏感标记内容不进入本进程内存。
+        if is_selection_concealed() {
+            let marker = "concealed".to_string();
+            if marker == last_marker {
+                return None;
+            }
+            return Some(Sample {
+                marker,
+                concealed: true,
+                text: None,
+                image: None,
+            });
+        }
+
         if let Ok(text) = clipboard.get_text() {
             if !text.trim().is_empty() {
                 let marker = format!("t:{}", hash_bytes(text.as_bytes()));
                 if marker == last_marker {
                     return None;
-                }
-                if is_selection_concealed() {
-                    return Some(Sample {
-                        marker,
-                        concealed: true,
-                        text: None,
-                        image: None,
-                    });
                 }
                 return Some(Sample {
                     marker,
@@ -141,14 +147,6 @@ pub(crate) fn sample(last_marker: &str) -> Option<Sample> {
             let marker = format!("i:{}", hash_bytes(&image.bytes));
             if marker == last_marker {
                 return None;
-            }
-            if is_selection_concealed() {
-                return Some(Sample {
-                    marker,
-                    concealed: true,
-                    text: None,
-                    image: None,
-                });
             }
             return Some(Sample {
                 marker,

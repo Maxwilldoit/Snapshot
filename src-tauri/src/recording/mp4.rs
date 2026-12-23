@@ -6,6 +6,9 @@ use std::{
     path::Path,
 };
 
+#[cfg(target_os = "linux")]
+pub(super) mod playback;
+
 #[derive(Clone, Copy)]
 struct Atom {
     kind: [u8; 4],
@@ -73,7 +76,7 @@ impl Atom {
             .ok_or_else(invalid)
     }
 
-    fn video(mut self, file: &mut Input) -> io::Result<(u32, u32)> {
+    fn video_track(mut self, file: &mut Input) -> io::Result<(u32, Self)> {
         while let Some(track) = self.next(file)? {
             if &track.kind != b"trak" {
                 continue;
@@ -89,14 +92,19 @@ impl Atom {
                 12
             };
             let id = header.word(file, id_offset)?;
-            let table = media.child(file, b"minf")?.child(file, b"stbl")?;
-            let samples = table.child(file, b"stsz")?.word(file, 8)?;
-            if id == 0 || (samples > 0 && table.child(file, b"stts")?.word(file, 4)? == 0) {
-                return Err(invalid());
-            }
-            return Ok((id, samples));
+            return Ok((id, media));
         }
         Err(invalid())
+    }
+
+    fn video(self, file: &mut Input) -> io::Result<(u32, u32)> {
+        let (id, media) = self.video_track(file)?;
+        let table = media.child(file, b"minf")?.child(file, b"stbl")?;
+        let samples = table.child(file, b"stsz")?.word(file, 8)?;
+        if id == 0 || (samples > 0 && table.child(file, b"stts")?.word(file, 4)? == 0) {
+            return Err(invalid());
+        }
+        Ok((id, samples))
     }
 
     fn video_fragment(mut self, file: &mut Input, video_id: u32) -> io::Result<u32> {

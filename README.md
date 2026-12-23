@@ -55,7 +55,7 @@ Search for `yesterday Chrome` to see yesterday’s screenshots and recordings fr
 
 ### Clipboard history and prompts
 
-If a screenshot replaces a command you just copied, find it in Standard’s **clipboard history** and click to copy it again. Snapshot skips entries with recognized password-manager privacy markers.
+If a screenshot replaces a command you just copied, find it in Standard’s **clipboard history** and click to copy it again. Automatic recording is off by default and can be enabled on the Clipboard page. Snapshot skips entries with recognized password-manager privacy markers.
 
 Save recurring instructions for code reviews, translations, or writing in the **Prompt Library**. Search by name or content. Optional rewriting sends your draft to the local Ollama server or OpenAI-compatible endpoint you configure.
 

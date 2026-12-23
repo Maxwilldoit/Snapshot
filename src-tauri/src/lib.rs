@@ -357,8 +357,15 @@ pub fn run() {
     let saved_prompts_path = data_dir.join("saved-prompts.json");
     let mut settings = settings::read_settings(&settings_path);
     if settings::adopt_custom_sound(&mut settings, &sounds_dir) {
-        if let Err(error) = settings::persist_settings(&settings_path, &settings) {
-            eprintln!("snapshot: could not record the copied custom sound: {error}");
+        match settings::persist_settings(&settings_path, &settings) {
+            Ok(()) => {
+                if let Some(path) = settings.custom_sound_path.as_deref() {
+                    settings::prune_custom_sounds(&sounds_dir, Path::new(path));
+                }
+            }
+            Err(error) => {
+                eprintln!("snapshot: could not record the copied custom sound: {error}");
+            }
         }
     }
 
@@ -431,6 +438,12 @@ pub fn run() {
         })
         .setup(move |app| {
             clipboard::keep_alive();
+            #[cfg(target_os = "windows")]
+            if let Some(menu) = app.get_webview_window("quick-menu") {
+                if let Err(error) = os::disable_menu_transitions(&menu) {
+                    eprintln!("snapshot: {error}");
+                }
+            }
             #[cfg(not(feature = "lite"))]
             {
                 clipboard_history::start(app.handle().clone());
