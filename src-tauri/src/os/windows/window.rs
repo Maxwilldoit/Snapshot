@@ -9,7 +9,7 @@ use std::{
 use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
 use windows_sys::Win32::{
     Foundation::HWND,
-    Graphics::Dwm::DwmFlush,
+    Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED},
     UI::WindowsAndMessaging::{
         IsIconic, IsWindowVisible, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
         SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
@@ -27,6 +27,24 @@ pub(crate) fn restore_minimized(id: u32) -> Result<(), String> {
     // 真正的成败只能事后问：仍是最小化就说明系统或目标应用没有接受这次还原。
     if unsafe { IsIconic(handle) } != 0 {
         return Err("目标窗口仍处于最小化，未能还原".into());
+    }
+    Ok(())
+}
+
+/// 隐藏动画会在窗口已经不可见后继续合成菜单，污染区域截图的冻结帧。
+pub(crate) fn disable_menu_transitions(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let handle = window.hwnd().map_err(|error| error.to_string())?.0;
+    let disabled = 1i32;
+    let result = unsafe {
+        DwmSetWindowAttribute(
+            handle,
+            DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+            std::ptr::from_ref(&disabled).cast(),
+            size_of_val(&disabled) as u32,
+        )
+    };
+    if result < 0 {
+        return Err(format!("DwmSetWindowAttribute failed (0x{result:08X})"));
     }
     Ok(())
 }

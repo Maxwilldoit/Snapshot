@@ -288,8 +288,36 @@ pub fn overlay_into(
 mod tests {
     use super::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        LoadCursorW, IDC_ARROW, IDC_CROSS, IDC_IBEAM,
+        DestroyCursor, LoadImageW, IMAGE_CURSOR, LR_LOADFROMFILE,
     };
+
+    // Remote and automated sessions can replace all shared IDC_* handles
+    // with invisible cursors. Load the Windows artwork into a private handle
+    // so these tests still exercise GetIconInfo and DrawIconEx in that case.
+    fn system_cursor(file: &str) -> CursorGraphic {
+        let path = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("Cursors")
+            .join(file);
+        let path = windows::core::HSTRING::from(path.as_os_str());
+        unsafe {
+            let cursor = LoadImageW(
+                null_mut(),
+                path.as_ptr(),
+                IMAGE_CURSOR,
+                32,
+                32,
+                LR_LOADFROMFILE,
+            );
+            assert!(
+                !cursor.is_null(),
+                "{file}: {}",
+                std::io::Error::last_os_error()
+            );
+            let graphic = cursor_graphic_from_hcursor(cursor);
+            DestroyCursor(cursor);
+            graphic.expect("系统光标应当可见").0
+        }
+    }
 
     #[test]
     fn origin_subtracts_hot_spot_and_window_offset() {
@@ -347,11 +375,8 @@ mod tests {
 
     #[test]
     fn system_ibeam_and_cross_are_visible_on_both_white_and_black_backgrounds() {
-        for cursor_id in [IDC_IBEAM, IDC_CROSS] {
-            let hcursor = unsafe { LoadCursorW(null_mut(), cursor_id) };
-            assert!(!hcursor.is_null());
-            let (graphic, _, _) =
-                unsafe { cursor_graphic_from_hcursor(hcursor) }.expect("系统单色光标不应被丢弃");
+        for file in ["beam_i.cur", "cross_i.cur"] {
+            let graphic = system_cursor(file);
 
             let mut white = RgbaImage::from_pixel(64, 64, Rgba([255, 255, 255, 255]));
             overlay_graphic(&mut white, &graphic, 8, 8);
@@ -379,10 +404,7 @@ mod tests {
 
     #[test]
     fn system_arrow_cursor_overlays_visibly() {
-        let hcursor = unsafe { LoadCursorW(null_mut(), IDC_ARROW) };
-        assert!(!hcursor.is_null());
-        let (graphic, _, _) =
-            unsafe { cursor_graphic_from_hcursor(hcursor) }.expect("系统箭头光标不应失败");
+        let graphic = system_cursor("aero_arrow.cur");
         let mut canvas = RgbaImage::from_pixel(64, 64, Rgba([120, 120, 120, 255]));
         overlay_graphic(&mut canvas, &graphic, 8, 8);
         let changed = canvas
