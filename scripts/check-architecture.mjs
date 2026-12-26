@@ -30,6 +30,8 @@ const RETIRED_SETTINGS_FIELDS = new Set([
   "clipboardAutoClear",
   "clipboard_history",
   "clipboardHistory",
+  "clipboard_history_enabled",
+  "clipboardHistoryEnabled",
   "index_text",
   "indexText",
   "language",

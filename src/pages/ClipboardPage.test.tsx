@@ -27,7 +27,6 @@ const settings: Settings = {
   includeCursor: false,
   recordSystemAudio: false,
   recordMicrophone: false,
-  clipboardHistoryEnabled: false,
 };
 
 const context: AppContextValue = {
@@ -166,24 +165,10 @@ describe("ClipboardPage performance, search, and hover preview", () => {
     setupTauriMock((command) => command === "list_clipboard_history" ? load() : undefined);
     render(<AppContext.Provider value={context}><ClipboardPage /></AppContext.Provider>);
     expect(await screen.findByRole("heading", { name: "无法读取剪贴板历史" })).toBeTruthy();
+    expect(screen.queryByRole("switch")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
-    expect(await screen.findByRole("heading", { name: "剪贴板历史已关闭" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "还没有剪贴板记录" })).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(2);
-  });
-
-  it("默认关闭自动记录，开启时只保存对应偏好", async () => {
-    const save = vi.fn().mockResolvedValue({ ...settings, clipboardHistoryEnabled: true });
-    setupTauriMock((command, args) => {
-      if (command === "list_clipboard_history") return [];
-      if (command === "save_preferences") return save(invokeArgs(args).prefs);
-    });
-    render(<AppContext.Provider value={context}><ClipboardPage /></AppContext.Provider>);
-
-    expect(await screen.findByRole("heading", { name: "剪贴板历史已关闭" })).toBeTruthy();
-    const toggle = screen.getByRole("switch", { name: "自动记录剪贴板历史" });
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(toggle);
-    await waitFor(() => expect(save).toHaveBeenCalledWith({ clipboardHistoryEnabled: true }));
   });
 
   it("shows hover tooltips/previews only on text or image content, never on blank row space", async () => {
@@ -470,10 +455,56 @@ describe("ClipboardPage performance, search, and hover preview", () => {
     await act(async () => {
       resolveDelete();
     });
-    expect(await screen.findByRole("heading", { name: "剪贴板历史已关闭" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "还没有剪贴板记录" })).toBeTruthy();
 
     // 3. 清空后再次右键「剪贴板」，菜单仍弹出但「清空剪贴板历史」置灰禁用
     fireEvent.contextMenu(clipNavButton);
     expect(screen.getByRole<HTMLButtonElement>("menuitem", { name: "清空剪贴板历史" }).disabled).toBe(true);
+  });
+});
+
+describe("clipboard privacy", () => {
+  function setup(save: (prefs: unknown) => unknown, onSaved = vi.fn()) {
+    const clipboardPrivacy = {
+      paused: false, credentials: true, codes: true, identifiers: true, contacts: false, excludedApps: [],
+    };
+    const app = { id: "app.vault", name: "Vault" };
+    const ctx = { ...context, settings: { ...settings, clipboardPrivacy }, onSaved, pageCache: createPageCache() };
+    setupTauriMock((command, args) => {
+      if (command === "list_clipboard_apps") return [app];
+      if (command === "list_clipboard_history") return [];
+      if (command === "save_preferences") return save(invokeArgs(args).prefs);
+      return undefined;
+    }, { shouldMockEvents: true });
+    render(<AppContext.Provider value={ctx}><ClipboardPage /></AppContext.Provider>);
+    fireEvent.click(screen.getByRole("button", { name: "剪贴板隐私" }));
+    return { app, clipboardPrivacy, onSaved };
+  }
+
+  it("saves only the privacy patch and allows removing a running app before committing", async () => {
+    const save = vi.fn().mockResolvedValue(settings);
+    const { app, clipboardPrivacy, onSaved } = setup(save);
+    const select = screen.getByRole("combobox");
+    await screen.findByRole("option", { name: app.name });
+    fireEvent.change(select, { target: { value: app.id } });
+    fireEvent.click(screen.getByRole("button", { name: "移除「Vault」" }));
+    fireEvent.change(select, { target: { value: app.id } });
+    fireEvent.click(screen.getByRole("switch", { name: "暂停自动记录" }));
+    fireEvent.click(screen.getByRole("switch", { name: "中国大陆手机号和邮箱" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(save).toHaveBeenCalledWith({ clipboardPrivacy: { ...clipboardPrivacy, paused: true, contacts: true, excludedApps: [app] } });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("does not apply failed changes and lets users discard the draft", async () => {
+    const { onSaved } = setup(vi.fn().mockRejectedValue("disk full"));
+    fireEvent.click(screen.getByRole("switch", { name: "带提示词的验证码" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await screen.findByText("disk full");
+    expect(onSaved).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "剪贴板隐私" }));
+    expect(screen.getByRole("switch", { name: "带提示词的验证码" }).getAttribute("aria-checked")).toBe("true");
   });
 });

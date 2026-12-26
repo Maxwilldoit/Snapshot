@@ -1,6 +1,6 @@
 //! 订阅 X11 CLIPBOARD 选择事件；仅在变化时用 arboard 读取内容并按哈希去重。
 
-use crate::clipboard_history::{hash_bytes, RawClipboardImage, Sample};
+use crate::clipboard_history::{hash_bytes, ClipboardPrivacy, RawClipboardImage, Sample};
 use arboard::Clipboard;
 use std::{cell::RefCell, process::Command, sync::OnceLock};
 use x11rb::{
@@ -103,9 +103,60 @@ fn is_selection_concealed() -> bool {
     }
 }
 
-pub(crate) fn sample(last_marker: &str) -> Option<Sample> {
+// XRes can resolve even a toolkit's invisible selection window. Fall back
+// to the EWMH property for older servers or a remote X client.
+fn selection_source() -> Option<(RustConnection, u32, u32)> {
+    use x11rb::protocol::{
+        res::{ClientIdMask, ClientIdSpec, ConnectionExt as _},
+        xproto::AtomEnum,
+    };
+    let (conn, _) = RustConnection::connect(None).ok()?;
+    let atom = conn
+        .intern_atom(false, b"CLIPBOARD")
+        .ok()?
+        .reply()
+        .ok()?
+        .atom;
+    let owner = conn.get_selection_owner(atom).ok()?.reply().ok()?.owner;
+    let specs = [ClientIdSpec {
+        client: owner,
+        mask: ClientIdMask::LOCAL_CLIENT_PID,
+    }];
+    let pid = conn
+        .res_query_client_ids(&specs)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .and_then(|reply| reply.ids.first()?.value.first().copied())
+        .or_else(|| {
+            let pid_atom = conn
+                .intern_atom(true, b"_NET_WM_PID")
+                .ok()?
+                .reply()
+                .ok()?
+                .atom;
+            let property = conn
+                .get_property(false, owner, pid_atom, AtomEnum::CARDINAL, 0, 1)
+                .ok()?
+                .reply()
+                .ok()?;
+            let mut pids = property.value32()?;
+            pids.next()
+        })?;
+    Some((conn, owner, pid))
+}
+
+pub(crate) fn sample(last_marker: &str, privacy: &ClipboardPrivacy) -> Option<Sample> {
     super::session::x11_display()?;
-    THREAD_CLIPBOARD.with(|slot| {
+    let source = if privacy.excluded_apps.is_empty() {
+        None
+    } else {
+        selection_source()
+    };
+    let excluded = source
+        .as_ref()
+        .and_then(|(_, _, pid)| super::app_stable_id(*pid))
+        .is_some_and(|id| privacy.excludes(&id));
+    let sample = THREAD_CLIPBOARD.with(|slot| {
         let mut borrow = slot.borrow_mut();
         if borrow.is_none() {
             *borrow = Clipboard::new().ok();
@@ -113,7 +164,7 @@ pub(crate) fn sample(last_marker: &str) -> Option<Sample> {
         let clipboard = borrow.as_mut()?;
 
         // 先检查 TARGETS，再读取正文或像素；敏感标记内容不进入本进程内存。
-        if is_selection_concealed() {
+        if excluded || is_selection_concealed() {
             let marker = "concealed".to_string();
             if marker == last_marker {
                 return None;
@@ -161,12 +212,48 @@ pub(crate) fn sample(last_marker: &str) -> Option<Sample> {
         }
 
         None
-    })
+    })?;
+    if let Some((conn, owner, _)) = source {
+        let atom = conn
+            .intern_atom(false, b"CLIPBOARD")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+        if conn.get_selection_owner(atom).ok()?.reply().ok()?.owner != owner {
+            return None;
+        }
+    }
+    Some(sample)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires an isolated X server and a test selection owned by xclip"]
+    fn isolated_x11_app_exclusion() {
+        use crate::clipboard_history::ExcludedApp;
+        assert_eq!(
+            std::env::var("SNAPSHOT_TEST_X11").as_deref(),
+            Ok("isolated")
+        );
+        let (_, _, pid) = selection_source().unwrap();
+        let id = super::super::app_stable_id(pid).unwrap();
+        assert!(id.ends_with("/xclip"));
+        let mut privacy = ClipboardPrivacy::default();
+        let allowed = sample("", &privacy).unwrap();
+        assert_eq!(allowed.text.as_deref(), Some("snapshot test selection"));
+        privacy.excluded_apps.push(ExcludedApp {
+            id,
+            name: "xclip".into(),
+        });
+        let blocked = sample("", &privacy).unwrap();
+        assert!(blocked.concealed && blocked.text.is_none() && blocked.image.is_none());
+        privacy.excluded_apps[0].id.push_str("-other");
+        assert_eq!(sample("", &privacy).unwrap().text, allowed.text);
+    }
 
     #[test]
     fn sensitive_targets_are_recognized_in_mixed_lists() {

@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { MutableRefObject, PointerEvent } from "react";
-import { Trash2 } from "lucide-react";
+import { ClipboardPrivacyDialog } from "../components/ClipboardPrivacyDialog";
+import { Shield, Pause, Trash2 } from "lucide-react";
 import { copyClipboardHistory } from "../lib/backend";
 import { clipboardThumbUrl } from "../lib/media";
 import { formatClock, groupByDay } from "../lib/format";
@@ -12,9 +13,7 @@ import { useListViewport } from "../hooks/useListViewport";
 import { CLIPBOARD_TEXT_HEIGHT } from "../lib/listViewport";
 import { LoadingState } from "../components/LoadingState";
 import { SearchField } from "../components/SearchField";
-import { Switch } from "../components/ui/Switch";
 import { Toolbar } from "../app/Shell";
-import { usePreferences } from "../hooks/usePreferences";
 import { errorText, useApp } from "../app/context";
 import { useI18n } from "../lib/i18n";
 import type { ClipboardHistoryEntry } from "../types";
@@ -61,14 +60,13 @@ function thumbDimensions(width: number, height: number): { width: number; height
 }
 
 /**
- * 剪贴板历史：用户开启后记录复制的文字与图片，按天分组。
+ * 剪贴板历史：自动记录复制的文字与图片，按天分组。
  * 点一条把它放回剪贴板；可单条删除或整个清空。密码管理器标记的敏感内容不会出现在这里。
  */
 export function ClipboardPage() {
-  const { notify, pageCache, settings } = useApp();
+  const { notify, pageCache, settings: { clipboardPrivacy } } = useApp();
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const { t } = useI18n();
-  const update = usePreferences();
-  const historyEnabled = settings.clipboardHistoryEnabled ?? false;
   const { clipboard, clipboardChanged } = pageCache;
   const { items, error } = useSyncExternalStore(clipboard.subscribe, clipboard.getSnapshot);
   const busy = useSyncExternalStore(pageCache.subscribeState, pageCache.isClipboardBusy);
@@ -209,8 +207,10 @@ export function ClipboardPage() {
     dismissHover();
     try {
       const created = await copyClipboardHistory(id);
-      deferredIdsRef.current.add(created.entry.id);
-      clipboardChanged(created);
+      if (created) {
+        deferredIdsRef.current.add(created.entry.id);
+        clipboardChanged(created);
+      }
       notify(t("已放回剪贴板"));
     } catch (error) {
       notify(errorText(error), "error");
@@ -239,13 +239,12 @@ export function ClipboardPage() {
   const toolbar = (
     <Toolbar title={t("剪贴板")}>
       <SearchField value={query} onChange={updateQuery} label={t("搜索剪贴板历史")} placeholder={t("搜索内容或日期")} />
-      <label className="row-label" htmlFor="clipboard-history-enabled">{t("自动记录")}</label>
-      <Switch
-        id="clipboard-history-enabled"
-        label={t("自动记录剪贴板历史")}
-        value={historyEnabled}
-        onChange={(value) => void update({ clipboardHistoryEnabled: value })}
-      />
+      {clipboardPrivacy && (
+        <button type="button" className="tb-btn" aria-label={t("剪贴板隐私")} aria-haspopup="dialog"
+          title={clipboardPrivacy.paused ? t("已暂停") : t("剪贴板隐私")} onClick={() => { dismissHover(); setPrivacyOpen(true); }}>
+          {clipboardPrivacy.paused ? <Pause /> : <Shield />}
+        </button>
+      )}
     </Toolbar>
   );
 
@@ -264,10 +263,8 @@ export function ClipboardPage() {
     if (records.length === 0) {
       return (
         <div className="empty mw-empty">
-          <h2 className="empty-title">{t(historyEnabled ? "还没有剪贴板记录" : "剪贴板历史已关闭")}</h2>
-          <p className="empty-body">{t(historyEnabled
-            ? "复制一段文字或一张图片，稍等片刻就会出现在这里。密码管理器标记的敏感内容不会被记录。"
-            : "开启右上角「自动记录」后，新复制的文字和图片才会保存在这里。")}</p>
+          <h2 className="empty-title">{clipboardPrivacy?.paused ? t("已暂停") : t("还没有剪贴板记录")}</h2>
+          {!clipboardPrivacy?.paused && <p className="empty-body">{t("复制一段文字或一张图片，稍等片刻就会出现在这里。密码管理器标记的敏感内容不会被记录。")}</p>}
         </div>
       );
     }
@@ -357,9 +354,9 @@ export function ClipboardPage() {
     );
   }, [
     busy,
-    historyEnabled,
     clearSwipe,
     clipboard,
+    clipboardPrivacy?.paused,
     error,
     openId,
     records,
@@ -379,10 +376,11 @@ export function ClipboardPage() {
   ]);
 
   return (
-    <div className="mw-page clipboard-page" onPointerDownCapture={(event) => {
+    <div className="mw-page clipboard-page" inert={privacyOpen} onPointerDownCapture={(event) => {
       if (openId && (event.target as Element).closest<HTMLElement>(".clip-entry")?.dataset.clipId !== openId) setOpenId(null);
     }}>
       {toolbar}
+      {privacyOpen && clipboardPrivacy && <ClipboardPrivacyDialog value={clipboardPrivacy} onClose={() => setPrivacyOpen(false)} />}
       <div className="clipboard-body">
         <div className="mw-scroll clipboard-scroll" ref={scrollRef} onScroll={() => { clearSwipe(); setOpenId(null); onPreviewScroll(); syncScroll(); }}>
           {body}

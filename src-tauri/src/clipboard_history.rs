@@ -1,7 +1,10 @@
-//! 剪贴板历史：标准版默认关闭，用户开启后在支持的平台上监听或轮询系统剪贴板，
+//! 剪贴板历史：标准版在支持的平台上监听或轮询系统剪贴板，
 //! 把新复制的文字和图片存进应用数据目录（索引 clipboard-history.json + 图片 clipboard-history/<id>.png）。
 //! 密码管理器标记为敏感的内容（Concealed / transient / x-kde-passwordManagerHint）跳过。
 //! 删除单条或清空都立即原子落盘；不支持的平台不启动后台轮询线程。
+
+mod privacy;
+pub(crate) use privacy::{ClipboardPrivacy, ExcludedApp};
 
 use super::*;
 use image::ImageReader;
@@ -313,6 +316,7 @@ fn decode_bounded_image(raw: &RawClipboardImage) -> Option<RgbaImage> {
 
 #[derive(Default)]
 struct PollState {
+    baseline_on_poll: bool,
     last_marker: String,
     /// 本应用写入剪贴板且已存入快照「历史」的图片像素哈希：避免同一张快照在「历史」和「剪贴板」重复出现；
     /// 一旦系统剪贴板切换到其它内容即自动清除，不影响后续从外部手动复制同一张图。
@@ -325,17 +329,13 @@ fn poll_state() -> &'static Mutex<PollState> {
     STATE.get_or_init(|| Mutex::new(PollState::default()))
 }
 
-fn history_enabled(app: &AppHandle) -> bool {
-    app.try_state::<AppState>()
-        .is_some_and(|state| state.settings.lock().clipboard_history_enabled)
-}
-
-/// 启动或重新开启时丢弃已有剪贴板内容，不补录开启前的历史。
-pub(crate) fn resync_marker() {
+/// Advance the generation without requesting clipboard data under the settings lock.
+/// XFixes already waits for a new owner event. Poll-only X11 has to baseline by hash.
+pub(crate) fn resume() {
     let mut poll = poll_state().lock();
-    poll.last_marker = os::clipboard_marker()
-        .or_else(|| os::clipboard_sample("").map(|sample| sample.marker))
-        .unwrap_or_default();
+    let marker = os::clipboard_marker();
+    poll.baseline_on_poll = marker.is_none();
+    poll.last_marker = marker.unwrap_or_default();
     poll.suppressed_image_hash = None;
 }
 
@@ -367,35 +367,36 @@ pub(crate) fn start(app: AppHandle) {
         #[cfg(target_os = "linux")]
         if let Some(changes) = os::ClipboardChanges::subscribe() {
             while changes.wait() {
-                sample_change(&app);
+                sample_change(&app, false);
             }
         }
-        if history_enabled(&app) {
-            resync_marker();
-        }
+        resume();
+        sample_change(&app, true);
         loop {
             thread::sleep(POLL_INTERVAL);
-            sample_change(&app);
+            sample_change(&app, true);
         }
     });
 }
 
-fn sample_change(app: &AppHandle) {
+fn sample_change(app: &AppHandle, polling: bool) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    if !state.settings.lock().clipboard_history_enabled {
+    let privacy = state.settings.lock().clipboard_privacy.clone();
+    if privacy.paused {
         return;
     }
     let (sample, previous_marker, suppressed_before) = {
         let mut poll = poll_state().lock();
-        let Some(sample) = os::clipboard_sample(&poll.last_marker) else {
+        let baseline = polling && std::mem::take(&mut poll.baseline_on_poll);
+        let Some(sample) = os::clipboard_sample(&poll.last_marker, &privacy) else {
             return;
         };
         if sample.marker == poll.last_marker {
             return;
         }
-        if sample.concealed {
+        if baseline || sample.concealed {
             poll.last_marker = sample.marker.clone();
             poll.suppressed_image_hash = None;
             return;
@@ -409,8 +410,16 @@ fn sample_change(app: &AppHandle) {
             poll.suppressed_image_hash.clone(),
         )
     };
+    if state.settings.lock().clipboard_privacy != privacy {
+        return;
+    }
     let mut suppressed_after = suppressed_before.clone();
-    match capture_sample(&state.clipboard_history, &mut suppressed_after, &sample) {
+    match capture_sample(
+        &state.clipboard_history,
+        &mut suppressed_after,
+        &sample,
+        &privacy,
+    ) {
         Ok(entry) => {
             if let Some(entry) = entry {
                 ClipboardAppend::new(entry).notify_main(app);
@@ -433,9 +442,6 @@ fn sample_change(app: &AppHandle) {
 }
 
 pub(crate) fn record_unarchived(app: &AppHandle, state: &AppState, image: RgbaImage) {
-    if !state.settings.lock().clipboard_history_enabled {
-        return;
-    }
     let sample = Sample {
         marker: String::new(),
         concealed: false,
@@ -446,20 +452,36 @@ pub(crate) fn record_unarchived(app: &AppHandle, state: &AppState, image: RgbaIm
             bytes: image.into_raw(),
         }),
     };
-    if let Ok(Some(entry)) = capture_sample(&state.clipboard_history, &mut None, &sample) {
+    let privacy = state.settings.lock().clipboard_privacy.clone();
+    if excludes_self(&privacy) {
+        return;
+    }
+    if let Ok(Some(entry)) = capture_sample(&state.clipboard_history, &mut None, &sample, &privacy)
+    {
         ClipboardAppend::new(entry).notify_main(app);
     }
+}
+
+fn excludes_self(privacy: &ClipboardPrivacy) -> bool {
+    privacy.paused
+        || (!privacy.excluded_apps.is_empty()
+            && os::app_stable_id(std::process::id()).is_some_and(|id| privacy.excludes(&id)))
 }
 
 fn capture_sample(
     history_lock: &Mutex<ClipboardHistory>,
     suppressed_image_hash: &mut Option<String>,
     sample: &Sample,
+    privacy: &ClipboardPrivacy,
 ) -> Result<Option<ClipboardHistoryEntry>, String> {
+    if privacy.paused || sample.concealed {
+        return Ok(None);
+    }
     if let Some(text) = sample.text.as_deref() {
         *suppressed_image_hash = None;
         let trimmed = text.trim();
-        if trimmed.is_empty() || text.chars().count() > MAX_TEXT_CHARS {
+        if trimmed.is_empty() || text.chars().count() > MAX_TEXT_CHARS || privacy.blocks_text(text)
+        {
             return Ok(None);
         }
         let hash = hash_bytes(text.as_bytes());
@@ -509,6 +531,29 @@ fn capture_sample(
     Ok(None)
 }
 
+/// Only enumerate on an explicit visit to privacy settings. Never read window titles.
+#[tauri::command]
+pub(crate) async fn list_clipboard_apps(app: AppHandle) -> Result<Vec<ExcludedApp>, String> {
+    on_worker(app, |_, _| {
+        #[cfg(target_os = "macos")]
+        let mut apps = os::clipboard_apps();
+        #[cfg(not(target_os = "macos"))]
+        let mut apps: Vec<_> = Window::all()
+            .map_err(|e| format!("无法列出应用：{e}"))?
+            .into_iter()
+            .filter_map(|window| {
+                let id = os::app_stable_id(window.pid().ok()?)?;
+                let name = Path::new(&id).file_name()?.to_string_lossy().into_owned();
+                Some(ExcludedApp { id, name })
+            })
+            .collect();
+        apps.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        apps.dedup_by(|a, b| a.id == b.id);
+        Ok(apps)
+    })
+    .await
+}
+
 #[tauri::command]
 pub(crate) async fn list_clipboard_history(
     app: AppHandle,
@@ -536,7 +581,7 @@ pub(crate) async fn delete_clipboard_history(
 pub(crate) async fn copy_clipboard_history(
     app: AppHandle,
     id: String,
-) -> Result<ClipboardAppend, String> {
+) -> Result<Option<ClipboardAppend>, String> {
     on_worker(app, move |_app, state| {
         let (entry, dir) = {
             let history = state.clipboard_history.lock();
@@ -546,12 +591,18 @@ pub(crate) async fn copy_clipboard_history(
             )
         };
         let entry = entry.ok_or("这条剪贴板记录已被删除")?;
+        let privacy = state.settings.lock().clipboard_privacy.clone();
+        let skip = excludes_self(&privacy);
         if entry.kind == "image" {
             let path = dir.join(format!("{}.png", entry.id));
             let bytes = fs::read(&path).map_err(|_| "记录的图片文件已丢失".to_string())?;
             let image = image::load_from_memory(&bytes)
                 .map_err(|error| format!("无法读取记录的图片：{error}"))?
                 .to_rgba8();
+            if skip {
+                copy_snapshot_to_clipboard(&image)?;
+                return Ok(None);
+            }
             let thumb = fs::read(thumb_path(&dir, &entry.id))
                 .ok()
                 .or_else(|| encode_thumbnail(&image).ok());
@@ -582,11 +633,20 @@ pub(crate) async fn copy_clipboard_history(
             if let Some(marker) = os::clipboard_marker().or(fallback_marker) {
                 poll.last_marker = marker;
             }
-            Ok(ClipboardAppend::new(created))
+            Ok(Some(ClipboardAppend::new(created)))
         } else {
             let fallback_marker = os::clipboard_marker()
                 .is_none()
                 .then(|| format!("t:{}", hash_bytes(entry.text.as_bytes())));
+            if skip || privacy.blocks_text(&entry.text) {
+                let mut poll = poll_state().lock();
+                clipboard::copy_text(entry.text)?;
+                poll.suppressed_image_hash = None;
+                if let Some(marker) = os::clipboard_marker().or(fallback_marker) {
+                    poll.last_marker = marker;
+                }
+                return Ok(None);
+            }
             let created = state.clipboard_history.lock().push(
                 "text",
                 entry.text.clone(),
@@ -611,7 +671,7 @@ pub(crate) async fn copy_clipboard_history(
             if let Some(marker) = os::clipboard_marker().or(fallback_marker) {
                 poll.last_marker = marker;
             }
-            Ok(ClipboardAppend::new(created))
+            Ok(Some(ClipboardAppend::new(created)))
         }
     })
     .await
@@ -687,6 +747,32 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn rejected_text_never_enters_index_backup_or_memory() {
+        let dir = TestDir::new();
+        let history = Mutex::new(dir.history());
+        let mut privacy = ClipboardPrivacy::default();
+        let capture = |text: &str, concealed: bool, policy: &ClipboardPrivacy| {
+            let sample = Sample {
+                marker: "1".into(),
+                concealed,
+                text: Some(text.into()),
+                image: None,
+            };
+            capture_sample(&history, &mut None, &sample, policy).unwrap()
+        };
+        assert!(capture("export DB_PASSWORD=Abc123!", false, &privacy).is_none());
+        assert!(capture("private entry", true, &privacy).is_none());
+        privacy.paused = true;
+        assert!(capture("paused", false, &privacy).is_none());
+        assert!(history.lock().entries.is_empty());
+        assert!(!dir.0.exists());
+        privacy.paused = false;
+        assert!(capture("export DB_PASSWORD=$TOKEN", false, &privacy).is_some());
+        assert!(capture("验证码 654321", false, &privacy).is_none());
+        assert_eq!(dir.history().entries.len(), 1);
     }
 
     #[test]
@@ -1027,9 +1113,14 @@ mod tests {
             text: None,
             image: Some(RawClipboardImage::Encoded(png.clone())),
         };
-        assert!(capture_sample(&history, &mut suppressed, &snap_sample)
-            .unwrap()
-            .is_none());
+        assert!(capture_sample(
+            &history,
+            &mut suppressed,
+            &snap_sample,
+            &ClipboardPrivacy::default()
+        )
+        .unwrap()
+        .is_none());
         assert!(history.lock().entries.is_empty());
         assert!(suppressed.is_some());
 
@@ -1040,9 +1131,14 @@ mod tests {
             text: Some("external text".into()),
             image: None,
         };
-        assert!(capture_sample(&history, &mut suppressed, &text_sample)
-            .unwrap()
-            .is_some());
+        assert!(capture_sample(
+            &history,
+            &mut suppressed,
+            &text_sample,
+            &ClipboardPrivacy::default()
+        )
+        .unwrap()
+        .is_some());
         assert!(suppressed.is_none());
         assert_eq!(history.lock().entries.len(), 1);
 
@@ -1053,9 +1149,14 @@ mod tests {
             text: None,
             image: Some(RawClipboardImage::Encoded(png)),
         };
-        let added = capture_sample(&history, &mut suppressed, &external_image_sample)
-            .unwrap()
-            .expect("external image copy should be recorded");
+        let added = capture_sample(
+            &history,
+            &mut suppressed,
+            &external_image_sample,
+            &ClipboardPrivacy::default(),
+        )
+        .unwrap()
+        .expect("external image copy should be recorded");
         assert_eq!(added.kind, "image");
         assert_eq!(history.lock().entries.len(), 2);
     }

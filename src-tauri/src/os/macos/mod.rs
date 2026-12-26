@@ -24,7 +24,7 @@ pub(crate) use autostart::{
 };
 #[cfg(not(feature = "lite"))]
 pub(crate) use clipboard::{
-    current_marker as clipboard_marker, sample as clipboard_sample,
+    apps as clipboard_apps, current_marker as clipboard_marker, sample as clipboard_sample,
     supported as clipboard_history_supported,
 };
 pub(crate) use cursor::cursor_position;
