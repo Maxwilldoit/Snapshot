@@ -273,6 +273,7 @@ export const backendErrorPatterns: Array<[RegExp, string]> = [
   [/^删除录像失败：(.+)$/s, "Couldn’t delete the recording. $1"],
   [/^读取录像信息失败：(.+)$/s, "Couldn’t read the recording’s details. $1"],
   [/^读取录像失败：(.+)$/s, "Couldn’t read the recording. $1"],
+  [/^无法列出应用：(.+)$/s, "Couldn’t list running apps. $1"],
   [/^无法启动这个应用：(.+)$/s, "Couldn’t open this app. $1"],
   [/^无法打开文件管理器：(.+)$/s, "Couldn’t open the folder. $1"],
   [/^无法启动 ScreenCaptureKit 录制组件：(.+)$/s, "Couldn’t start the recorder. $1"],

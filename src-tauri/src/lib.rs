@@ -887,6 +887,8 @@ pub fn run() {
             #[cfg(not(feature = "lite"))]
             prompt_history::delete_prompt_history,
             #[cfg(not(feature = "lite"))]
+            clipboard_history::list_clipboard_apps,
+            #[cfg(not(feature = "lite"))]
             clipboard_history::list_clipboard_history,
             #[cfg(not(feature = "lite"))]
             clipboard_history::delete_clipboard_history,
