@@ -1,4 +1,6 @@
 #[cfg(not(feature = "lite"))]
+use super::clipboard_history;
+#[cfg(not(feature = "lite"))]
 use super::polish::{self, PromptTemplate};
 use super::storage::{read_json_with_backup, write_json_atomic};
 use super::{os, AppState};
@@ -52,6 +54,9 @@ pub(crate) fn default_appearance_id() -> String {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Settings {
+    #[cfg(not(feature = "lite"))]
+    #[serde(default)]
+    pub(crate) clipboard_privacy: clipboard_history::ClipboardPrivacy,
     pub(crate) base_url: String,
     pub(crate) model: String,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -105,10 +110,6 @@ pub(crate) struct Settings {
     pub(crate) record_system_audio: bool,
     #[serde(default)]
     pub(crate) record_microphone: bool,
-    /// 标准版是否自动采集剪贴板；默认关闭，已有历史不因开关改变而删除。
-    #[serde(default)]
-    #[cfg(not(feature = "lite"))]
-    pub(crate) clipboard_history_enabled: bool,
     /// 启动台顶层顺序，`app:<id>` 或 `folder:<id>`。空的表示还没排过，按名字排。
     #[serde(default)]
     pub(crate) launchpad_order: Vec<String>,
@@ -146,6 +147,8 @@ fn clamp_pet_scale(value: u32) -> u32 {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            #[cfg(not(feature = "lite"))]
+            clipboard_privacy: Default::default(),
             base_url: String::new(),
             model: String::new(),
             has_api_key: false,
@@ -172,8 +175,6 @@ impl Default for Settings {
             include_cursor: false,
             record_system_audio: false,
             record_microphone: false,
-            #[cfg(not(feature = "lite"))]
-            clipboard_history_enabled: false,
             launchpad_order: Vec::new(),
             launchpad_folders: Vec::new(),
         }
@@ -220,6 +221,8 @@ fn is_supported_action(action: &str) -> bool {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PreferencesPatch {
+    #[cfg(not(feature = "lite"))]
+    pub(crate) clipboard_privacy: Option<clipboard_history::ClipboardPrivacy>,
     pub(crate) snapshot_format: Option<String>,
     pub(crate) save_dir: Option<String>,
     pub(crate) recording_dir: Option<String>,
@@ -229,8 +232,6 @@ pub(crate) struct PreferencesPatch {
     pub(crate) include_cursor: Option<bool>,
     pub(crate) record_system_audio: Option<bool>,
     pub(crate) record_microphone: Option<bool>,
-    #[cfg(not(feature = "lite"))]
-    pub(crate) clipboard_history_enabled: Option<bool>,
     pub(crate) pet_scale: Option<u32>,
     pub(crate) pet_wander: Option<bool>,
     pub(crate) pet_random_actions: Option<bool>,
@@ -372,6 +373,10 @@ pub(crate) async fn save_shortcuts(
 }
 
 fn apply_patch_fields(target: &mut Settings, prefs: &PreferencesPatch) -> Result<(), String> {
+    #[cfg(not(feature = "lite"))]
+    if let Some(value) = &prefs.clipboard_privacy {
+        target.clipboard_privacy = value.clone();
+    }
     if let Some(value) = prefs.snapshot_format.as_ref() {
         target.snapshot_format = value.clone();
     }
@@ -403,10 +408,6 @@ fn apply_patch_fields(target: &mut Settings, prefs: &PreferencesPatch) -> Result
     }
     if let Some(value) = prefs.record_microphone {
         target.record_microphone = value;
-    }
-    #[cfg(not(feature = "lite"))]
-    if let Some(value) = prefs.clipboard_history_enabled {
-        target.clipboard_history_enabled = value;
     }
     if let Some(value) = prefs.pet_scale {
         target.pet_scale = clamp_pet_scale(value);
@@ -441,31 +442,13 @@ pub(crate) fn apply_preferences_patch(
         }
         Ok(next)
     };
-    let (previous_autostart, next_autostart, autostart_changed, sync_clipboard) = {
+    let (previous_autostart, next_autostart, autostart_changed) = {
         let current = state.settings.lock();
         let preview = patched(&current)?;
         let changed =
             prefs.launch_on_boot.is_some() && preview.launch_on_boot != current.launch_on_boot;
-        #[cfg(not(feature = "lite"))]
-        let sync_clipboard =
-            prefs.clipboard_history_enabled == Some(true) && !current.clipboard_history_enabled;
-        #[cfg(feature = "lite")]
-        let sync_clipboard = false;
-        (
-            current.launch_on_boot,
-            preview.launch_on_boot,
-            changed,
-            sync_clipboard,
-        )
+        (current.launch_on_boot, preview.launch_on_boot, changed)
     };
-
-    #[cfg(feature = "lite")]
-    let _ = sync_clipboard;
-    #[cfg(not(feature = "lite"))]
-    if sync_clipboard {
-        // 在设置仍关闭时丢弃当前内容，开启后不补录暂停期间的剪贴板。
-        crate::clipboard_history::resync_marker();
-    }
 
     if autostart_changed {
         // 只在显式改动时写系统启动项，默认不装；取消即删除。不在锁内执行外部 I/O。
@@ -479,6 +462,10 @@ pub(crate) fn apply_preferences_patch(
             Ok(next)
         }) {
             Ok(next) => {
+                #[cfg(not(feature = "lite"))]
+                if settings.clipboard_privacy.paused && !next.clipboard_privacy.paused {
+                    clipboard_history::resume();
+                }
                 *settings = next.clone();
                 // 广播与提交使用同一把设置锁，后提交的配置不能先被旧快照覆盖。
                 emit_settings(app, &next);
@@ -1081,16 +1068,39 @@ mod tests {
         crate::shortcuts::validate(&other).unwrap();
     }
 
+    #[cfg(not(feature = "lite"))]
+    #[test]
+    fn privacy_defaults_and_excluded_apps_survive_settings_round_trip() {
+        let mut saved = serde_json::to_value(Settings::default()).unwrap();
+        saved.as_object_mut().unwrap().remove("clipboardPrivacy");
+        let mut settings: Settings = serde_json::from_value(saved).unwrap();
+        assert_eq!(
+            settings.clipboard_privacy,
+            clipboard_history::ClipboardPrivacy::default()
+        );
+        let patch = serde_json::from_value(serde_json::json!({
+            "clipboardPrivacy": {"paused":true, "excludedApps":[{"name":"Vault", "id":"test.vault"}]}
+        })).unwrap();
+        apply_patch_fields(&mut settings, &patch).unwrap();
+        let restored: Settings =
+            serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
+        assert!(restored.clipboard_privacy.paused);
+        assert!(restored.clipboard_privacy.credentials);
+        assert!(restored.clipboard_privacy.excludes("test.vault"));
+    }
+
     #[test]
     fn reading_existing_settings_preserves_bindings_and_drops_obsolete_preferences() {
         let mut saved = serde_json::to_value(Settings::default()).unwrap();
         saved["shortcutPickWindow"] = true.into();
         saved["indexText"] = false.into();
+        saved["clipboardHistoryEnabled"] = false.into();
         saved["shortcuts"][0]["accelerator"] = "Alt+R".into();
         let settings: Settings = serde_json::from_value(saved).unwrap();
         assert_eq!(settings.shortcuts[0].accelerator.as_deref(), Some("Alt+R"));
         let serialized = serde_json::to_value(&settings).unwrap();
         assert!(serialized.get("shortcutPickWindow").is_none());
         assert!(serialized.get("indexText").is_none());
+        assert!(serialized.get("clipboardHistoryEnabled").is_none());
     }
 }

@@ -181,7 +181,7 @@ The window capture and recording shortcuts both open the window picker. Press th
 
 ### 5. Clipboard History & Prompt Library
 
-The standard edition keeps frequently copied commands, images and reusable prompts within reach. Automatic clipboard recording is off by default and can be enabled in the top-right of the page. Existing entries remain available while recording is off.
+The standard edition keeps frequently copied commands, images and reusable prompts within reach.
 
 <table>
   <tr>
@@ -196,6 +196,9 @@ The standard edition keeps frequently copied commands, images and reusable promp
   </tr>
 </table>
 
+- **Clipboard privacy.** Click the shield in Clipboard to exclude a running app or pause automatic history. Changes apply to new entries only. Existing history and the system clipboard stay intact.
+- **Local checks.** Snapshot skips recognized privacy markers. It skips the entire text entry when it detects common keys, passwords or verification codes with context, or common payment card numbers and Chinese resident IDs that pass checksum checks. Mainland Chinese mobile and email detection is off by default. Images are never scanned for text here.
+- **Limits.** Bare numbers and unmarked passwords can still enter history. App exclusions cover text and images when the source can be identified. On macOS, Snapshot falls back to the foreground app at sampling time. Fast app switching, clipboard relays and missing source information can cause mistakes. Pause history before sensitive work.
 - **Linux clipboard.** The standard edition uses XFixes notifications on X11 to avoid rereading unchanged images. It falls back to polling when notifications are unavailable. Lite does not collect clipboard history.
 - **Prompt rewriting** sends the draft to your configured OpenAI-compatible endpoint or local Ollama service. Snapshot stores API keys in the system credential store (Keychain, Credential Manager or Secret Service) and asks you to confirm the key again when you change the endpoint.
 

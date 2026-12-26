@@ -159,7 +159,19 @@ export type PetEvent =
 
 export type PetPersistentState = "recording" | "shortcuts-paused";
 
+export interface ExcludedApp { id: string; name: string }
+
+export interface ClipboardPrivacy {
+  paused: boolean;
+  credentials: boolean;
+  codes: boolean;
+  identifiers: boolean;
+  contacts: boolean;
+  excludedApps: ExcludedApp[];
+}
+
 export interface Settings {
+  clipboardPrivacy?: ClipboardPrivacy;
   baseUrl: string;
   model: string;
   hasApiKey: boolean;
@@ -189,8 +201,6 @@ export interface Settings {
   includeCursor: boolean;
   recordSystemAudio: boolean;
   recordMicrophone: boolean;
-  /** 标准版自动记录剪贴板；默认关闭，不影响查看已有历史 */
-  clipboardHistoryEnabled?: boolean;
 }
 
 /** 图标不随数据下发，按 pid 经 media:// 协议现取（见 lib/media.ts） */

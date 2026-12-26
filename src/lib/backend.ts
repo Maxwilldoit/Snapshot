@@ -4,6 +4,7 @@ import type { LaunchpadView } from "./launchpad";
 import type {
   CapturableWindow,
   ClipboardHistoryEntry,
+  ExcludedApp,
   PetCatalogAsset,
   PetImportResult,
   PetEvent,
@@ -248,6 +249,8 @@ export const copyText = (text: string) => invoke<void>("copy_text", { text });
 
 export const readClipboardText = () => invoke<string>("read_clipboard_text");
 
+export const listClipboardApps = () => invoke<ExcludedApp[]>("list_clipboard_apps");
+
 export const listClipboardHistory = () => invoke<ClipboardHistoryEntry[]>("list_clipboard_history");
 
 export const deleteClipboardHistory = (ids: string[]) => invoke<void>("delete_clipboard_history", { ids });
@@ -255,7 +258,7 @@ export const deleteClipboardHistory = (ids: string[]) => invoke<void>("delete_cl
 export type ClipboardAppend = { entry: ClipboardHistoryEntry; limit: number };
 
 export const copyClipboardHistory = (id: string) =>
-  invoke<ClipboardAppend>("copy_clipboard_history", { id });
+  invoke<ClipboardAppend | null>("copy_clipboard_history", { id });
 
 export const onClipboardHistoryChanged = (callback: (change: ClipboardAppend) => void) =>
   listen<ClipboardAppend>("clipboard-history-changed", ({ payload }) => callback(payload));
