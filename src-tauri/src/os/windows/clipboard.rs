@@ -1,6 +1,6 @@
 //! Read only a new clipboard generation. The producer's opt-out is checked before
 //! requesting text or pixels and the generation is verified again after decoding.
-use crate::clipboard_history::{RawClipboardImage, Sample};
+use crate::clipboard_history::{ClipboardPrivacy, RawClipboardImage, Sample};
 use arboard::Clipboard;
 use std::sync::OnceLock;
 use windows_sys::{
@@ -55,14 +55,33 @@ fn concealed() -> Option<bool> {
     }
 }
 
-pub(crate) fn sample(last_marker: &str) -> Option<Sample> {
+fn source_id() -> Option<String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId,
+    };
+    unsafe {
+        let owner = GetClipboardOwner();
+        let window = if owner.is_null() {
+            GetForegroundWindow()
+        } else {
+            owner
+        };
+        let mut pid = 0;
+        GetWindowThreadProcessId(window, &mut pid);
+        super::app_stable_id(pid)
+    }
+}
+
+pub(crate) fn sample(last_marker: &str, privacy: &ClipboardPrivacy) -> Option<Sample> {
     let marker = current_marker()?;
     if marker == last_marker {
         return None;
     }
     let mut sample = Sample {
         marker,
-        concealed: concealed()?,
+        concealed: concealed()?
+            || (!privacy.excluded_apps.is_empty()
+                && source_id().is_some_and(|id| privacy.excludes(&id))),
         text: None,
         image: None,
     };
